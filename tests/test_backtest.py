@@ -201,19 +201,62 @@ def test_cross_marks_land_five_sessions_later():
     from pathlib import Path
 
     from forecast_log.bars import has_series, load_series
-    from forecast_log.cross import HORIZON, document
+    from forecast_log.cross import FACTORS, HORIZON, document
 
     root = Path(__file__).resolve().parents[1]
     if not has_series(root, "^TNX"):
         return
+    assert len(FACTORS) == 5
+    assert ("^TNX", "diff20", -1.0) in FACTORS
+    assert ("^TNX", "diff5", -1.0) in FACTORS
     series = load_series(root, "^NDX")
     doc = document(root, series)
     position = {bar.date.isoformat(): index for index, bar in enumerate(series.bars)}
     checked = 0
-    for moment, target in zip(doc["time"], doc["target"]):
+    for moment, entry_at, target in zip(doc["time"], doc["entry_at"], doc["target"]):
         if target is None:
             continue
-        assert position[target] - position[moment] == HORIZON
+        # Strictly pre-open: signal before day T open -> enter on T open -> 5th session close is T + 4
+        assert entry_at == moment
+        assert position[target] - position[moment] == HORIZON - 1
         checked += 1
     assert checked > 100
     assert len(doc["flag"]) == len(doc["time"]) == len(doc["outcome"])
+    assert "tnx_surge_veto" in doc["components"]
+    assert "tnx_drop_boost" in doc["components"]
+
+
+def test_aligned_is_strictly_pre_open_and_ignores_unclosed_bars():
+    from datetime import date
+
+    import numpy as np
+
+    from forecast_log.bars import Bar, Series
+    from forecast_log.cross import _aligned
+
+    s = Series(
+        "^TNX",
+        "America/New_York",
+        "2026-11-26T10:00:00-05:00",
+        (
+            Bar(date(2026, 11, 23), 4.90, is_closed=True),
+            Bar(date(2026, 11, 24), 4.85, is_closed=True),
+            Bar(date(2026, 11, 25), 4.70, is_closed=True),
+            Bar(date(2026, 11, 26), 4.50, is_closed=False),
+        ),
+    )
+    dates = np.array(
+        [
+            np.datetime64("2026-11-23"),
+            np.datetime64("2026-11-24"),
+            np.datetime64("2026-11-25"),
+            np.datetime64("2026-11-26"),
+            np.datetime64("2026-11-27"),
+        ]
+    )
+    got = _aligned(dates, s)
+    assert np.isnan(got[0])       # 11-23 open has no prior closed bar
+    assert got[1] == 4.90         # 11-24 pre-open sees 11-23 close only
+    assert got[2] == 4.85         # 11-25 pre-open sees 11-24 close only
+    assert got[3] == 4.70         # 11-26 pre-open sees 11-25 close only
+    assert got[4] == 4.70         # 11-27 pre-open ignores unclosed 11-26 bar -> 11-25 close

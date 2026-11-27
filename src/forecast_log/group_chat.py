@@ -175,21 +175,33 @@ def build_market_context(root: Path, market: str) -> dict:
             for ev in cal_events
             if ev.get("next_date") is not None
         ]
+        short_names = {
+            "^TNX": "10Y美债 ^TNX",
+            "TLT": "20Y+美债 TLT",
+            "DX-Y.NYB": "美元 DXY",
+            "HYG/TLT": "信用 HYG/TLT",
+            "^VIX": "恐慌 VIX",
+        }
         asset_parts = []
-        for a in (bundle.get("cross_assets") or [])[:4]:
+        for a in (bundle.get("cross_assets") or [])[:5]:
+            sym = a["symbol"]
+            name = short_names.get(sym, sym)
             c5 = a.get("chg_5d")
-            c5_str = (
-                f"{'+' if c5 >= 0 else ''}{c5:.2f}" + ("bp" if a.get("unit") == "diff" else "%")
-                if c5 is not None
-                else "—"
-            )
-            asset_parts.append(f"{a['symbol']} {a['close']}(5d {c5_str})")
+            c20 = a.get("chg_20d")
+            if a.get("unit") == "diff":
+                # ^TNX 单位为百分点，乘以 100 才是真实基点 bp（如 -0.22 -> -22bp）
+                c5_str = f"{c5 * 100:+.0f}bp" if c5 is not None else "—"
+                c20_str = f" / 20d {c20 * 100:+.0f}bp" if c20 is not None else ""
+                asset_parts.append(f"{name} {a['close']:.2f}%(5d {c5_str}{c20_str})")
+            else:
+                c5_str = f"{'+' if c5 >= 0 else ''}{c5:.2f}%" if c5 is not None else "—"
+                asset_parts.append(f"{name} {a['close']}(5d {c5_str})")
         if cal_parts or asset_parts:
             ref_bits = []
             if cal_parts:
                 ref_bits.append("宏观日历：" + "；".join(cal_parts))
             if asset_parts:
-                ref_bits.append("跨资产：" + " · ".join(asset_parts))
+                ref_bits.append("开盘前跨资产(5因子已收盘前值)：" + " · ".join(asset_parts))
             lines.append("5. 宏观与跨资产参考：" + " | ".join(ref_bits))
 
         news_items = (bundle.get("news") or {}).get("items") or []

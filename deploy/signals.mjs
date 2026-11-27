@@ -16,9 +16,12 @@ const EXPANDING_Z_MIN_ROWS = 30;
 const CPI_WINDOW = 3;
 const NFP_LOW = 3;
 const NFP_HIGH = 7;
+const TNX_SURGE_5D_BP = 0.15;
+const TNX_DROP_5D_BP = -0.2;
 
 const FACTORS = [
   ["^TNX", "diff20", -1.0],
+  ["^TNX", "diff5", -1.0],
   ["DX-Y.NYB", "ret20", -1.0],
   ["HYG/TLT", "ret20", 1.0],
   ["^VIX", "offset", 1.0],
@@ -152,12 +155,15 @@ function alignSeries(dates, bars) {
   const n = dates.length;
   const out = new Float64Array(n);
   out.fill(NaN);
+  const closed = bars.filter((b) => b.is_closed === undefined || Number(b.is_closed) !== 0);
+  const src = closed.length ? closed : bars;
   let ptr = 0;
   let last = NaN;
   for (let i = 0; i < n; i += 1) {
     const day = dates[i];
-    while (ptr < bars.length && bars[ptr].date <= day) {
-      last = Number(bars[ptr].close);
+    // 严格开盘前口径：只取 bar.date < day 的已收盘前值
+    while (ptr < src.length && src[ptr].date < day) {
+      last = Number(src[ptr].close);
       ptr += 1;
     }
     out[i] = last;
@@ -188,6 +194,10 @@ function factorLeg(values, how) {
   } else if (how === "diff20") {
     for (let i = 20; i < n; i += 1) {
       out[i] = values[i] - values[i - 20];
+    }
+  } else if (how === "diff5") {
+    for (let i = 5; i < n; i += 1) {
+      out[i] = values[i] - values[i - 5];
     }
   } else if (how === "offset") {
     if (n <= 252) return out;
@@ -256,16 +266,19 @@ export function computeComposite(dates, factorBars) {
     return z;
   });
   const out = new Float64Array(n);
+  const k = parts.length;
   for (let i = 0; i < n; i += 1) {
-    const a = parts[0][i];
-    const b = parts[1][i];
-    const c = parts[2][i];
-    const d = parts[3][i];
-    if (Number.isNaN(a) || Number.isNaN(b) || Number.isNaN(c) || Number.isNaN(d)) {
-      out[i] = NaN;
-    } else {
-      out[i] = (a + b + c + d) * 0.25;
+    let sum = 0;
+    let missing = false;
+    for (let j = 0; j < k; j += 1) {
+      const v = parts[j][i];
+      if (Number.isNaN(v)) {
+        missing = true;
+        break;
+      }
+      sum += v;
     }
+    out[i] = missing ? NaN : sum / k;
   }
   return out;
 }
@@ -315,6 +328,7 @@ export function computeUsMarket({
   ndxBars,
   targetBars,
   scores,
+  tnxBars = [],
   calendar,
   contextKeys,
   existingByDate,
@@ -342,7 +356,8 @@ export function computeUsMarket({
     }
   }
 
-  // Settlement outcomes (exact match to cross.py lines 425-437)
+  // Strictly pre-open settlement (exact match to cross.py):
+  // Entry & basis = day T open; 3rd session close = T+2; 5th session close = T+4.
   const entryArr = new Float64Array(n).fill(NaN);
   const entryAtArr = new Array(n).fill(null);
   const baseCloseArr = new Float64Array(n).fill(NaN);
@@ -351,14 +366,13 @@ export function computeUsMarket({
   const peakArr = new Float64Array(n).fill(NaN);
   const peakAtArr = new Array(n).fill(null);
 
-  for (let i = 0; i < n - HORIZON - 1; i += 1) {
-    const j = i + 1;
-    if (!Number.isFinite(opens[j])) continue;
+  for (let i = 0; i <= n - HORIZON; i += 1) {
+    if (!Number.isFinite(opens[i])) continue;
     let allFinite = true;
     let maxVal = -Infinity;
     let maxOffset = 0;
     for (let k = 0; k < HORIZON; k += 1) {
-      const c = closes[j + 1 + k];
+      const c = closes[i + k];
       if (!Number.isFinite(c)) {
         allFinite = false;
         break;
@@ -369,18 +383,22 @@ export function computeUsMarket({
       }
     }
     if (!allFinite) continue;
-    entryArr[i] = opens[j];
-    entryAtArr[i] = dates[j];
-    baseCloseArr[i] = closes[i];
-    close3Arr[i] = closes[i + 3];
-    close5Arr[i] = closes[i + 5];
+    entryArr[i] = opens[i];
+    entryAtArr[i] = dates[i];
+    baseCloseArr[i] = opens[i];
+    close3Arr[i] = closes[i + 2];
+    close5Arr[i] = closes[i + HORIZON - 1];
     peakArr[i] = maxVal;
-    peakAtArr[i] = dates[j + 1 + maxOffset];
+    peakAtArr[i] = dates[i + maxOffset];
   }
 
   const calDists = calendarDistances(calendar, dates);
+  const tnxPre = alignSeries(dates, tnxBars);
+  const tnxD5 = factorLeg(tnxPre, "diff5");
 
   const orderedKeys = [...(contextKeys && contextKeys.length ? contextKeys : DEFAULT_US_CONTEXTS)];
+  if (!orderedKeys.includes("tnx_surge_veto")) orderedKeys.push("tnx_surge_veto");
+  if (!orderedKeys.includes("tnx_drop_boost")) orderedKeys.push("tnx_drop_boost");
   if (targetBars) {
     if (!orderedKeys.includes("qqq_below_ma20")) orderedKeys.push("qqq_below_ma20");
     if (!orderedKeys.includes("qqq_gap_veto")) orderedKeys.push("qqq_gap_veto");
@@ -402,6 +420,7 @@ export function computeUsMarket({
     if (i < MIN_HISTORY || sortedHistory.length < MIN_HISTORY) continue;
 
     const day = dates[i];
+    const newsDay = i > 0 ? dates[i - 1] : day;
     const threshold = quantileSorted(sortedHistory, QUANTILE);
     const sellThreshold = quantileSorted(sortedHistory, SELL_QUANTILE);
     const middle = quantileSorted(sortedHistory, 0.5);
@@ -420,7 +439,7 @@ export function computeUsMarket({
     }
 
     const prev = existingByDate.get(day);
-    const recent = recentNewsLabels.get(day);
+    const recent = recentNewsLabels.get(newsDay);
     let bearish = 0;
     let bullish = 0;
     if (prev) {
@@ -432,8 +451,8 @@ export function computeUsMarket({
     }
 
     let riskoffHits = 0;
-    if (riskoffByDate.has(day)) {
-      riskoffHits = riskoffByDate.get(day);
+    if (riskoffByDate.has(newsDay)) {
+      riskoffHits = riskoffByDate.get(newsDay);
     } else if (prev && slotOf.has("riskoff_hits")) {
       riskoffHits = unpackSlot(prev.factors_packed, slotOf.get("riskoff_hits"));
     }
@@ -449,7 +468,11 @@ export function computeUsMarket({
       }
     }
 
-    const priceOnly = (compositeFlag || calCpi || calNfp) && !fomcDay ? 1 : 0;
+    const d5 = tnxD5[i];
+    const tnxSurgeVeto = Number.isFinite(d5) && d5 >= TNX_SURGE_5D_BP ? 1 : 0;
+    const tnxDropBoost = Number.isFinite(d5) && d5 <= TNX_DROP_5D_BP && sc >= middle ? 1 : 0;
+
+    const priceOnly = (compositeFlag || calCpi || calNfp) && !fomcDay && !tnxSurgeVeto ? 1 : 0;
     const flag = priceOnly && !bearish ? 1 : 0;
     const sellFlag = sellCompositeFlag && !fomcDay && !bullish ? 1 : 0;
     const newsVeto = priceOnly && !flag ? 1 : 0;
@@ -457,10 +480,12 @@ export function computeUsMarket({
     const resolved = Number.isFinite(peakArr[i]) && Number.isFinite(entryArr[i]);
     const rawEntry = resolved ? entryArr[i] : null;
     const rawClose = closes[i];
+    const rawOpen = opens[i];
 
     rawRows.push({
       date: day,
       rawClose,
+      rawOpen,
       rawEntry,
       entry: resolved ? rnd(entryArr[i], 2) : null,
       entry_at: entryAtArr[i],
@@ -476,7 +501,7 @@ export function computeUsMarket({
       score: rnd(sc, 4),
       threshold: rnd(threshold, 4),
       outcome: resolved ? (close5Arr[i] > baseCloseArr[i] ? 1 : 0) : null,
-      target: resolved ? dates[i + HORIZON] : null,
+      target: resolved ? dates[i + HORIZON - 1] : null,
       peak: resolved ? rnd(peakArr[i], 2) : null,
       peak_at: peakAtArr[i],
       us_date: null,
@@ -489,19 +514,21 @@ export function computeUsMarket({
         news_bearish: bearish,
         news_bullish: bullish,
         riskoff_hits: riskoffHits,
+        tnx_surge_veto: tnxSurgeVeto,
+        tnx_drop_boost: tnxDropBoost,
         ...extraNewsVals,
       },
     });
   }
 
-  // QQQ extra filters (exact match to cross.py lines 657-672)
+  // QQQ extra filters (strictly pre-open, exact match to cross.py)
   if (targetBars) {
     for (let idx = 0; idx < rawRows.length; idx += 1) {
       let belowMa20 = 0;
-      if (idx >= 19) {
+      if (idx >= 20) {
         let sum20 = 0;
         let ok = true;
-        for (let k = idx - 19; k <= idx; k += 1) {
+        for (let k = idx - 20; k < idx; k += 1) {
           const c = rawRows[k].rawClose;
           if (!Number.isFinite(c)) {
             ok = false;
@@ -509,12 +536,12 @@ export function computeUsMarket({
           }
           sum20 += c;
         }
-        if (ok && rawRows[idx].rawClose < sum20 / 20) belowMa20 = 1;
+        if (ok && rawRows[idx - 1].rawClose < sum20 / 20) belowMa20 = 1;
       }
       let gapVeto = 0;
       const r = rawRows[idx];
-      if (r.rawEntry !== null && Number.isFinite(r.rawClose) && r.rawClose !== 0) {
-        if (r.rawEntry / r.rawClose - 1.0 > 0.015) gapVeto = 1;
+      if (idx > 0 && Number.isFinite(r.rawOpen) && Number.isFinite(rawRows[idx - 1].rawClose) && rawRows[idx - 1].rawClose > 0) {
+        if (r.rawOpen / rawRows[idx - 1].rawClose - 1.0 > 0.015) gapVeto = 1;
       }
       r.comp.qqq_below_ma20 = belowMa20;
       r.comp.qqq_gap_veto = gapVeto;
@@ -622,11 +649,13 @@ export function computeSsecMarket({ ndxResult, ssecBars, contextKeys, fetchedAt,
   const kept = [];
   for (let i = first; i < n; i += 1) kept.push(i);
 
-  const ndxCompKeys = Object.keys(ndxRaw[0].comp);
-  const orderedKeys = [...(contextKeys && contextKeys.length ? contextKeys : [])];
+  const ndxCompKeys = Object.keys(ndxRaw[0].comp).filter((k) => k !== "tnx_drop_boost");
+  const orderedKeys = [...(contextKeys && contextKeys.length ? contextKeys : [])].filter(
+    (k) => k !== "tnx_drop_boost",
+  );
   if (!orderedKeys.length) {
     for (const k of ndxResult.orderedKeys) {
-      if (k !== "sell_composite") orderedKeys.push(k);
+      if (k !== "sell_composite" && k !== "tnx_drop_boost") orderedKeys.push(k);
     }
     orderedKeys.push("ssec_below_ma20", "ssec_gap_veto", "ssec_oversold_boost");
   }
@@ -774,7 +803,7 @@ export async function recomputeAllSignals(
       sql: "SELECT symbol, date, open, close, is_closed FROM bars WHERE symbol IN ('^NDX', 'QQQ', '000001.SS') ORDER BY symbol ASC, date ASC",
     },
     {
-      sql: "SELECT symbol, date, close FROM bars WHERE symbol IN ('^TNX', 'DX-Y.NYB', 'HYG', 'TLT', '^VIX') ORDER BY symbol ASC, date ASC",
+      sql: "SELECT symbol, date, close, is_closed FROM bars WHERE symbol IN ('^TNX', 'DX-Y.NYB', 'HYG', 'TLT', '^VIX') ORDER BY symbol ASC, date ASC",
     },
     {
       sql: `SELECT market, date, entry, entry_at, base_close, close3, close5, hit3,
@@ -826,11 +855,14 @@ export async function recomputeAllSignals(
   const scores = computeComposite(dates, factorBarsBySym);
   const recentNewsLabels = buildRecentNewsLabelMap(newsIndicators);
 
+  const tnxBars = factorBarsBySym.get("^TNX") || [];
+
   const ndxRes = computeUsMarket({
     market: "ndx",
     ndxBars,
     targetBars: null,
     scores,
+    tnxBars,
     calendar,
     contextKeys: contextsByMarket.ndx || [],
     existingByDate: existingByMarket.ndx,
@@ -845,6 +877,7 @@ export async function recomputeAllSignals(
     ndxBars,
     targetBars: qqqBars,
     scores,
+    tnxBars,
     calendar,
     contextKeys: contextsByMarket.qqq || [],
     existingByDate: existingByMarket.qqq,

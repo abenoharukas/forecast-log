@@ -1,13 +1,14 @@
-"""跨资产风险偏好：四个因子同时偏多时，指数之后 5 个交易日内更容易摸到更高价。
+"""跨资产风险偏好（严格开盘前 5 因子）：五个因子同时偏多时，指数自当日开盘起 5 个交易日内更容易走高。
 
-四个因子（都只用当天已知的收盘）：
+五个因子（严格只用交易日 T 开盘前已收盘的前值，即 bar.date < T，零盘中/盘后未来函数）：
 
-    10 年期收益率 20 日变化   下行 → 偏多
-    美元 20 日涨跌            走弱 → 偏多
-    信用 HYG/TLT 20 日涨跌    走强 → 偏多
-    VIX 相对一年中位          偏高 → 偏多
+    10 年期美债收益率 20 日变化   下行 → 偏多（中期贴现率趋势）
+    10 年期美债收益率 5 日变化    下行 → 偏多（短期利率冲击）
+    美元 20 日涨跌                走弱 → 偏多
+    信用 HYG/TLT 20 日涨跌        走强 → 偏多
+    VIX 相对一年中位              偏高 → 偏多
 
-每个因子做扩张 z 分数（只用当天及之前），四个取平均，得到复合分数。
+每个因子做扩张 z 分数（只用当天开盘前已知历史），五个等权平均，得到复合分数。
 
 打点规则三个日历事件都用上（日历由 LLM 拉，`data/events.json`）：
 
@@ -16,23 +17,8 @@
     加：离下一次 NFP 在 3 到 7 天之间，且分数 >= 历史中位
     减：FOMC 决议当天不打点（那天市场在等结果，方向最随机）
 
-成交口径：信号在 D 日**收盘后**成立，最早只能在 D+1 **开盘**成交，所以入场价 = D+1 的开盘价，
-窗口 = D+1 起 5 根收盘，**任何一根高于入场价**就算命中（不是「第 5 个交易日收盘更高」，也不是盘中最高价）。
-不能用 D 日自己的收盘当入场价：那个价是判断依据，同时也是已经过去的价格。
-
-三个窗口是分开挑的，不是随手写：CPI 0-3 天、NFP 3-7 天在 2015 年前后两段都高于基率；
-NFP 0-2 天低于基率（2015 年前 −2.4 个点，2015 后 −0.2 个点），
-FOMC 0-2 天两段方向相反（2015 前 +3.8 个点，2015 后 −2.5 个点），所以 FOMC 只用来否决决议当天。
-窗口本身是在旧口径（第 5 日收盘更高）下挑的，换口径后没有重挑，规则照旧。
-
-现状（2026-11-14 重算，开盘成交口径，三个日历事件 + 新闻否决都用上）：
-
-    价格侧       726 个点，命中 86.5%，同期基率 83.4%
-    再加新闻否决 629 个点，命中 86.0%，同期基率 83.4%（否决反而是减分项，见 README）
-
-留出期的阈值只用 2015 年之前的数据定。打点约占全部日子的 14%，其中约 101 个独立的 5 天窗口。
-日历来自 LLM（`data/events.json`，129 次 FOMC / 192 次 CPI / 192 次 NFP，$0.0016），
-它只提供「离 CPI 还有几天」，其余判断都在价格这一侧。
+成交口径：信号在交易日 T **开盘前**成立，可直接在 T 日 **开盘**成交，所以入场价与比较基准 = T 日开盘价，
+窗口 = T 日起 5 个交易日收盘（T..T+4），第 3 个交易日收盘（T+2）与第 5 个交易日收盘（T+4）对比开盘入场价。
 """
 
 from __future__ import annotations
@@ -53,37 +39,51 @@ HORIZON = 5
 QUANTILE = 0.90
 SELL_QUANTILE = 0.10
 MIN_HISTORY = 252
+TNX_SURGE_5D_BP = 0.15   # 10Y 美债 5 日急升 >= +15bp（百分点 0.15）触发可选否决
+TNX_DROP_5D_BP = -0.20   # 10Y 美债 5 日急降 <= -20bp（百分点 -0.20）触发可选补多
 
-# fetch 用：这四个因子背后的行情，以及备用（广度、黄金）
+# fetch 用：这五个因子背后的行情，以及备用（广度、黄金）
 CROSS_SYMBOLS = ("^TNX", "DX-Y.NYB", "HYG", "TLT", "SPY", "RSP", "GC=F", "^VIX")
 
 FACTORS = (
     ("^TNX", "diff20", -1.0),
+    ("^TNX", "diff5", -1.0),
     ("DX-Y.NYB", "ret20", -1.0),
     ("HYG/TLT", "ret20", 1.0),
     ("^VIX", "offset", 1.0),
 )
 
 
-def _aligned(dates: np.ndarray, series: Series) -> np.ndarray:
+def _aligned(dates: np.ndarray, series: Series, *, strict_before: bool = True) -> np.ndarray:
+    """对齐跨资产行情。
+
+    默认 `strict_before=True`（严格开盘前口径）：交易日 T 只取严格早于 T 且已收盘的最新收盘价
+    （`bar.date < T`），杜绝盘中未收盘价或当日盘后价泄漏到开盘前信号中。
+    """
     out = np.full(len(dates), np.nan)
-    bars = [(np.datetime64(bar.date), bar.close) for bar in series.bars]
+    closed_bars = [(np.datetime64(bar.date), bar.close) for bar in series.bars if bar.is_closed]
+    bars = closed_bars if closed_bars else [(np.datetime64(bar.date), bar.close) for bar in series.bars]
     pointer, last = 0, np.nan
     for position, day in enumerate(dates):
-        while pointer < len(bars) and bars[pointer][0] <= day:
-            last = bars[pointer][1]
-            pointer += 1
+        if strict_before:
+            while pointer < len(bars) and bars[pointer][0] < day:
+                last = bars[pointer][1]
+                pointer += 1
+        else:
+            while pointer < len(bars) and bars[pointer][0] <= day:
+                last = bars[pointer][1]
+                pointer += 1
         out[position] = last
     return out
 
 
-def _prices(root: Path, symbol: str, dates: np.ndarray) -> np.ndarray:
+def _prices(root: Path, symbol: str, dates: np.ndarray, *, strict_before: bool = True) -> np.ndarray:
     if "/" in symbol:
         left, right = symbol.split("/")
-        return _aligned(dates, load_series(root, left)) / _aligned(
-            dates, load_series(root, right)
+        return _aligned(dates, load_series(root, left), strict_before=strict_before) / _aligned(
+            dates, load_series(root, right), strict_before=strict_before
         )
-    return _aligned(dates, load_series(root, symbol))
+    return _aligned(dates, load_series(root, symbol), strict_before=strict_before)
 
 
 def _leg(values: np.ndarray, how: str) -> np.ndarray:
@@ -92,6 +92,8 @@ def _leg(values: np.ndarray, how: str) -> np.ndarray:
         out[20:] = np.log(values[20:]) - np.log(values[:-20])
     elif how == "diff20":
         out[20:] = values[20:] - values[:-20]
+    elif how == "diff5":
+        out[5:] = values[5:] - values[:-5]
     elif how == "offset":
         for i in range(252, len(values)):
             window = values[i - 251 : i + 1]
@@ -103,14 +105,14 @@ def _leg(values: np.ndarray, how: str) -> np.ndarray:
 
 
 def composite(root: Path, series: Series, factors=FACTORS) -> np.ndarray:
-    """复合分数。四个因子缺一个就是 NaN，不拿三个糊弄。
+    """复合分数（5 因子，严格开盘前口径）。五个因子缺一个就是 NaN，不糊弄。
 
     `factors` 可换：换一组跨资产因子，标准化和取平均的方式不动。
     """
     dates = np.array([np.datetime64(bar.date) for bar in series.bars])
     parts = []
     for symbol, how, sign in factors:
-        raw = _leg(_prices(root, symbol, dates), how)
+        raw = _leg(_prices(root, symbol, dates, strict_before=True), how)
         parts.append(sign * expanding_z(raw))
     stacked = np.column_stack(parts)
     return np.where(np.isnan(stacked).any(axis=1), np.nan, stacked.mean(axis=1))
@@ -236,10 +238,10 @@ def _calendar_distance(root: Path, dates: list[str]) -> dict[str, np.ndarray] | 
 CONTEXTS: list[dict] = [
     {
         "key": "composite",
-        "label": "Cross-asset composite (4 factors)",
+        "label": "Cross-asset composite (5 factors · pre-open)",
         "kind": "trigger",
         "required": True,          # 基础条件：关掉它就没有任何信号，界面锁死
-        "note": "z-score of yields, dollar, credit, VIX; signal above the 90th percentile",
+        "note": "pre-open z-score of 10Y yield (20d & 5d), dollar, HYG/TLT credit, VIX; signal above 90th pct",
         "available_from": None,
     },
     {
@@ -407,12 +409,8 @@ def calls(root: Path, series: Series, target: Series | None = None) -> list[Call
     calendar = _calendar_distance(root, dates)
     news, _ = _news_labels(root)
     keyword_features = _keyword_features(root, dates)
-    # 信号在 D 日收盘后才成立，所以最早只能在 D+1 的**开盘**成交。
-    # 入场价取 D+1 的开盘价：用 D 日自己的收盘当入场价，等于拿同一个价既做判断又做成交，
-    # 收盘那一刻信号才成立，那个价已经拿不到了。
-    # 窗口仍然是入场日加上之后 4 个收盘，共 5 根，任何一根高过入场价就算命中。
-    # `close3` / `close5` 是第 3 根、第 5 根收盘。判定就用这两个数，不再看「期间任意一根」：
-    # 第 3 天收盘高于买入价 = 绿；第 3 天没到、第 5 天到了 = 黄；第 5 天还没到 = 灰。
+    # 严格开盘前口径：交易日 T 的信号在 T 开盘前成立（因子全部取 T-1 已收盘，新闻取 T-1），
+    # 实盘可直接在 T 日开盘（opens[i]）入场，窗口为 T..T+4 共 5 个交易日收盘。
     entry = np.full(n, np.nan)
     entry_at: list[str | None] = [None] * n
     peak = np.full(n, np.nan)
@@ -420,21 +418,20 @@ def calls(root: Path, series: Series, target: Series | None = None) -> list[Call
     close3 = np.full(n, np.nan)
     close5 = np.full(n, np.nan)
     base_close = np.full(n, np.nan)
-    # 判定基准 = 信号那天的收盘价（你预测时屏幕上那个价）。之后的第 3 天、第 5 天收盘拿它比。
-    # 买入价仍然记下（次日开盘，唯一能成交的价），但它不决定颜色。
-    for i in range(n - HORIZON - 1):
-        j = i + 1
-        window = closes[j + 1 : j + 1 + HORIZON]
-        if not np.isfinite(opens[j]) or not np.all(np.isfinite(window)):
+    for i in range(n - HORIZON + 1):
+        window = closes[i : i + HORIZON]
+        if not np.isfinite(opens[i]) or not np.all(np.isfinite(window)):
             continue
-        entry[i] = opens[j]
-        entry_at[i] = dates[j]
-        base_close[i] = closes[i]
-        close3[i] = closes[i + 3]
-        close5[i] = closes[i + 5]
+        entry[i] = opens[i]
+        entry_at[i] = dates[i]
+        base_close[i] = opens[i]
+        close3[i] = closes[i + 2]
+        close5[i] = closes[i + HORIZON - 1]
         offset = int(np.argmax(window))
         peak[i] = window[offset]
-        peak_at[i] = dates[j + 1 + offset]
+        peak_at[i] = dates[i + offset]
+    tnx_pre = _aligned(np.array([np.datetime64(d) for d in dates]), load_series(root, "^TNX"), strict_before=True)
+    tnx_d5 = _leg(tnx_pre, "diff5")
     out = []
     for i in range(n):
         if np.isnan(scores[i]) or i < MIN_HISTORY:
@@ -446,21 +443,9 @@ def calls(root: Path, series: Series, target: Series | None = None) -> list[Call
         threshold = float(np.quantile(history, QUANTILE))
         sell_threshold = float(np.quantile(history, SELL_QUANTILE))
         middle = float(np.quantile(history, 0.50))
-        flag = int(scores[i] >= threshold)
-        if calendar is not None:
-            above_middle = scores[i] >= middle
-            if not flag:
-                # 第二个触发：CPI 前 3 天，分数不低于中位
-                flag = int(above_middle and calendar["cpi"][i] <= CPI_WINDOW)
-            if not flag:
-                # 第三个触发：NFP 前 3-7 天（0-2 天在 2015 年前低于基率，不用）
-                low, high = NFP_WINDOW
-                flag = int(above_middle and low <= calendar["nfp"][i] <= high)
-            if flag and calendar["fomc"][i] == 0:
-                # FOMC 决议当天：市场在等 2 点的结果，方向最随机，不打点
-                flag = 0
-        # ---- 逐列标签：后面所有组合都从这些列算出来，不再各写一套逻辑
-        label = news.get(dates[i]) or {}
+        # ---- 逐列标签：新闻严格取前一个交易日（T-1），确保开盘前已知
+        news_day = dates[i - 1] if i > 0 else dates[i]
+        label = news.get(news_day) or {}
         bearish = int(label.get("surprise") == "strong" and label.get("direction") == "bearish")
         bullish = int(label.get("surprise") == "strong" and label.get("direction") == "bullish")
         if calendar is None:
@@ -473,10 +458,11 @@ def calls(root: Path, series: Series, target: Series | None = None) -> list[Call
             fomc_day = int(calendar["fomc"][i] == 0)
         composite_flag = int(scores[i] >= threshold)
         sell_composite_flag = int(scores[i] <= sell_threshold)
+        tnx_surge = int(np.isfinite(tnx_d5[i]) and tnx_d5[i] >= TNX_SURGE_5D_BP)
 
-        price_only = flag
-        # 默认买入组合 = 复合分数(≥90%) + 日历触发 − FOMC 当天 − 强利空意外
-        flag = int(bool(composite_flag or cal_cpi or cal_nfp) and not fomc_day and not bearish)
+        price_only = int(bool(composite_flag or cal_cpi or cal_nfp) and not fomc_day and not tnx_surge)
+        # 默认买入组合 = 复合分数(≥90%) + 日历触发 − FOMC 当天 − 10Y美债5日急升(≥+15bp) − 强利空意外
+        flag = int(bool(price_only) and not bearish)
         # 默认卖出组合 = 复合分数(≤10%) − FOMC 当天 − 强利多意外
         sell_flag = int(bool(sell_composite_flag) and not fomc_day and not bullish)
         resolved = np.isfinite(peak[i]) and np.isfinite(entry[i])
@@ -499,7 +485,7 @@ def calls(root: Path, series: Series, target: Series | None = None) -> list[Call
                 threshold=threshold,
                 flag=flag,
                 outcome=outcome,
-                target=dates[i + HORIZON] if resolved else None,
+                target=dates[i + HORIZON - 1] if resolved else None,
                 peak=float(peak[i]) if resolved else None,
                 peak_at=peak_at[i],
                 price_only=price_only,
@@ -513,7 +499,7 @@ def calls(root: Path, series: Series, target: Series | None = None) -> list[Call
                 fomc_day=fomc_day,
                 news_bearish=bearish,
                 news_bullish=bullish,
-                riskoff_hits=keyword_features.get(dates[i], 0),
+                riskoff_hits=keyword_features.get(news_day, 0),
                 is_closed=closed_flags[i],
             )
         )
@@ -650,22 +636,62 @@ def document(
     sell_summary = tally_sell(resolved)
     _, news_provenance = _news_labels(root)
     news_provenance["vetoed_signals"] = sum(row.news_veto for row in resolved)
-    news_columns, news_contexts = _news_providers(root, [row.date for row in rows])
+    # 新闻提供商列（如 Qwen）按严格开盘前口径对齐前一日新闻
+    row_dates = [row.date for row in rows]
+    prev_row_dates = [row_dates[i - 1] if i > 0 else row_dates[i] for i in range(len(row_dates))]
+    news_columns, news_contexts = _news_providers(root, prev_row_dates)
 
+    # 美债独立可选上下文（严格开盘前：用 bar.date < row.date 的 10Y 收益率 5 日变化）
     extra_columns: dict[str, list[int]] = {}
     extra_contexts: list[dict] = []
+    if rows:
+        row_dates_np = np.array([np.datetime64(d) for d in row_dates])
+        tnx_pre = _aligned(row_dates_np, load_series(root, "^TNX"), strict_before=True)
+        tnx_d5 = _leg(tnx_pre, "diff5")
+        scores_arr = np.array([row.score for row in rows], dtype=float)
+        tnx_surge_veto: list[int] = []
+        tnx_drop_boost: list[int] = []
+        for idx in range(len(rows)):
+            d5 = tnx_d5[idx]
+            tnx_surge_veto.append(int(np.isfinite(d5) and d5 >= TNX_SURGE_5D_BP))
+            med = float(np.median(scores_arr[: idx + 1]))
+            tnx_drop_boost.append(int(np.isfinite(d5) and d5 <= TNX_DROP_5D_BP and scores_arr[idx] >= med))
+        extra_columns["tnx_surge_veto"] = tnx_surge_veto
+        extra_columns["tnx_drop_boost"] = tnx_drop_boost
+        extra_contexts.extend(
+            [
+                {
+                    "key": "tnx_surge_veto",
+                    "label": "US 10Y Treasury surge (pre-open 5d ≥ +15bp)",
+                    "kind": "veto",
+                    "note": "开盘前 10Y 美债收益率 5 日急升 ≥ +15bp 时否决买入（规避利率冲击）",
+                    "available_from": rows[0].date,
+                },
+                {
+                    "key": "tnx_drop_boost",
+                    "label": "US 10Y Treasury drop (pre-open 5d ≤ -20bp)",
+                    "kind": "boost",
+                    "note": "开盘前 10Y 美债收益率 5 日急降 ≤ -20bp 且复合分 ≥ 中位时补多信号",
+                    "available_from": rows[0].date,
+                },
+            ]
+        )
+
     if target is not None:
         closes_arr = np.array([row.close for row in rows], dtype=float)
+        opens_arr = np.array([np.nan if row.open is None else float(row.open) for row in rows], dtype=float)
         below_ma20: list[int] = []
         gap_veto: list[int] = []
         for idx, row in enumerate(rows):
-            if idx >= 19 and np.all(np.isfinite(closes_arr[idx - 19 : idx + 1])):
-                ma20 = float(np.mean(closes_arr[idx - 19 : idx + 1]))
-                below_ma20.append(int(closes_arr[idx] < ma20))
+            # 严格开盘前：用截至 T-1 的 20 根收盘判断趋势
+            if idx >= 20 and np.all(np.isfinite(closes_arr[idx - 20 : idx])):
+                ma20 = float(np.mean(closes_arr[idx - 20 : idx]))
+                below_ma20.append(int(closes_arr[idx - 1] < ma20))
             else:
                 below_ma20.append(0)
-            if row.entry is not None and row.close and np.isfinite(row.close):
-                gap_veto.append(int((row.entry / row.close - 1.0) > 0.015))
+            # 开盘跳空过滤：当日开盘价较前一日收盘高开 > +1.5%
+            if idx > 0 and np.isfinite(opens_arr[idx]) and np.isfinite(closes_arr[idx - 1]) and closes_arr[idx - 1] > 0:
+                gap_veto.append(int((opens_arr[idx] / closes_arr[idx - 1] - 1.0) > 0.015))
             else:
                 gap_veto.append(0)
         extra_columns["qqq_below_ma20"] = below_ma20
@@ -673,16 +699,16 @@ def document(
         extra_contexts.extend([
             {
                 "key": "qqq_below_ma20",
-                "label": f"{label} trend filter — Below 20-day MA",
+                "label": f"{label} trend filter — Below 20-day MA (pre-open)",
                 "kind": "veto",
-                "note": f"veto signal when {label} closes below its 20-session moving average",
+                "note": f"veto signal when {label} prior close is below its 20-session moving average",
                 "available_from": rows[0].date if rows else None,
             },
             {
                 "key": "qqq_gap_veto",
-                "label": f"{label} overnight gap > +1.5%",
+                "label": f"{label} open gap > +1.5%",
                 "kind": "veto",
-                "note": f"veto entry when {label} next-session open gaps up more than 1.5% above signal close",
+                "note": f"veto entry when {label} opens more than 1.5% above prior close",
                 "available_from": rows[0].date if rows else None,
             },
         ])
@@ -692,27 +718,25 @@ def document(
         "question": {
             "horizon": HORIZON,
             "text": (
-                f"Cross-asset risk appetite long → is the {label} close {HORIZON} sessions later "
-                "above the basis close?"
+                f"Pre-open 5-factor cross-asset risk appetite → is the {label} close {HORIZON} sessions "
+                "from open above today's open?"
             ),
             "factors": [
-                "Factor 1 — 10Y Treasury yield down over 20 sessions",
-                "Factor 2 — dollar index weaker over 20 sessions",
-                "Factor 3 — credit HYG/TLT stronger over 20 sessions",
-                "Factor 4 — VIX above its one-year median",
+                "Factor 1 — 10Y Treasury yield down over 20 sessions (pre-open prior close)",
+                "Factor 2 — 10Y Treasury yield down over 5 sessions (pre-open short-term rate shock)",
+                "Factor 3 — dollar index weaker over 20 sessions (pre-open prior close)",
+                "Factor 4 — credit HYG/TLT stronger over 20 sessions (pre-open prior close)",
+                "Factor 5 — VIX above its one-year median (pre-open prior close)",
                 "Add: within 3 days before CPI, or 3-7 days before NFP, with the average at or above the median (calendar pulled by the LLM)",
                 "Remove: no point on the FOMC decision day",
-                "Remove: LLM reads a strong bearish surprise in the day's news (news veto; see the with/without table)",
+                "Remove: LLM reads a strong bearish surprise in prior day's news (pre-open news veto)",
             ],
             "rule": (
-                f"Average the four standardised factors; mark a point above the {int(QUANTILE * 100)}th percentile "
-                "of all history up to that day, or within 3 days before CPI / 3-7 days before NFP with the score "
-                "at or above the median; no point on the FOMC decision day; and the news veto removes signals on "
-                "days the LLM labels as a strong bearish surprise. A point is issued on a close, so that close "
-                "is the basis of the call: the close 3 sessions later and the close 5 sessions later are compared "
-                f"against it, and the call is a hit when the day-{HORIZON} close is above the basis. The next "
-                "session's open is recorded as `entry` — the price you could actually pay — but it does not "
-                "decide the call."
+                f"Average the five strictly pre-open standardised factors (using only closed sessions strictly before day T); "
+                f"mark a BUY above the {int(QUANTILE * 100)}th percentile of expanding history, or within 3 days before CPI / "
+                "3-7 days before NFP with score ≥ median; no signal on FOMC decision day; and prior-day strong bearish news vetoes BUY. "
+                "Because every factor is known before day T opens, entry and basis equal day T's open, compared against the 3rd-session "
+                f"(T+2) and {HORIZON}th-session (T+4) closes."
             ),
         },
         "fetched_at": series.fetched_at,

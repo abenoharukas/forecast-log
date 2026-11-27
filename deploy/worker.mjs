@@ -1022,10 +1022,13 @@ function fmtPrice(value) {
 async function chatContext(db, market) {
   const instrument = INSTRUMENT[market] || INSTRUMENT.ndx;
   try {
-    const [bars, sigRows, recentNews] = await db.batch([
-      { sql: "SELECT date, open, high, low, close, is_closed FROM bars WHERE symbol = ? ORDER BY date DESC LIMIT 2", params: [instrument] },
-      { sql: "SELECT date, flag, score, threshold FROM signals WHERE market = ? ORDER BY date DESC LIMIT 1", params: [market] },
-      { sql: "SELECT published_at, title FROM news WHERE doc_id != '' ORDER BY substr(published_at,1,10) DESC, published_at DESC LIMIT 5" },
+    const [[bars, sigRows, recentNews], crossAssets] = await Promise.all([
+      db.batch([
+        { sql: "SELECT date, open, high, low, close, is_closed FROM bars WHERE symbol = ? ORDER BY date DESC LIMIT 2", params: [instrument] },
+        { sql: "SELECT date, flag, score, threshold FROM signals WHERE market = ? ORDER BY date DESC LIMIT 1", params: [market] },
+        { sql: "SELECT published_at, title FROM news WHERE doc_id != '' ORDER BY substr(published_at,1,10) DESC, published_at DESC LIMIT 5" },
+      ]),
+      crossAssetsSnapshot(db),
     ]);
     const signal = sigRows[0];
     if (!bars.length) {
@@ -1041,8 +1044,28 @@ async function chatContext(db, market) {
           ? `（合成得分 ${Number(signal.score).toFixed(3)} / 阈值 ${Number(signal.threshold).toFixed(3)}）`
           : "")
       : "";
+    const shortNames = {
+      "^TNX": "10Y美债 ^TNX",
+      TLT: "20Y+美债 TLT",
+      "DX-Y.NYB": "美元 DXY",
+      "HYG/TLT": "信用 HYG/TLT",
+      "^VIX": "恐慌 VIX",
+    };
+    const assetParts = (crossAssets || []).slice(0, 5).map((a) => {
+      const name = shortNames[a.symbol] || a.symbol;
+      if (a.unit === "diff") {
+        const c5 = a.chg_5d != null ? `${a.chg_5d >= 0 ? "+" : ""}${Math.round(a.chg_5d * 100)}bp` : "—";
+        const c20 = a.chg_20d != null ? ` / 20d ${a.chg_20d >= 0 ? "+" : ""}${Math.round(a.chg_20d * 100)}bp` : "";
+        return `${name} ${Number(a.close).toFixed(2)}%(5d ${c5}${c20})`;
+      }
+      const c5 = a.chg_5d != null ? `${a.chg_5d >= 0 ? "+" : ""}${Number(a.chg_5d).toFixed(2)}%` : "—";
+      return `${name} ${a.close}(5d ${c5})`;
+    });
+    const crossLine = assetParts.length
+      ? `3. 开盘前跨资产(5因子已收盘前值)：${assetParts.join(" · ")}`
+      : "";
     const newsLine = recentNews.length
-      ? `3. 最新新闻参考：` + recentNews.map((n) => `[${String(n.published_at || "").slice(0, 10)}] ${String(n.title || "").slice(0, 80)}`).join("；")
+      ? `4. 最新新闻参考：` + recentNews.map((n) => `[${String(n.published_at || "").slice(0, 10)}] ${String(n.title || "").slice(0, 80)}`).join("；")
       : "";
     return {
       market,
@@ -1052,6 +1075,7 @@ async function chatContext(db, market) {
         `【标的】${instrument} · 基准日 ${latest.date}（${Number(latest.is_closed) ? "已收盘" : "盘中未收盘"}）`,
         `1. 当前盘面：收/现价 ${Number(latest.close).toFixed(2)}（当日 ${pct}），开 ${fmtPrice(latest.open)} / 高 ${fmtPrice(latest.high)} / 低 ${fmtPrice(latest.low)}`,
         signalLine ? `2. ${signalLine}` : "",
+        crossLine,
         newsLine,
       ]
         .filter(Boolean)
@@ -1519,9 +1543,14 @@ async function crossAssetsSnapshot(db) {
     if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
     bySym.get(r.symbol).push(r);
   }
+  const closedFor = (symbol) => {
+    const raw = bySym.get(symbol) || [];
+    const closed = raw.filter((r) => Number(r.is_closed) !== 0);
+    return closed.length ? closed : raw;
+  };
   const pct = (a, b) => (b ? rnd((a / b - 1) * 100, 2) : null);
   const buildSingle = (symbol, label, unit, dir) => {
-    const arr = bySym.get(symbol);
+    const arr = closedFor(symbol);
     if (!arr || !arr.length) return null;
     const last = arr[arr.length - 1];
     const c0 = Number(last.close);
@@ -1547,6 +1576,7 @@ async function crossAssetsSnapshot(db) {
   const out = [];
   for (const spec of [
     ["^TNX", "10Y 美债收益率", "diff", "down"],
+    ["TLT", "20Y+ 长债 ETF (TLT)", "pct", "up"],
     ["DX-Y.NYB", "美元指数 DXY", "pct", "down"],
     ["^VIX", "标普波动率 VIX", "pct", "high"],
     ["^VXN", "纳指波动率 VXN", "pct", "high"],
@@ -1555,8 +1585,8 @@ async function crossAssetsSnapshot(db) {
     const item = buildSingle(...spec);
     if (item) out.push(item);
   }
-  const hyg = bySym.get("HYG") || [];
-  const tlt = bySym.get("TLT") || [];
+  const hyg = closedFor("HYG");
+  const tlt = closedFor("TLT");
   if (hyg.length && tlt.length) {
     const tltMap = new Map(tlt.map((r) => [r.date, Number(r.close)]));
     const ratios = hyg.filter((r) => tltMap.get(r.date) > 0).map((r) => [r.date, Number(r.close) / tltMap.get(r.date)]);
@@ -1566,7 +1596,7 @@ async function crossAssetsSnapshot(db) {
       const r5 = ratios.length >= 6 ? ratios[ratios.length - 6][1] : null;
       const r20 = ratios.length >= 21 ? ratios[ratios.length - 21][1] : null;
       const c20 = r20 != null ? pct(r0, r20) : null;
-      out.splice(2, 0, {
+      out.splice(3, 0, {
         symbol: "HYG/TLT",
         label: "信用风险偏好 (HYG/TLT)",
         date: d0,
@@ -1803,7 +1833,7 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
 
     const [barRows, newsRows, evDoc, llmInd, polyMeta] = await Promise.all([
       db.all(
-        `SELECT symbol, date, close FROM bars WHERE symbol IN (${syms.map(() => "?").join(",")}) AND date >= ? AND date <= ? ORDER BY symbol ASC, date ASC`,
+        `SELECT symbol, date, close, is_closed FROM bars WHERE symbol IN (${syms.map(() => "?").join(",")}) AND date >= ? AND date <= ? ORDER BY symbol ASC, date ASC`,
         [...syms, startCutoff, maxDay],
       ),
       db.all(
@@ -1817,7 +1847,8 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
 
     const bySym = new Map();
     for (const r of barRows) {
-      if (r.symbol !== "000001.SS" && r.date > sigIso) continue;
+      // 严格开盘前口径：美股与跨资产因子只取 date < sigIso 且已收盘的前值
+      if (r.symbol !== "000001.SS" && (r.date >= sigIso || Number(r.is_closed) === 0)) continue;
       if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
       bySym.get(r.symbol).push(r);
     }
@@ -1827,15 +1858,46 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
     const tnx = bySym.get("^TNX") || [];
     if (tnx.length) {
       const c0 = Number(tnx[tnx.length - 1].close);
-      const d20 = tnx.length >= 21 ? rnd(c0 - Number(tnx[tnx.length - 21].close), 3) : null;
+      const d5Bp = tnx.length >= 6 ? Math.round((c0 - Number(tnx[tnx.length - 6].close)) * 100) : null;
+      const d20Bp = tnx.length >= 21 ? Math.round((c0 - Number(tnx[tnx.length - 21].close)) * 100) : null;
+      const parts = [];
+      if (d5Bp != null) parts.push(`5d ${d5Bp >= 0 ? "+" : ""}${d5Bp}bp`);
+      if (d20Bp != null) parts.push(`20d ${d20Bp >= 0 ? "+" : ""}${d20Bp}bp`);
       crossFactors.push({
         symbol: "^TNX",
-        label: "10Y 美债收益率",
+        label: "10Y 美债收益率（开盘前）",
         date: tnx[tnx.length - 1].date,
         close: rnd(c0, 3),
-        metric: d20 != null ? `20d ${d20 >= 0 ? "+" : ""}${d20.toFixed(2)}` : "—",
-        tone: d20 != null && d20 < 0 ? "bull" : d20 != null && d20 > 0 ? "bear" : "neutral",
-        note: d20 != null && d20 < 0 ? "收益率下行 → 估值偏多" : "收益率上行 → 贴现偏空",
+        metric: parts.length ? parts.join(" · ") : "—",
+        tone: d20Bp != null && d20Bp < 0 ? "bull" : d20Bp != null && d20Bp > 0 ? "bear" : "neutral",
+        note:
+          d5Bp != null && d5Bp >= 15
+            ? "5日急升 ≥ +15bp（利率冲击偏空）"
+            : d5Bp != null && d5Bp <= -20
+              ? "5日急降 ≤ -20bp（贴现率下行催化）"
+              : d20Bp != null && d20Bp < 0
+                ? "收益率下行 → 估值偏多"
+                : "收益率上行 → 贴现偏空",
+      });
+    }
+    const tlt = bySym.get("TLT") || [];
+    if (tlt.length) {
+      const c0 = Number(tlt[tlt.length - 1].close);
+      const p5 = tlt.length >= 6 ? pct(c0, Number(tlt[tlt.length - 6].close)) : null;
+      const p20 = tlt.length >= 21 ? pct(c0, Number(tlt[tlt.length - 21].close)) : null;
+      crossFactors.push({
+        symbol: "TLT",
+        label: "20Y+ 长债 ETF（开盘前）",
+        date: tlt[tlt.length - 1].date,
+        close: rnd(c0, 2),
+        metric:
+          p5 != null && p20 != null
+            ? `5d ${p5 >= 0 ? "+" : ""}${p5.toFixed(2)}% · 20d ${p20 >= 0 ? "+" : ""}${p20.toFixed(2)}%`
+            : p20 != null
+              ? `20d ${p20 >= 0 ? "+" : ""}${p20.toFixed(2)}%`
+              : "—",
+        tone: p5 != null && p5 > 0 ? "bull" : p5 != null && p5 < 0 ? "bear" : "neutral",
+        note: p5 != null && p5 > 0 ? "长债走强 → 长端利率缓和" : "长债承压 → 利率上行压力",
       });
     }
     const dxy = bySym.get("DX-Y.NYB") || [];
@@ -1844,7 +1906,7 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
       const p20 = dxy.length >= 21 ? pct(c0, Number(dxy[dxy.length - 21].close)) : null;
       crossFactors.push({
         symbol: "DX-Y.NYB",
-        label: "美元指数 DXY",
+        label: "美元指数 DXY（开盘前）",
         date: dxy[dxy.length - 1].date,
         close: rnd(c0, 2),
         metric: p20 != null ? `20d ${p20 >= 0 ? "+" : ""}${p20.toFixed(2)}%` : "—",
@@ -1853,7 +1915,6 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
       });
     }
     const hyg = bySym.get("HYG") || [];
-    const tlt = bySym.get("TLT") || [];
     if (hyg.length && tlt.length) {
       const tltMap = new Map(tlt.map((r) => [r.date, Number(r.close)]));
       const ratios = hyg.filter((r) => tltMap.get(r.date) > 0).map((r) => [r.date, Number(r.close) / tltMap.get(r.date)]);

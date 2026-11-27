@@ -119,27 +119,25 @@ def _question_meta(market: str, instrument: str) -> dict[str, Any]:
         "question": {
             "horizon": HORIZON,
             "text": (
-                f"Cross-asset risk appetite long → is the {instrument} close {HORIZON} sessions later "
-                "above the basis close?"
+                f"Pre-open 5-factor cross-asset risk appetite → is the {instrument} close {HORIZON} sessions "
+                "from open above today's open?"
             ),
             "factors": [
-                "Factor 1 — 10Y Treasury yield down over 20 sessions",
-                "Factor 2 — dollar index weaker over 20 sessions",
-                "Factor 3 — credit HYG/TLT stronger over 20 sessions",
-                "Factor 4 — VIX above its one-year median",
+                "Factor 1 — 10Y Treasury yield down over 20 sessions (pre-open prior close)",
+                "Factor 2 — 10Y Treasury yield down over 5 sessions (pre-open short-term rate shock)",
+                "Factor 3 — dollar index weaker over 20 sessions (pre-open prior close)",
+                "Factor 4 — credit HYG/TLT stronger over 20 sessions (pre-open prior close)",
+                "Factor 5 — VIX above its one-year median (pre-open prior close)",
                 "Add: within 3 days before CPI, or 3-7 days before NFP, with the average at or above the median (calendar pulled by the LLM)",
                 "Remove: no point on the FOMC decision day",
-                "Remove: LLM reads a strong bearish surprise in the day's news (news veto; see the with/without table)",
+                "Remove: LLM reads a strong bearish surprise in prior day's news (pre-open news veto)",
             ],
             "rule": (
-                f"Average the four standardised factors; mark a point above the {int(QUANTILE * 100)}th percentile "
-                "of all history up to that day, or within 3 days before CPI / 3-7 days before NFP with the score "
-                "at or above the median; no point on the FOMC decision day; and the news veto removes signals on "
-                "days the LLM labels as a strong bearish surprise. A point is issued on a close, so that close "
-                "is the basis of the call: the close 3 sessions later and the close 5 sessions later are compared "
-                f"against it, and the call is a hit when the day-{HORIZON} close is above the basis. The next "
-                "session's open is recorded as `entry` — the price you could actually pay — but it does not "
-                "decide the call."
+                f"Average the five strictly pre-open standardised factors (using only closed sessions strictly before day T); "
+                f"mark a BUY above the {int(QUANTILE * 100)}th percentile of expanding history, or within 3 days before CPI / "
+                "3-7 days before NFP with score ≥ median; no signal on FOMC decision day; and prior-day strong bearish news vetoes BUY. "
+                "Because every factor is known before day T opens, entry and basis equal day T's open, compared against the 3rd-session "
+                f"(T+2) and {HORIZON}th-session (T+4) closes."
             ),
         },
     }
@@ -164,22 +162,40 @@ def _contexts_for_market(
         for item in CONTEXTS
     ]
     _, news_contexts = _news_providers(root, ref_dates)
-    extra: list[dict[str, Any]] = []
+    extra: list[dict[str, Any]] = [
+        {
+            "key": "tnx_surge_veto",
+            "label": "US 10Y Treasury surge (pre-open 5d ≥ +15bp)",
+            "kind": "veto",
+            "note": "开盘前 10Y 美债收益率 5 日急升 ≥ +15bp 时否决买入（默认开启，规避利率冲击）",
+            "available_from": first_day,
+        }
+    ]
+    if market in ("ndx", "qqq"):
+        extra.append(
+            {
+                "key": "tnx_drop_boost",
+                "label": "US 10Y Treasury drop (pre-open 5d ≤ -20bp)",
+                "kind": "boost",
+                "note": "开盘前 10Y 美债收益率 5 日急降 ≤ -20bp 且复合分 ≥ 中位时补多信号",
+                "available_from": first_day,
+            }
+        )
     if market == "qqq":
         extra.extend(
             [
                 {
                     "key": "qqq_below_ma20",
-                    "label": f"{instrument} trend filter — Below 20-day MA",
+                    "label": f"{instrument} trend filter — Below 20-day MA (pre-open)",
                     "kind": "veto",
-                    "note": f"veto signal when {instrument} closes below its 20-session moving average",
+                    "note": f"veto signal when {instrument} prior close is below its 20-session moving average",
                     "available_from": first_day,
                 },
                 {
                     "key": "qqq_gap_veto",
-                    "label": f"{instrument} overnight gap > +1.5%",
+                    "label": f"{instrument} open gap > +1.5%",
                     "kind": "veto",
-                    "note": f"veto entry when {instrument} next-session open gaps up more than 1.5% above signal close",
+                    "note": f"veto entry when {instrument} opens more than 1.5% above prior close",
                     "available_from": first_day,
                 },
             ]
@@ -587,9 +603,16 @@ def save_cross_market(root: Path, market: str, doc: dict) -> int:
                 or (prev["outcome"] is None and s.get("outcome") is not None)
                 or (prev["sell_flag"] is None and s.get("sell_flag") is not None)
                 or (prev["sell_threshold"] is None and s.get("sell_threshold") is not None)
+                or prev["flag"] != s.get("flag")
+                or prev["sell_flag"] != s.get("sell_flag")
+                or prev["score"] != s.get("score")
+                or prev["outcome"] != s.get("outcome")
+                or prev["factors_packed"] != s.get("factors_packed")
             ):
-                for back in range(max(0, idx - 7), idx + 1):
-                    dirty_indices.add(back)
+                dirty_indices.add(idx)
+                if prev is None or prev["is_closed"] == 0 or not s.get("is_closed", 1):
+                    for back in range(max(0, idx - 7), idx + 1):
+                        dirty_indices.add(back)
 
         for idx in range(max(0, len(all_sessions) - 7), len(all_sessions)):
             s = all_sessions[idx]

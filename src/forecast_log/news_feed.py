@@ -342,14 +342,20 @@ def _pct_change(latest: float, prev: float) -> float | None:
 
 
 def _cross_assets_reference(root: Path) -> list[dict]:
-    """从 bars 表汇总 5 日涨跌预测的核心跨资产参考指标快照。"""
+    """从 bars 表汇总 5 日涨跌预测的核心跨资产参考指标快照（严格优先取已收盘前值，匹配开盘前口径）。"""
     out: list[dict] = []
 
-    def _single(symbol: str, label: str, unit: str, bullish_when: str) -> dict | None:
+    def _closed_bars(symbol: str):
         series = get_series(root, symbol)
         if series is None or not series.bars:
             return None
-        bars = series.bars
+        closed = [b for b in series.bars if b.is_closed]
+        return closed if closed else list(series.bars)
+
+    def _single(symbol: str, label: str, unit: str, bullish_when: str) -> dict | None:
+        bars = _closed_bars(symbol)
+        if not bars:
+            return None
         last = bars[-1]
         c0 = float(last.close)
         c1 = float(bars[-2].close) if len(bars) >= 2 else None
@@ -392,6 +398,7 @@ def _cross_assets_reference(root: Path) -> list[dict]:
 
     for spec in (
         ("^TNX", "10Y 美债收益率", "diff", "down"),
+        ("TLT", "20Y+ 长债 ETF (TLT)", "pct", "up"),
         ("DX-Y.NYB", "美元指数 DXY", "pct", "down"),
         ("^VIX", "标普波动率 VIX", "pct", "high"),
         ("^VXN", "纳指波动率 VXN", "pct", "high"),
@@ -401,12 +408,12 @@ def _cross_assets_reference(root: Path) -> list[dict]:
         if row:
             out.append(row)
 
-    # HYG/TLT 信用风险偏好比（核心因子 3）
-    hyg = get_series(root, "HYG")
-    tlt = get_series(root, "TLT")
-    if hyg and tlt and hyg.bars and tlt.bars:
-        tlt_by_date = {b.date: float(b.close) for b in tlt.bars}
-        ratios = [(b.date, float(b.close) / tlt_by_date[b.date]) for b in hyg.bars if b.date in tlt_by_date and tlt_by_date[b.date] > 0]
+    # HYG/TLT 信用风险偏好比（核心因子 4）
+    hyg_bars = _closed_bars("HYG")
+    tlt_bars = _closed_bars("TLT")
+    if hyg_bars and tlt_bars:
+        tlt_by_date = {b.date: float(b.close) for b in tlt_bars}
+        ratios = [(b.date, float(b.close) / tlt_by_date[b.date]) for b in hyg_bars if b.date in tlt_by_date and tlt_by_date[b.date] > 0]
         if ratios:
             last_d, r0 = ratios[-1]
             r1 = ratios[-2][1] if len(ratios) >= 2 else None
@@ -414,7 +421,7 @@ def _cross_assets_reference(root: Path) -> list[dict]:
             r20 = ratios[-21][1] if len(ratios) >= 21 else None
             c20 = _pct_change(r0, r20) if r20 is not None else None
             out.insert(
-                2,
+                3,
                 {
                     "symbol": "HYG/TLT",
                     "label": "信用风险偏好 (HYG/TLT)",
@@ -424,7 +431,7 @@ def _cross_assets_reference(root: Path) -> list[dict]:
                     "chg_1d": _pct_change(r0, r1) if r1 is not None else None,
                     "chg_5d": _pct_change(r0, r5) if r5 is not None else None,
                     "chg_20d": c20,
-                    "is_closed": bool(hyg.bars[-1].is_closed and tlt.bars[-1].is_closed),
+                    "is_closed": bool(hyg_bars[-1].is_closed and tlt_bars[-1].is_closed),
                     "hint": "20日走强（偏多因子）" if (c20 or 0) > 0 else "20日走弱（避险偏空）",
                 },
             )

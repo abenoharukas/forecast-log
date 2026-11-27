@@ -192,7 +192,7 @@ def test_refresh_news_persists_and_builds_references(tmp_path: Path, monkeypatch
     assert cal_by_key["nfp"]["in_window"] is True
     assert cal_by_key["fomc"]["in_window"] is False
     symbols = [a["symbol"] for a in first["cross_assets"]]
-    assert "^TNX" in symbols and "HYG/TLT" in symbols and "^VIX" in symbols
+    assert "^TNX" in symbols and "TLT" in symbols and "HYG/TLT" in symbols and "^VIX" in symbols
 
     # Second call (non-force) hits cooldown cache -> zero upstream fetches
     prev_rss = calls["rss"]
@@ -205,9 +205,12 @@ def test_refresh_news_persists_and_builds_references(tmp_path: Path, monkeypatch
     assert third["cached"] is False
     assert calls["rss"] > prev_rss
 
-    # Group chat context now includes macro reference & latest news
+    # Group chat context now includes macro reference (with real bp units & TLT) & latest news
     ctx = build_market_context(tmp_path, "ndx")
     assert "5. 宏观与跨资产参考" in ctx["text"]
+    assert "10Y美债 ^TNX" in ctx["text"]
+    assert "20Y+美债 TLT" in ctx["text"]
+    assert "bp" in ctx["text"]
     assert "6. 最新新闻参考" in ctx["text"]
     assert latest_news_status(tmp_path)["total_rows"] >= 4
 

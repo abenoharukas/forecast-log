@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from datetime import date
 import math
 from pathlib import Path
@@ -18,6 +18,15 @@ from typing import Any
 from forecast_log import events, keywords, news_ab, news_labels, polymarket, surprise
 from forecast_log.agent.env import merged_env
 from forecast_log.db import connect, db_path, get_news_fetch, get_series
+
+
+def _bar_index_lt(bars: tuple, target_day: date) -> int:
+    """严格早于 target_day 的最后一个已收盘索引（开盘前口径）。"""
+    dates = [b.date for b in bars]
+    pos = bisect_left(dates, target_day) - 1
+    while pos >= 0 and not bars[pos].is_closed:
+        pos -= 1
+    return pos
 
 
 def _bar_index_le(bars: tuple, target_day: date) -> int:
@@ -33,38 +42,78 @@ def _pct(curr: float, prev: float) -> float | None:
 
 
 def _cross_factors_as_of(root: Path, sig_day: date, market: str, mkt_day: date) -> list[dict[str, Any]]:
-    """计算截至 `sig_day` 当日已知的 4 个核心跨资产因子与本土辅助指标（零未来函数）。"""
+    """计算截至 `sig_day` 开盘前已知的 5 个核心跨资产因子与本土辅助指标（严格 `bar.date < sig_day`，零未来函数）。"""
     items: list[dict[str, Any]] = []
 
     tnx = get_series(root, "^TNX")
     if tnx and tnx.bars:
-        idx = _bar_index_le(tnx.bars, sig_day)
+        idx = _bar_index_lt(tnx.bars, sig_day)
         if idx >= 0:
             c0 = float(tnx.bars[idx].close)
+            c5 = float(tnx.bars[idx - 5].close) if idx >= 5 else None
             c20 = float(tnx.bars[idx - 20].close) if idx >= 20 else None
-            d20 = round(c0 - c20, 3) if c20 is not None else None
+            d5_bp = round((c0 - c5) * 100) if c5 is not None else None
+            d20_bp = round((c0 - c20) * 100) if c20 is not None else None
+            parts = []
+            if d5_bp is not None:
+                parts.append(f"5d {d5_bp:+d}bp")
+            if d20_bp is not None:
+                parts.append(f"20d {d20_bp:+d}bp")
             items.append(
                 {
                     "symbol": "^TNX",
-                    "label": "10Y 美债收益率",
+                    "label": "10Y 美债收益率（开盘前）",
                     "date": tnx.bars[idx].date.isoformat(),
                     "close": round(c0, 3),
-                    "metric": f"20d {d20:+.2f}" if d20 is not None else "—",
-                    "tone": "bull" if (d20 is not None and d20 < 0) else "bear" if (d20 is not None and d20 > 0) else "neutral",
-                    "note": "收益率下行 → 估值偏多" if (d20 is not None and d20 < 0) else "收益率上行 → 贴现偏空",
+                    "metric": " · ".join(parts) if parts else "—",
+                    "tone": "bull" if (d20_bp is not None and d20_bp < 0) else "bear" if (d20_bp is not None and d20_bp > 0) else "neutral",
+                    "note": (
+                        "5日急升 ≥ +15bp（利率冲击偏空）"
+                        if (d5_bp is not None and d5_bp >= 15)
+                        else "5日急降 ≤ -20bp（贴现率下行催化）"
+                        if (d5_bp is not None and d5_bp <= -20)
+                        else "收益率下行 → 估值偏多"
+                        if (d20_bp is not None and d20_bp < 0)
+                        else "收益率上行 → 贴现偏空"
+                    ),
+                }
+            )
+
+    tlt = get_series(root, "TLT")
+    if tlt and tlt.bars:
+        idx = _bar_index_lt(tlt.bars, sig_day)
+        if idx >= 0:
+            c0 = float(tlt.bars[idx].close)
+            p5 = _pct(c0, float(tlt.bars[idx - 5].close)) if idx >= 5 else None
+            p20 = _pct(c0, float(tlt.bars[idx - 20].close)) if idx >= 20 else None
+            items.append(
+                {
+                    "symbol": "TLT",
+                    "label": "20Y+ 长债 ETF（开盘前）",
+                    "date": tlt.bars[idx].date.isoformat(),
+                    "close": round(c0, 2),
+                    "metric": (
+                        f"5d {p5:+.2f}% · 20d {p20:+.2f}%"
+                        if (p5 is not None and p20 is not None)
+                        else f"20d {p20:+.2f}%"
+                        if p20 is not None
+                        else "—"
+                    ),
+                    "tone": "bull" if (p5 is not None and p5 > 0) else "bear" if (p5 is not None and p5 < 0) else "neutral",
+                    "note": "长债走强 → 长端利率缓和" if (p5 is not None and p5 > 0) else "长债承压 → 利率上行压力",
                 }
             )
 
     dxy = get_series(root, "DX-Y.NYB")
     if dxy and dxy.bars:
-        idx = _bar_index_le(dxy.bars, sig_day)
+        idx = _bar_index_lt(dxy.bars, sig_day)
         if idx >= 0:
             c0 = float(dxy.bars[idx].close)
             p20 = _pct(c0, float(dxy.bars[idx - 20].close)) if idx >= 20 else None
             items.append(
                 {
                     "symbol": "DX-Y.NYB",
-                    "label": "美元指数 DXY",
+                    "label": "美元指数 DXY（开盘前）",
                     "date": dxy.bars[idx].date.isoformat(),
                     "close": round(c0, 2),
                     "metric": f"20d {p20:+.2f}%" if p20 is not None else "—",
@@ -74,10 +123,9 @@ def _cross_factors_as_of(root: Path, sig_day: date, market: str, mkt_day: date) 
             )
 
     hyg = get_series(root, "HYG")
-    tlt = get_series(root, "TLT")
     if hyg and tlt and hyg.bars and tlt.bars:
-        tlt_map = {b.date: float(b.close) for b in tlt.bars if b.date <= sig_day and float(b.close) > 0}
-        ratios = [(b.date, float(b.close) / tlt_map[b.date]) for b in hyg.bars if b.date in tlt_map]
+        tlt_map = {b.date: float(b.close) for b in tlt.bars if b.date < sig_day and b.is_closed and float(b.close) > 0}
+        ratios = [(b.date, float(b.close) / tlt_map[b.date]) for b in hyg.bars if b.is_closed and b.date in tlt_map]
         if ratios:
             d0, r0 = ratios[-1]
             p20 = _pct(r0, ratios[-21][1]) if len(ratios) >= 21 else None
@@ -95,7 +143,7 @@ def _cross_factors_as_of(root: Path, sig_day: date, market: str, mkt_day: date) 
 
     vix = get_series(root, "^VIX")
     if vix and vix.bars:
-        idx = _bar_index_le(vix.bars, sig_day)
+        idx = _bar_index_lt(vix.bars, sig_day)
         if idx >= 0:
             c0 = float(vix.bars[idx].close)
             vs_med = None
@@ -107,7 +155,7 @@ def _cross_factors_as_of(root: Path, sig_day: date, market: str, mkt_day: date) 
             items.append(
                 {
                     "symbol": "^VIX",
-                    "label": "恐慌指数 VIX",
+                    "label": "恐慌指数 VIX（开盘前）",
                     "date": vix.bars[idx].date.isoformat(),
                     "close": round(c0, 2),
                     "metric": f"vs年均中位 {vs_med:+.1f}%" if vs_med is not None else "—",
@@ -119,7 +167,7 @@ def _cross_factors_as_of(root: Path, sig_day: date, market: str, mkt_day: date) 
     if market == "qqq":
         qqq = get_series(root, "QQQ")
         if qqq and qqq.bars:
-            idx = _bar_index_le(qqq.bars, sig_day)
+            idx = _bar_index_lt(qqq.bars, sig_day)
             if idx >= 19:
                 c0 = float(qqq.bars[idx].close)
                 ma20 = sum(float(b.close) for b in qqq.bars[idx - 19 : idx + 1]) / 20.0
@@ -127,12 +175,12 @@ def _cross_factors_as_of(root: Path, sig_day: date, market: str, mkt_day: date) 
                 items.append(
                     {
                         "symbol": "QQQ·MA20",
-                        "label": "QQQ 20日均线位置",
+                        "label": "QQQ 20日均线位置（开盘前）",
                         "date": qqq.bars[idx].date.isoformat(),
                         "close": round(ma20, 2),
                         "metric": f"偏离 {diff_ma:+.2f}%" if diff_ma is not None else "—",
                         "tone": "bull" if (diff_ma or 0) >= 0 else "bear",
-                        "note": "站上 20 日均线" if (diff_ma or 0) >= 0 else "跌破 20 日均线（可选趋势否决）",
+                        "note": "前收盘站上 20 日均线" if (diff_ma or 0) >= 0 else "前收盘跌破 20 日均线（可选趋势否决）",
                     }
                 )
     elif market == "ssec":

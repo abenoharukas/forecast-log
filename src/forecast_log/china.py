@@ -324,6 +324,7 @@ def document(root: Path) -> dict:
             **{
                 key: [_component_row(signal_doc, dates, kept, i)[key] for i in kept]
                 for key in signal_doc["components"]
+                if key != "tnx_drop_boost"
             },
             "ssec_below_ma20": [
                 int(
@@ -354,7 +355,10 @@ def document(root: Path) -> dict:
                 for i in kept
             ],
         },
-        "contexts": signal_doc["contexts"] + [
+        "contexts": [
+            ctx for ctx in signal_doc["contexts"]
+            if ctx["key"] != "tnx_drop_boost"
+        ] + [
             {
                 "key": "ssec_below_ma20",
                 "label": "A-share trend filter — Below 20-day MA",

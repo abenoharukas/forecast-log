@@ -4,7 +4,7 @@
 //   veto    → 否决条件（支持一票否决 OR / 双重确认否决 ≥2）
 // 统一页面共用这一份，按 marketKey 记忆每个市场的勾选与判断规则配置。
 (function () {
-  const DEFAULT_KEYS = ["composite", "cal_cpi", "cal_nfp", "fomc_day", "news_bearish"];
+  const DEFAULT_KEYS = ["composite", "cal_cpi", "cal_nfp", "fomc_day", "news_bearish", "tnx_surge_veto"];
   const marketStates = new Map();
 
   let data = null;

@@ -876,14 +876,14 @@
         }
         if (shown.flags[index] === 1 && MARKETS[shown.market].markerOnEntryAt) {
           const next = data.entry[index];
-          ohlcParts.push("BUY SIGNAL at close" +
-            (next != null ? " → next open " + next.toFixed(2) + " (" + data.entry_at[index] + ")" : ""));
+          ohlcParts.push("BUY SIGNAL (pre-open)" +
+            (next != null ? " → open " + next.toFixed(2) + " (" + data.entry_at[index] + ")" : ""));
           return ohlcParts.join(" · ");
         }
         if (shown.sellFlags && shown.sellFlags[index] === 1 && MARKETS[shown.market].markerOnEntryAt) {
           const next = data.entry[index];
-          ohlcParts.push("SELL SIGNAL at close" +
-            (next != null ? " → next open " + next.toFixed(2) + " (" + data.entry_at[index] + ")" : ""));
+          ohlcParts.push("SELL SIGNAL (pre-open)" +
+            (next != null ? " → open " + next.toFixed(2) + " (" + data.entry_at[index] + ")" : ""));
           return ohlcParts.join(" · ");
         }
         return ohlcParts.join(" · ");
@@ -999,7 +999,7 @@
           } else if (arrow.markerDay !== arrow.marketDay) {
             popTitleEl.textContent = "信号日 " + arrow.marketDay + " → 次日开盘 " + arrow.markerDay;
           } else {
-            popTitleEl.textContent = "信号基准日 " + arrow.marketDay;
+            popTitleEl.textContent = "开盘前信号 " + arrow.marketDay + "（参考前一日收盘 5 因子）";
           }
         }
         if (popPinEl) {
@@ -1806,7 +1806,7 @@
         if (val === null || val === undefined || !Number.isFinite(Number(val))) return "—";
         const num = Number(val);
         const sign = num >= 0 ? "+" : "−";
-        if (unit === "diff") return sign + Math.abs(num).toFixed(2);
+        if (unit === "diff") return sign + Math.round(Math.abs(num) * 100) + " bp";
         return sign + Math.abs(num).toFixed(2) + "%";
       }
 
@@ -2054,13 +2054,13 @@
           const secAssets = document.createElement("section");
           secAssets.className = "news-section";
           const h2 = document.createElement("h2");
-          h2.textContent = "跨资产宏观参考（4 因子与波动率风向标）";
+          h2.textContent = "跨资产宏观参考（开盘前 5 因子与波动率风向标）";
           secAssets.appendChild(h2);
 
           const table = document.createElement("table");
           table.className = "ref-table";
           const caption = document.createElement("caption");
-          caption.textContent = "10Y 美债与美元下行、HYG/TLT 走强、VIX 高于年均中位 → 偏多";
+          caption.textContent = "开盘前已收盘前值：10Y 美债(20d/5d)与美元下行、HYG/TLT 走强、VIX 高于年均中位 → 偏多";
           table.appendChild(caption);
 
           const thead = document.createElement("thead");
@@ -2082,7 +2082,7 @@
             th.scope = "row";
             th.textContent = a.label;
             const tdClose = document.createElement("td");
-            tdClose.textContent = a.close != null ? String(a.close) : "—";
+            tdClose.textContent = a.close != null ? (a.unit === "diff" ? Number(a.close).toFixed(2) + "%" : String(a.close)) : "—";
             const td5 = document.createElement("td");
             td5.textContent = fmtAssetDelta(a.chg_5d, a.unit);
             if (a.chg_5d != null) td5.className = a.chg_5d > 0 ? "up" : a.chg_5d < 0 ? "down" : "";

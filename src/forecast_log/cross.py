@@ -39,11 +39,15 @@ HORIZON = 5
 QUANTILE = 0.90
 SELL_QUANTILE = 0.10
 MIN_HISTORY = 252
-TNX_SURGE_5D_BP = 0.15   # 10Y 美债 5 日急升 >= +15bp（百分点 0.15）触发可选否决
-TNX_DROP_5D_BP = -0.20   # 10Y 美债 5 日急降 <= -20bp（百分点 -0.20）触发可选补多
+TNX_SURGE_5D_BP = 0.15       # 10Y 美债 5 日急升 >= +15bp（百分点 0.15）触发可选否决
+TNX_DROP_5D_BP = -0.20       # 10Y 美债 5 日急降 <= -20bp（百分点 -0.20）触发可选补多
+FVX_HIKE_20D_BP = 0.30       # 5Y 美债 20 日急升 >= +30bp（加息/紧缩定价）否决
+FVX_CUT_20D_BP = -0.30       # 5Y 美债 20 日急降 <= -30bp（降息/宽松定价）补多
+OIL_SURGE_20D_RET = 0.12     # 原油 USO 20 日大涨 >= +12%（油价冲击）否决
+COMMODITY_SURGE_20D_RET = 0.08  # 大宗商品 DBC 20 日大涨 >= +8%（通胀成本冲击）否决
 
-# fetch 用：这五个因子背后的行情，以及备用（广度、黄金）
-CROSS_SYMBOLS = ("^TNX", "DX-Y.NYB", "HYG", "TLT", "SPY", "RSP", "GC=F", "^VIX")
+# fetch 用：这五个因子背后的行情，以及备用（广度、黄金、利率、原油、大宗商品）
+CROSS_SYMBOLS = ("^TNX", "DX-Y.NYB", "HYG", "TLT", "SPY", "RSP", "GC=F", "^VIX", "^FVX", "SHY", "USO", "DBC")
 
 FACTORS = (
     ("^TNX", "diff20", -1.0),
@@ -641,10 +645,13 @@ def document(
     prev_row_dates = [row_dates[i - 1] if i > 0 else row_dates[i] for i in range(len(row_dates))]
     news_columns, news_contexts = _news_providers(root, prev_row_dates)
 
-    # 美债独立可选上下文（严格开盘前：用 bar.date < row.date 的 10Y 收益率 5 日变化）
+    # 美债 & 宏观独立可选上下文（严格开盘前：10Y美债5日变动、5Y美债20日加息/降息定价、原油USO、大宗商品DBC）
     extra_columns: dict[str, list[int]] = {}
     extra_contexts: list[dict] = []
     if rows:
+        from forecast_log.bars import has_series
+
+        first_day = rows[0].date
         row_dates_np = np.array([np.datetime64(d) for d in row_dates])
         tnx_pre = _aligned(row_dates_np, load_series(root, "^TNX"), strict_before=True)
         tnx_d5 = _leg(tnx_pre, "diff5")
@@ -656,8 +663,38 @@ def document(
             tnx_surge_veto.append(int(np.isfinite(d5) and d5 >= TNX_SURGE_5D_BP))
             med = float(np.median(scores_arr[: idx + 1]))
             tnx_drop_boost.append(int(np.isfinite(d5) and d5 <= TNX_DROP_5D_BP and scores_arr[idx] >= med))
+
+        rate_hike_veto = [0] * len(rows)
+        rate_cut_boost = [0] * len(rows)
+        if has_series(root, "^FVX"):
+            fvx_pre = _aligned(row_dates_np, load_series(root, "^FVX"), strict_before=True)
+            fvx_d20 = _leg(fvx_pre, "diff20")
+            for idx in range(len(rows)):
+                d20 = fvx_d20[idx]
+                if np.isfinite(d20):
+                    if d20 >= FVX_HIKE_20D_BP:
+                        rate_hike_veto[idx] = 1
+                    if d20 <= FVX_CUT_20D_BP and scores_arr[idx] >= float(np.median(scores_arr[: idx + 1])):
+                        rate_cut_boost[idx] = 1
+
+        oil_surge_veto = [0] * len(rows)
+        if has_series(root, "USO"):
+            uso_pre = _aligned(row_dates_np, load_series(root, "USO"), strict_before=True)
+            uso_r20 = _leg(uso_pre, "ret20")
+            oil_surge_veto = [int(np.isfinite(v) and v >= OIL_SURGE_20D_RET) for v in uso_r20]
+
+        commodity_surge_veto = [0] * len(rows)
+        if has_series(root, "DBC"):
+            dbc_pre = _aligned(row_dates_np, load_series(root, "DBC"), strict_before=True)
+            dbc_r20 = _leg(dbc_pre, "ret20")
+            commodity_surge_veto = [int(np.isfinite(v) and v >= COMMODITY_SURGE_20D_RET) for v in dbc_r20]
+
         extra_columns["tnx_surge_veto"] = tnx_surge_veto
         extra_columns["tnx_drop_boost"] = tnx_drop_boost
+        extra_columns["rate_hike_veto"] = rate_hike_veto
+        extra_columns["rate_cut_boost"] = rate_cut_boost
+        extra_columns["oil_surge_veto"] = oil_surge_veto
+        extra_columns["commodity_surge_veto"] = commodity_surge_veto
         extra_contexts.extend(
             [
                 {
@@ -665,14 +702,46 @@ def document(
                     "label": "US 10Y Treasury surge (pre-open 5d ≥ +15bp)",
                     "kind": "veto",
                     "note": "开盘前 10Y 美债收益率 5 日急升 ≥ +15bp 时否决买入（规避利率冲击）",
-                    "available_from": rows[0].date,
+                    "available_from": first_day,
                 },
                 {
                     "key": "tnx_drop_boost",
                     "label": "US 10Y Treasury drop (pre-open 5d ≤ -20bp)",
                     "kind": "boost",
                     "note": "开盘前 10Y 美债收益率 5 日急降 ≤ -20bp 且复合分 ≥ 中位时补多信号",
-                    "available_from": rows[0].date,
+                    "available_from": first_day,
+                },
+                {
+                    "key": "rate_hike_veto",
+                    "label": "Rate hike / tightening (5Y yield 20d ≥ +30bp)",
+                    "kind": "veto",
+                    "default": True,
+                    "note": "veto BUY when pre-open 5Y Treasury yield rises ≥ +30bp over 20 sessions (rate-hike pricing)",
+                    "available_from": first_day,
+                },
+                {
+                    "key": "rate_cut_boost",
+                    "label": "Rate cut / easing (5Y yield 20d ≤ -30bp)",
+                    "kind": "boost",
+                    "default": True,
+                    "note": "add BUY when pre-open 5Y Treasury yield falls ≤ -30bp over 20 sessions (rate-cut pricing) & score ≥ median",
+                    "available_from": first_day,
+                },
+                {
+                    "key": "oil_surge_veto",
+                    "label": "Crude oil surge (USO 20d ≥ +12%)",
+                    "kind": "veto",
+                    "default": True,
+                    "note": "veto BUY when pre-open WTI crude oil (USO) surges ≥ +12% over 20 sessions (energy inflation shock)",
+                    "available_from": "2006-05-10",
+                },
+                {
+                    "key": "commodity_surge_veto",
+                    "label": "Broad commodities surge (DBC 20d ≥ +8%)",
+                    "kind": "veto",
+                    "default": True,
+                    "note": "veto BUY when pre-open broad commodities (DBC) rise ≥ +8% over 20 sessions (commodity cost pressure)",
+                    "available_from": "2006-03-08",
                 },
             ]
         )
@@ -694,22 +763,26 @@ def document(
                 gap_veto.append(int((opens_arr[idx] / closes_arr[idx - 1] - 1.0) > 0.015))
             else:
                 gap_veto.append(0)
+
         extra_columns["qqq_below_ma20"] = below_ma20
         extra_columns["qqq_gap_veto"] = gap_veto
+        first_day = rows[0].date if rows else None
         extra_contexts.extend([
             {
                 "key": "qqq_below_ma20",
                 "label": f"{label} trend filter — Below 20-day MA (pre-open)",
                 "kind": "veto",
+                "default": True,
                 "note": f"veto signal when {label} prior close is below its 20-session moving average",
-                "available_from": rows[0].date if rows else None,
+                "available_from": first_day,
             },
             {
                 "key": "qqq_gap_veto",
                 "label": f"{label} open gap > +1.5%",
                 "kind": "veto",
+                "default": True,
                 "note": f"veto entry when {label} opens more than 1.5% above prior close",
-                "available_from": rows[0].date if rows else None,
+                "available_from": first_day,
             },
         ])
 

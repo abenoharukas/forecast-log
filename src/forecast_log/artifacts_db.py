@@ -172,14 +172,48 @@ def _contexts_for_market(
         }
     ]
     if market in ("ndx", "qqq"):
-        extra.append(
-            {
-                "key": "tnx_drop_boost",
-                "label": "US 10Y Treasury drop (pre-open 5d ≤ -20bp)",
-                "kind": "boost",
-                "note": "开盘前 10Y 美债收益率 5 日急降 ≤ -20bp 且复合分 ≥ 中位时补多信号",
-                "available_from": first_day,
-            }
+        extra.extend(
+            [
+                {
+                    "key": "tnx_drop_boost",
+                    "label": "US 10Y Treasury drop (pre-open 5d ≤ -20bp)",
+                    "kind": "boost",
+                    "note": "开盘前 10Y 美债收益率 5 日急降 ≤ -20bp 且复合分 ≥ 中位时补多信号",
+                    "available_from": first_day,
+                },
+                {
+                    "key": "rate_hike_veto",
+                    "label": "Rate hike / tightening (5Y yield 20d ≥ +30bp)",
+                    "kind": "veto",
+                    "default": True,
+                    "note": "veto BUY when pre-open 5Y Treasury yield rises ≥ +30bp over 20 sessions (rate-hike pricing)",
+                    "available_from": first_day,
+                },
+                {
+                    "key": "rate_cut_boost",
+                    "label": "Rate cut / easing (5Y yield 20d ≤ -30bp)",
+                    "kind": "boost",
+                    "default": True,
+                    "note": "add BUY when pre-open 5Y Treasury yield falls ≤ -30bp over 20 sessions (rate-cut pricing) & score ≥ median",
+                    "available_from": first_day,
+                },
+                {
+                    "key": "oil_surge_veto",
+                    "label": "Crude oil surge (USO 20d ≥ +12%)",
+                    "kind": "veto",
+                    "default": True,
+                    "note": "veto BUY when pre-open WTI crude oil (USO) surges ≥ +12% over 20 sessions (energy inflation shock)",
+                    "available_from": "2006-05-10",
+                },
+                {
+                    "key": "commodity_surge_veto",
+                    "label": "Broad commodities surge (DBC 20d ≥ +8%)",
+                    "kind": "veto",
+                    "default": True,
+                    "note": "veto BUY when pre-open broad commodities (DBC) rise ≥ +8% over 20 sessions (commodity cost pressure)",
+                    "available_from": "2006-03-08",
+                },
+            ]
         )
     if market == "qqq":
         extra.extend(
@@ -188,6 +222,7 @@ def _contexts_for_market(
                     "key": "qqq_below_ma20",
                     "label": f"{instrument} trend filter — Below 20-day MA (pre-open)",
                     "kind": "veto",
+                    "default": True,
                     "note": f"veto signal when {instrument} prior close is below its 20-session moving average",
                     "available_from": first_day,
                 },
@@ -195,6 +230,7 @@ def _contexts_for_market(
                     "key": "qqq_gap_veto",
                     "label": f"{instrument} open gap > +1.5%",
                     "kind": "veto",
+                    "default": True,
                     "note": f"veto entry when {instrument} opens more than 1.5% above prior close",
                     "available_from": first_day,
                 },
@@ -235,6 +271,8 @@ def _contexts_for_market(
                 out[field] = item[field]
         if item.get("required"):
             out["required"] = True
+        if item.get("default"):
+            out["default"] = True
         if item.get("threshold") is not None:
             out["threshold"] = item["threshold"]
         cleaned.append(out)
@@ -497,9 +535,9 @@ def build_cross_bundle(doc: dict, market: str) -> dict:
 
     components = doc.get("components") or {}
     contexts_in = doc.get("contexts") or []
-    ordered_keys = [c["key"] for c in contexts_in] if contexts_in else list(components.keys())
+    ordered_keys = [c["key"] for c in contexts_in] if contexts_in else [k for k in components if k != "sell_composite"]
     for k in components:
-        if k not in ordered_keys:
+        if k != "sell_composite" and k not in ordered_keys:
             ordered_keys.append(k)
     positions = {key: i for i, key in enumerate(ordered_keys)}
 
@@ -515,7 +553,8 @@ def build_cross_bundle(doc: dict, market: str) -> dict:
         for key, slot in positions.items():
             series = components.get(key) or []
             if index < len(series) and series[index]:
-                mask |= int(series[index]) << (4 * slot)
+                nibble = min(int(series[index]), 0x7 if slot == 15 else 0xF)
+                mask |= nibble << (4 * slot)
         row: dict[str, Any] = {"date": day, "factors_packed": mask}
         is_latest_day = day == latest_block.get("date")
         for column in SESSION_COLUMNS:

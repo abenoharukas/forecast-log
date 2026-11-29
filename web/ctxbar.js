@@ -18,6 +18,9 @@
   const requiredKeys = (doc) => doc.contexts.filter((item) => item.required).map((item) => item.key);
   const defaultKeys = (doc) => {
     const keys = DEFAULT_KEYS.filter((key) => doc.contexts.some((item) => item.key === key));
+    doc.contexts.forEach((item) => {
+      if (item.default && !keys.includes(item.key)) keys.push(item.key);
+    });
     requiredKeys(doc).forEach((key) => { if (!keys.includes(key)) keys.push(key); });
     return keys;
   };

@@ -398,6 +398,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._send_json(load_cross_market(ROOT, slug), f"no data for {slug}")
             return
 
+        if path.rstrip("/") == "/api/major-events":
+            from urllib.parse import parse_qs
+            from forecast_log.major_events import load_major_events
+
+            qs = parse_qs(query)
+            market = (qs.get("market") or ["ndx"])[0]
+            self._send_json(load_major_events(ROOT, market=market), "major events unavailable")
+            return
+
         if path.rstrip("/") == "/api/signal-detail":
             from urllib.parse import parse_qs
             from forecast_log.signal_detail import load_signal_detail

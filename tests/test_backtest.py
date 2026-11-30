@@ -223,7 +223,10 @@ def test_cross_marks_land_five_sessions_later():
     assert checked > 100
     assert len(doc["flag"]) == len(doc["time"]) == len(doc["outcome"])
     assert "tnx_surge_veto" in doc["components"]
-    assert "tnx_drop_boost" in doc["components"]
+    assert "rate_hike_veto" in doc["components"]
+    assert "rate_cut_boost" in doc["components"]
+    assert "oil_surge_veto" in doc["components"]
+    assert "commodity_surge_veto" in doc["components"]
 
 
 def test_aligned_is_strictly_pre_open_and_ignores_unclosed_bars():

@@ -1533,3 +1533,7 @@
 {"as_of": "2026-11-24", "surprise": "strong", "direction": "bullish", "category": "other", "evidence": "Trump sealed deal for Nvidia to rehire Jensen Huang as CEO"}
 {"as_of": "2026-11-25", "surprise": "mild", "direction": "bearish", "category": "other", "evidence": "SoftBank drops 14% as Wall Street AI sell-off ripples across Asian tech names"}
 {"as_of": "2026-11-26", "surprise": "strong", "direction": "bearish", "category": "trade", "evidence": "U.S. proposes new tariffs on 14 trading partners, including China and the EU"}
+{"as_of": "2026-11-27", "surprise": "mild", "direction": "bullish", "category": "monetary", "evidence": "China to prop up struggling stock market after tech crash"}
+{"as_of": "2026-11-28", "surprise": "mild", "direction": "bearish", "category": "credit", "evidence": "United Fidelity Bank of Indiana, United States, is shut down by the Office of the Comptroller of the Currency, after regulators found the bank likely to default on its debts."}
+{"as_of": "2026-11-29", "surprise": "mild", "direction": "bearish", "category": "geopolitics", "evidence": "Saudi-led coalition strikes Houthi targets as the Iran-backed group vows to hit key ports"}
+{"as_of": "2026-11-30", "surprise": "none", "direction": "ambiguous", "category": "other", "evidence": "China's factory activity expectedly contracts for a second month in November"}

@@ -165,9 +165,10 @@ def _contexts_for_market(
     extra: list[dict[str, Any]] = [
         {
             "key": "tnx_surge_veto",
-            "label": "US 10Y Treasury surge (pre-open 5d ≥ +15bp)",
+            "label": "US 10Y Treasury pre-open guard (5d ≥ +15bp)",
             "kind": "veto",
-            "note": "开盘前 10Y 美债收益率 5 日急升 ≥ +15bp 时否决买入（默认开启，规避利率冲击）",
+            "required": True,
+            "note": "基本必选因子：开盘前 10Y 美债收益率 5 日急升 ≥ +15bp 时否决买入（规避长端国债冲击）",
             "available_from": first_day,
         }
     ]
@@ -175,26 +176,19 @@ def _contexts_for_market(
         extra.extend(
             [
                 {
-                    "key": "tnx_drop_boost",
-                    "label": "US 10Y Treasury drop (pre-open 5d ≤ -20bp)",
-                    "kind": "boost",
-                    "note": "开盘前 10Y 美债收益率 5 日急降 ≤ -20bp 且复合分 ≥ 中位时补多信号",
-                    "available_from": first_day,
-                },
-                {
                     "key": "rate_hike_veto",
-                    "label": "Rate hike / tightening (5Y yield 20d ≥ +30bp)",
+                    "label": "Fed rate hike pricing (1–3Y SHY 20d ≤ -0.5%)",
                     "kind": "veto",
                     "default": True,
-                    "note": "veto BUY when pre-open 5Y Treasury yield rises ≥ +30bp over 20 sessions (rate-hike pricing)",
+                    "note": "开盘前 1–3Y 短债 SHY 20 日下跌 ≥ 0.5%（约 +25bp 加息定价）时否决买入",
                     "available_from": first_day,
                 },
                 {
                     "key": "rate_cut_boost",
-                    "label": "Rate cut / easing (5Y yield 20d ≤ -30bp)",
+                    "label": "Fed rate cut pricing (1–3Y SHY 20d ≥ +0.5%)",
                     "kind": "boost",
                     "default": True,
-                    "note": "add BUY when pre-open 5Y Treasury yield falls ≤ -30bp over 20 sessions (rate-cut pricing) & score ≥ median",
+                    "note": "开盘前 1–3Y 短债 SHY 20 日上涨 ≥ 0.5%（约 -25bp 降息定价）且复合分 ≥ 中位时补多",
                     "available_from": first_day,
                 },
                 {
@@ -202,16 +196,16 @@ def _contexts_for_market(
                     "label": "Crude oil surge (USO 20d ≥ +12%)",
                     "kind": "veto",
                     "default": True,
-                    "note": "veto BUY when pre-open WTI crude oil (USO) surges ≥ +12% over 20 sessions (energy inflation shock)",
+                    "note": "开盘前 WTI 原油 USO 20 日大涨 ≥ +12%（能源通胀冲击）时否决买入",
                     "available_from": "2006-05-10",
                 },
                 {
                     "key": "commodity_surge_veto",
-                    "label": "Broad commodities surge (DBC 20d ≥ +8%)",
+                    "label": "Gold / safe-haven surge (GC=F 20d ≥ +8%)",
                     "kind": "veto",
                     "default": True,
-                    "note": "veto BUY when pre-open broad commodities (DBC) rise ≥ +8% over 20 sessions (commodity cost pressure)",
-                    "available_from": "2006-03-08",
+                    "note": "开盘前黄金期货 GC=F 20 日大涨 ≥ +8%（贵金属避险/通胀压力，与原油正交）时否决买入",
+                    "available_from": first_day,
                 },
             ]
         )

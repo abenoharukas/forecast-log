@@ -49,7 +49,7 @@ def _sim_module():
 PAGES = {
     "/": "web/points.html",
     "/signals": "web/points.html",
-    "/ndx": "web/points.html",
+    "/spy": "web/points.html",
     "/qqq": "web/points.html",
     "/a-shares": "web/points.html",
     "/ssec": "web/points.html",
@@ -60,15 +60,15 @@ PAGES = {
 
 # 路径本身携带市场，前端据此选中标签页
 MARKET_PATHS = {
-    "/": "ndx",
-    "/signals": "ndx",
-    "/ndx": "ndx",
+    "/": "spy",
+    "/signals": "spy",
+    "/spy": "spy",
     "/qqq": "qqq",
     "/a-shares": "ssec",
     "/ssec": "ssec",
 }
 
-LEGACY_MARKET = {"ndx": "/ndx", "qqq": "/qqq", "ssec": "/a-shares"}
+LEGACY_MARKET = {"ndx": "/spy", "spy": "/spy", "qqq": "/qqq", "ssec": "/a-shares"}
 
 # 旧地址（带 .html / 带 /web/）永久跳转到新地址
 LEGACY = {
@@ -77,8 +77,9 @@ LEGACY = {
     "/web/index.html": "/vxn",
     "/web/index": "/vxn",
     "/index.html": "/vxn",
-    "/web/points": "/ndx",
-    "/points": "/ndx",
+    "/web/points": "/spy",
+    "/points": "/spy",
+    "/ndx": "/spy",
     "/web/qqq.html": "/qqq",
     "/web/qqq": "/qqq",
     "/qqq.html": "/qqq",
@@ -247,7 +248,7 @@ def _needs_refresh(intraday_cooldown_sec: int = INTRADAY_COOLDOWN_SECONDS) -> bo
     now_ny = datetime.now(ny_tz)
 
     # 2. 按各市场所在时区的开盘/收盘时间点检查是否已有新交易时段开启或刚跨过收盘点
-    for market in ("ndx", "qqq", "ssec"):
+    for market in ("ndx", "spy", "qqq", "ssec"):
         fetched_dt = _parse_fetched_dt(cross_fetched_at(ROOT, market))
         if fetched_dt is None:
             return True
@@ -512,7 +513,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # 旧 /web/points.html?market=qqq 也要落到 /qqq
         if clean in ("/web/points.html", "/points.html"):
             market = dict(p.split("=", 1) for p in query.split("&") if "=" in p).get("market")
-            self._send_redirect(LEGACY_MARKET.get(market or "", "/ndx"))
+            self._send_redirect(LEGACY_MARKET.get(market or "", "/spy"))
             return
 
         if clean in LEGACY:
@@ -672,7 +673,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"或者换端口：forecast-log serve {args.port + 1}", file=sys.stderr)
         raise SystemExit(1) from exc
 
-    print(f"看板已启动： http://127.0.0.1:{args.port}/  （信号页 /ndx · /qqq · /a-shares；VXN /vxn；政策仿真 /sim；评测 /agent）", flush=True)
+    print(f"看板已启动： http://127.0.0.1:{args.port}/  （信号页 /spy · /qqq · /a-shares；VXN /vxn；政策仿真 /sim；评测 /agent）", flush=True)
     print("（Ctrl+C 停止）", flush=True)
     try:
         server.serve_forever()

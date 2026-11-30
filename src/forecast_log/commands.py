@@ -27,7 +27,7 @@ NY = ZoneInfo("America/New_York")
 # The settlement symbols. questions.json is the contract; these are what it points at.
 SYMBOLS = ("^VXN", "^NDX")
 # 同一套信号，换一只能真下单的基金：用来检查结论是不是绑在指数点位上。
-COMPARE_SYMBOLS = ("QQQ",)
+COMPARE_SYMBOLS = ("SPY", "QQQ")
 
 
 def _features_for(root: Path, series) -> object:

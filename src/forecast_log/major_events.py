@@ -28,6 +28,7 @@ from forecast_log.db import get_series
 
 MARKET_SYMBOL = {
     "ndx": "^NDX",
+    "spy": "SPY",
     "qqq": "QQQ",
     "ssec": "000001.SS",
 }
@@ -462,9 +463,9 @@ def _classify_macro_theme(title: str, note: str, raw_cat: str) -> str | None:
     return None
 
 
-def load_major_events(root: Path, market: str = "ndx") -> dict[str, Any]:
+def load_major_events(root: Path, market: str = "spy") -> dict[str, Any]:
     """Return scored major macro/geopolitical/policy events snapped to the target market's trading days."""
-    mkt = market if market in MARKET_SYMBOL else "ndx"
+    mkt = market if market in MARKET_SYMBOL else "spy"
     symbol = MARKET_SYMBOL[mkt]
 
     sig = (

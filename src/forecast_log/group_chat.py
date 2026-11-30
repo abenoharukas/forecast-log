@@ -25,6 +25,7 @@ from forecast_log.db import append_chat_message, get_chat_thread, get_series
 
 MARKET_LABELS = {
     "ndx": "Nasdaq-100 (^NDX)",
+    "spy": "S&P 500 (SPY)",
     "qqq": "QQQ (纳指100 ETF)",
     "ssec": "A股 · 上证综指 (000001.SS)",
 }
@@ -81,7 +82,7 @@ def _window_stats(bars: list, count: int) -> dict | None:
 
 def build_market_context(root: Path, market: str) -> dict:
     """构造精简四档上下文：当前（最新交易日）、最近 5 天、最近 30 天（约 22 交易日）、最近 3 个月（约 63 交易日）。"""
-    mkt = market if market in DEFAULT_INSTRUMENTS else "ndx"
+    mkt = market if market in DEFAULT_INSTRUMENTS else "spy"
     symbol = DEFAULT_INSTRUMENTS[mkt]
     label = MARKET_LABELS.get(mkt, symbol)
 
@@ -337,7 +338,7 @@ def run_group_chat_stream(
     llms: dict[str, LLM] | None = None,
 ) -> Iterator[dict]:
     """执行多模型轮流群聊并实时写入 SQLite，按事件流逐步产出字典。"""
-    mkt = market if market in DEFAULT_INSTRUMENTS else "ndx"
+    mkt = market if market in DEFAULT_INSTRUMENTS else "spy"
     rounds = max(1, min(int(rounds or 3), 5))
     user_text = (user_message or "").strip()
 

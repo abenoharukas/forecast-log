@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "data" / "forecast.db"
 PG_SCHEMA = ROOT / "deploy" / "schema.pg.sql"
 
-MARKETS = {"ndx": "^NDX", "qqq": "QQQ", "ssec": "000001.SS"}
+MARKETS = {"ndx": "^NDX", "spy": "SPY", "qqq": "QQQ", "ssec": "000001.SS"}
 
 TABLES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "bars": (

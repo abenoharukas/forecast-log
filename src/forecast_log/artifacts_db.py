@@ -29,6 +29,7 @@ SESSION_COLUMNS = (
 
 DEFAULT_INSTRUMENTS = {
     "ndx": "^NDX",
+    "spy": "SPY",
     "qqq": "QQQ",
     "ssec": "000001.SS",
 }
@@ -172,7 +173,7 @@ def _contexts_for_market(
             "available_from": first_day,
         }
     ]
-    if market in ("ndx", "qqq"):
+    if market in ("ndx", "spy", "qqq"):
         extra.extend(
             [
                 {
@@ -209,11 +210,11 @@ def _contexts_for_market(
                 },
             ]
         )
-    if market == "qqq":
+    if market in ("spy", "qqq"):
         extra.extend(
             [
                 {
-                    "key": "qqq_below_ma20",
+                    "key": f"{market}_below_ma20",
                     "label": f"{instrument} trend filter — Below 20-day MA (pre-open)",
                     "kind": "veto",
                     "default": True,
@@ -221,7 +222,7 @@ def _contexts_for_market(
                     "available_from": first_day,
                 },
                 {
-                    "key": "qqq_gap_veto",
+                    "key": f"{market}_gap_veto",
                     "label": f"{instrument} open gap > +1.5%",
                     "kind": "veto",
                     "default": True,
@@ -823,9 +824,11 @@ def load_cross_market(root: Path, market: str, _include_cross_ref: bool = True) 
         if rt_ctx is not None:
             doc["context"] = rt_ctx
         if market == "qqq" and _include_cross_ref:
-            ndx_doc = load_cross_market(root, "ndx", _include_cross_ref=False)
-            if ndx_doc is not None and ndx_doc.get("time") == doc["time"]:
-                doc["comparison"] = comparison(ndx_doc, doc)
+            ref_doc = load_cross_market(root, "spy", _include_cross_ref=False)
+            if ref_doc is None or ref_doc.get("time") != doc["time"]:
+                ref_doc = load_cross_market(root, "ndx", _include_cross_ref=False)
+            if ref_doc is not None and ref_doc.get("time") == doc["time"]:
+                doc["comparison"] = comparison(ref_doc, doc)
         doc["latest"] = {
             "date": last["date"],
             "open": round(float(last["open"]), 2) if last["open"] is not None else None,

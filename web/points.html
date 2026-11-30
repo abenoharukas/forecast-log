@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Unified cross-asset risk-on signal dashboard for Nasdaq-100 (^NDX), QQQ, and Shanghai Composite (000001.SS).">
+  <meta name="description" content="Unified cross-asset risk-on signal dashboard for S&P 500 (SPY), QQQ, and Shanghai Composite (000001.SS).">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231c1915'/%3E%3Cpath d='M5 23 13 13l5 5 9-11' fill='none' stroke='%23e6e0d4' stroke-width='3'/%3E%3C/svg%3E">
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
-  <title>Cross-asset risk-on signals — NDX / QQQ / A-shares</title>
+  <title>Cross-asset risk-on signals — SPY / QQQ / A-shares</title>
   <link rel="preload" href="/fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/ibm-plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/ibm-plex-mono-500.woff2" as="font" type="font/woff2" crossorigin>
@@ -481,9 +481,9 @@
   <main>
     <header>
       <div class="header-top">
-        <h1 id="page-title">Nasdaq-100 — 5-day risk-on signals</h1>
+        <h1 id="page-title">S&P 500 (SPY) — 5-day risk-on signals</h1>
         <div class="market-tabs" id="market-tabs" role="tablist" aria-label="Select stock market index">
-          <button type="button" class="market-tab active" role="tab" data-market="ndx" aria-selected="true">Nasdaq-100 (^NDX)</button>
+          <button type="button" class="market-tab active" role="tab" data-market="spy" aria-selected="true">S&P 500 (SPY)</button>
           <button type="button" class="market-tab" role="tab" data-market="qqq" aria-selected="false">QQQ (ETF)</button>
           <button type="button" class="market-tab" role="tab" data-market="ssec" aria-selected="false">A股 · 上证综指 (000001.SS)</button>
         </div>
@@ -624,14 +624,14 @@
   <script>
     document.addEventListener("DOMContentLoaded", () => {
       const MARKETS = {
-        ndx: {
-          key: "ndx",
-          path: "/ndx",
-          file: "/api/cross/ndx",
-          title: "Nasdaq-100 — 5-day buy & sell signals",
-          docTitle: "Nasdaq-100 — 5-day buy & sell signals",
-          paneName: "Cross-asset composite → 5-day NDX BUY (≥90%) & SELL (≤10%) signals",
-          panelTitle: "Nasdaq-100 (^NDX) — Factors & Decision Rule",
+        spy: {
+          key: "spy",
+          path: "/spy",
+          file: "/api/cross/spy",
+          title: "S&P 500 (SPY) — 5-day buy & sell signals",
+          docTitle: "S&P 500 (SPY) — 5-day buy & sell signals",
+          paneName: "Cross-asset composite → 5-day SPY BUY (≥90%) & SELL (≤10%) signals",
+          panelTitle: "S&P 500 (SPY) — Factors & Decision Rule",
           markerOnEntryAt: true,
         },
         qqq: {
@@ -694,7 +694,7 @@
       });
 
       const cache = new Map();
-      let activeMarket = "ndx";
+      let activeMarket = "spy";
       let currentData = null;
       let span = 365;
       let signalFilter = "both";
@@ -709,7 +709,7 @@
         if (textEl && message) textEl.textContent = message;
         if (overlay) overlay.hidden = !visible;
       }
-      let shown = { flags: [], sellFlags: [], data: null, market: "ndx" };
+      let shown = { flags: [], sellFlags: [], data: null, market: "spy" };
       let entryOf = {};
       let sellEntryOf = {};
       let arrowMap = {};
@@ -2145,8 +2145,8 @@
         const n3 = document.createElement("div");
         n3.className = "note";
         n3.textContent =
-          "Closes are unadjusted, so QQQ drops by its dividend four times a year while NDX does not. " +
-          "The Factors panel also exposes QQQ-specific filters (20-day MA trend & overnight gap veto).";
+          "Both SPY and QQQ use the exact same cross-asset signal days; disagreements reflect sector divergence between S&P 500 and Nasdaq-100. " +
+          "The Factors panel also exposes ETF-specific filters (20-day MA trend & overnight gap veto).";
         b3.appendChild(n3);
       }
 
@@ -2218,7 +2218,7 @@
         const statsBox = document.querySelector("#stats-view-inner");
         if (!statsBox) return;
         statsBox.textContent = "";
-        if (marketKey === "ndx") renderNdxAside(statsBox, data);
+        if (marketKey === "spy") renderNdxAside(statsBox, data);
         else if (marketKey === "qqq") renderQqqAside(statsBox, data);
         else renderSsecAside(statsBox, data);
         statsBox.scrollTop = 0;
@@ -2914,7 +2914,7 @@
 
       // ---------------- 多模型群聊状态与渲染 (DeepSeek × Qwen) ----------------
       let chatState = {
-        market: "ndx",
+        market: "spy",
         activeThreadId: null,
         threads: [],
         messages: [],
@@ -3284,7 +3284,7 @@
       }
 
       async function loadMarket(marketKey) {
-        const cfg = MARKETS[marketKey] || MARKETS.ndx;
+        const cfg = MARKETS[marketKey] || MARKETS.spy;
         const seq = ++loadSeq;
         activeMarket = cfg.key;
         closeSignalPopover();
@@ -3296,7 +3296,7 @@
           btn.setAttribute("aria-selected", String(isCurrent));
         });
 
-        // 干净地址：/ndx、/qqq、/a-shares（旧 ?market= 仍兼容）
+        // 干净地址：/spy、/qqq、/a-shares（旧 ?market= 与 /ndx 仍兼容）
         window.history.replaceState({}, "", cfg.path);
 
         document.title = cfg.docTitle;
@@ -3537,10 +3537,10 @@
         togglePanel.setAttribute("aria-expanded", String(!hidden));
       });
 
-      const MARKET_BY_PATH = { "/": "ndx", "/signals": "ndx", "/ndx": "ndx", "/qqq": "qqq", "/a-shares": "ssec", "/ssec": "ssec" };
+      const MARKET_BY_PATH = { "/": "spy", "/signals": "spy", "/spy": "spy", "/ndx": "spy", "/qqq": "qqq", "/a-shares": "ssec", "/ssec": "ssec" };
       const fromPath = MARKET_BY_PATH[window.location.pathname.replace(/\/$/, "") || "/"];
       const initialMarket = fromPath || new URLSearchParams(window.location.search).get("market");
-      loadMarket(MARKETS[initialMarket] ? initialMarket : "ndx");
+      loadMarket(MARKETS[initialMarket] ? initialMarket : "spy");
     });
   </script>
 </body>

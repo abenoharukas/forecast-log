@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "data" / "forecast.db"
 
-MARKETS = {"ndx": "^NDX", "qqq": "QQQ", "ssec": "000001.SS"}
+MARKETS = {"ndx": "^NDX", "spy": "SPY", "qqq": "QQQ", "ssec": "000001.SS"}
 
 SIGNAL_COLUMNS = (
     "market",

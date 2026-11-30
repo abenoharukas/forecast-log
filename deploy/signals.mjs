@@ -399,9 +399,10 @@ export function computeUsMarket({
   const orderedKeys = [...(contextKeys && contextKeys.length ? contextKeys : DEFAULT_US_CONTEXTS)];
   if (!orderedKeys.includes("tnx_surge_veto")) orderedKeys.push("tnx_surge_veto");
   if (!orderedKeys.includes("tnx_drop_boost")) orderedKeys.push("tnx_drop_boost");
+  const targetPrefix = targetBars ? market : null;
   if (targetBars) {
-    if (!orderedKeys.includes("qqq_below_ma20")) orderedKeys.push("qqq_below_ma20");
-    if (!orderedKeys.includes("qqq_gap_veto")) orderedKeys.push("qqq_gap_veto");
+    if (!orderedKeys.includes(`${targetPrefix}_below_ma20`)) orderedKeys.push(`${targetPrefix}_below_ma20`);
+    if (!orderedKeys.includes(`${targetPrefix}_gap_veto`)) orderedKeys.push(`${targetPrefix}_gap_veto`);
   }
   if (!orderedKeys.includes("sell_composite")) orderedKeys.push("sell_composite");
 
@@ -521,7 +522,7 @@ export function computeUsMarket({
     });
   }
 
-  // QQQ extra filters (strictly pre-open, exact match to cross.py)
+  // ETF extra filters (strictly pre-open, exact match to cross.py)
   if (targetBars) {
     for (let idx = 0; idx < rawRows.length; idx += 1) {
       let belowMa20 = 0;
@@ -543,8 +544,8 @@ export function computeUsMarket({
       if (idx > 0 && Number.isFinite(r.rawOpen) && Number.isFinite(rawRows[idx - 1].rawClose) && rawRows[idx - 1].rawClose > 0) {
         if (r.rawOpen / rawRows[idx - 1].rawClose - 1.0 > 0.015) gapVeto = 1;
       }
-      r.comp.qqq_below_ma20 = belowMa20;
-      r.comp.qqq_gap_veto = gapVeto;
+      r.comp[`${targetPrefix}_below_ma20`] = belowMa20;
+      r.comp[`${targetPrefix}_gap_veto`] = gapVeto;
     }
   }
 
@@ -800,7 +801,7 @@ export async function recomputeAllSignals(
 ) {
   const [targetBarRows, factorBarRows, existingSignalRows] = await db.batch([
     {
-      sql: "SELECT symbol, date, open, close, is_closed FROM bars WHERE symbol IN ('^NDX', 'QQQ', '000001.SS') ORDER BY symbol ASC, date ASC",
+      sql: "SELECT symbol, date, open, close, is_closed FROM bars WHERE symbol IN ('^NDX', 'SPY', 'QQQ', '000001.SS') ORDER BY symbol ASC, date ASC",
     },
     {
       sql: "SELECT symbol, date, close, is_closed FROM bars WHERE symbol IN ('^TNX', 'DX-Y.NYB', 'HYG', 'TLT', '^VIX') ORDER BY symbol ASC, date ASC",
@@ -825,15 +826,16 @@ export async function recomputeAllSignals(
     if (!factorBarsBySym.has(r.symbol)) factorBarsBySym.set(r.symbol, []);
     factorBarsBySym.get(r.symbol).push(r);
   }
-  const existingByMarket = { ndx: new Map(), qqq: new Map(), ssec: new Map() };
+  const existingByMarket = { ndx: new Map(), spy: new Map(), qqq: new Map(), ssec: new Map() };
   for (const r of existingSignalRows) {
     if (existingByMarket[r.market]) existingByMarket[r.market].set(r.date, r);
   }
 
   const ndxBars = targetBarsBySym.get("^NDX") || [];
+  const spyBars = targetBarsBySym.get("SPY") || [];
   const qqqBars = targetBarsBySym.get("QQQ") || [];
   const ssecBars = targetBarsBySym.get("000001.SS") || [];
-  if (!ndxBars.length) return { ndx: 0, qqq: 0, ssec: 0 };
+  if (!ndxBars.length) return { ndx: 0, spy: 0, qqq: 0, ssec: 0 };
 
   // Load recent news titles (last ~20 calendar days) for riskoff_hits on new/tail sessions
   const riskoffByDate = new Map();
@@ -872,6 +874,21 @@ export async function recomputeAllSignals(
     rnd,
   });
 
+  const spyRes = computeUsMarket({
+    market: "spy",
+    ndxBars,
+    targetBars: spyBars,
+    scores,
+    tnxBars,
+    calendar,
+    contextKeys: contextsByMarket.spy || [],
+    existingByDate: existingByMarket.spy,
+    recentNewsLabels,
+    riskoffByDate,
+    fetchedAt,
+    rnd,
+  });
+
   const qqqRes = computeUsMarket({
     market: "qqq",
     ndxBars,
@@ -896,8 +913,8 @@ export async function recomputeAllSignals(
   });
 
   const written = {};
-  const computed = { ndx: ndxRes.rows, qqq: qqqRes.rows, ssec: ssecRes.rows };
-  for (const market of ["ndx", "qqq", "ssec"]) {
+  const computed = { ndx: ndxRes.rows, spy: spyRes.rows, qqq: qqqRes.rows, ssec: ssecRes.rows };
+  for (const market of ["ndx", "spy", "qqq", "ssec"]) {
     const rows = computed[market];
     const existing = existingByMarket[market];
     const dirty = [];

@@ -754,12 +754,13 @@ def document(
             else:
                 gap_veto.append(0)
 
-        extra_columns["qqq_below_ma20"] = below_ma20
-        extra_columns["qqq_gap_veto"] = gap_veto
+        prefix = label.lower()
+        extra_columns[f"{prefix}_below_ma20"] = below_ma20
+        extra_columns[f"{prefix}_gap_veto"] = gap_veto
         first_day = rows[0].date if rows else None
         extra_contexts.extend([
             {
-                "key": "qqq_below_ma20",
+                "key": f"{prefix}_below_ma20",
                 "label": f"{label} trend filter — Below 20-day MA (pre-open)",
                 "kind": "veto",
                 "default": True,
@@ -767,7 +768,7 @@ def document(
                 "available_from": first_day,
             },
             {
-                "key": "qqq_gap_veto",
+                "key": f"{prefix}_gap_veto",
                 "label": f"{label} open gap > +1.5%",
                 "kind": "veto",
                 "default": True,

@@ -164,7 +164,7 @@ def _cross_factors_as_of(root: Path, sig_day: date, market: str, mkt_day: date) 
                 }
             )
 
-    if market in ("ndx", "qqq"):
+    if market in ("ndx", "spy", "qqq"):
         shy = get_series(root, "SHY")
         if shy and shy.bars:
             idx = _bar_index_lt(shy.bars, sig_day)
@@ -225,19 +225,20 @@ def _cross_factors_as_of(root: Path, sig_day: date, market: str, mkt_day: date) 
                     }
                 )
 
-    if market == "qqq":
-        qqq = get_series(root, "QQQ")
-        if qqq and qqq.bars:
-            idx = _bar_index_lt(qqq.bars, sig_day)
+    if market in ("spy", "qqq"):
+        etf_sym = "SPY" if market == "spy" else "QQQ"
+        etf = get_series(root, etf_sym)
+        if etf and etf.bars:
+            idx = _bar_index_lt(etf.bars, sig_day)
             if idx >= 19:
-                c0 = float(qqq.bars[idx].close)
-                ma20 = sum(float(b.close) for b in qqq.bars[idx - 19 : idx + 1]) / 20.0
+                c0 = float(etf.bars[idx].close)
+                ma20 = sum(float(b.close) for b in etf.bars[idx - 19 : idx + 1]) / 20.0
                 diff_ma = _pct(c0, ma20)
                 items.append(
                     {
-                        "symbol": "QQQ·MA20",
-                        "label": "QQQ 20日均线位置（开盘前）",
-                        "date": qqq.bars[idx].date.isoformat(),
+                        "symbol": f"{etf_sym}·MA20",
+                        "label": f"{etf_sym} 20日均线位置（开盘前）",
+                        "date": etf.bars[idx].date.isoformat(),
                         "close": round(ma20, 2),
                         "metric": f"偏离 {diff_ma:+.2f}%" if diff_ma is not None else "—",
                         "tone": "bull" if (diff_ma or 0) >= 0 else "bear",
@@ -443,7 +444,7 @@ def load_signal_detail(
     fetch_poly: bool = True,
 ) -> dict[str, Any] | None:
     """加载单个信号日（`date_str`）的全部参考依据、当日新闻与 Polymarket 赔率。"""
-    mkt = market if market in ("ndx", "qqq", "ssec") else "ndx"
+    mkt = market if market in ("ndx", "spy", "qqq", "ssec") else "spy"
     try:
         mkt_day = date.fromisoformat(str(date_str)[:10])
     except ValueError:

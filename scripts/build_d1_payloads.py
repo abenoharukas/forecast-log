@@ -31,7 +31,7 @@ from forecast_log.artifacts_db import load_cross_market, load_timeline  # noqa: 
 OUT = ROOT / "deploy" / "dist" / "_meta"
 
 META_KEYS = ("name", "instrument", "question", "contexts", "calendar", "news", "context")
-MARKETS = ("ndx", "qqq", "ssec")
+MARKETS = ("ndx", "spy", "qqq", "ssec")
 
 
 def write(name: str, payload: dict) -> None:

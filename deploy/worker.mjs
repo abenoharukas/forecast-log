@@ -22,15 +22,15 @@
 import { createDb } from "./db.mjs";
 import { recomputeAllSignals } from "./signals.mjs";
 
-const MARKET_BY_SLUG = { ndx: "ndx", qqq: "qqq", ssec: "ssec", "a-shares": "ssec" };
-const INSTRUMENT = { ndx: "^NDX", qqq: "QQQ", ssec: "000001.SS" };
+const MARKET_BY_SLUG = { ndx: "ndx", spy: "spy", qqq: "qqq", ssec: "ssec", "a-shares": "ssec" };
+const INSTRUMENT = { ndx: "^NDX", spy: "SPY", qqq: "QQQ", ssec: "000001.SS" };
 const HORIZON = 5;
 const HOLDOUT = "2015-01-01";
 
 const PAGES = {
   "/": "/web/points.html",
   "/signals": "/web/points.html",
-  "/ndx": "/web/points.html",
+  "/spy": "/web/points.html",
   "/qqq": "/web/points.html",
   "/a-shares": "/web/points.html",
   "/ssec": "/web/points.html",
@@ -39,7 +39,7 @@ const PAGES = {
   "/sim": "/web/sim.html",
 };
 
-const LEGACY_MARKET = { ndx: "/ndx", qqq: "/qqq", ssec: "/a-shares" };
+const LEGACY_MARKET = { ndx: "/spy", spy: "/spy", qqq: "/qqq", ssec: "/a-shares" };
 
 const LEGACY = {
   "/volatility": "/vxn",
@@ -47,8 +47,9 @@ const LEGACY = {
   "/web/index.html": "/vxn",
   "/web/index": "/vxn",
   "/index.html": "/vxn",
-  "/web/points": "/ndx",
-  "/points": "/ndx",
+  "/web/points": "/spy",
+  "/points": "/spy",
+  "/ndx": "/spy",
   "/web/qqq.html": "/qqq",
   "/web/qqq": "/qqq",
   "/qqq.html": "/qqq",
@@ -110,7 +111,7 @@ export default {
 
     if (clean === "/web/points.html" || clean === "/points.html") {
       const market = url.searchParams.get("market") || "";
-      return redirect(LEGACY_MARKET[market] || "/ndx");
+      return redirect(LEGACY_MARKET[market] || "/spy");
     }
 
     if (LEGACY[clean]) return redirect(LEGACY[clean]);
@@ -392,8 +393,12 @@ async function loadMarket(db, env, url, market) {
       };
     }
     if (meta.context) doc.context = meta.context;
-    if (market === "qqq" && ndxDoc && sameArray(ndxDoc.time, doc.time)) {
-      doc.comparison = comparison(ndxDoc, doc);
+    if (market === "qqq") {
+      const spyDoc = await loadMarketRows(db, "spy");
+      const refDoc = spyDoc && sameArray(spyDoc.time, doc.time) ? spyDoc : ndxDoc;
+      if (refDoc && sameArray(refDoc.time, doc.time)) {
+        doc.comparison = comparison(refDoc, doc);
+      }
     }
     doc.latest = {
       date: last.date,
@@ -941,7 +946,7 @@ async function getDbState(db) {
                 MAX(s.fetched_at) AS fetched_at,
                 SUM(CASE WHEN COALESCE(b.is_closed, 1) = 0 THEN 1 ELSE 0 END) AS unclosed_count
          FROM signals s
-         LEFT JOIN bars b ON b.symbol = CASE s.market WHEN 'ndx' THEN '^NDX' WHEN 'qqq' THEN 'QQQ' ELSE '000001.SS' END
+         LEFT JOIN bars b ON b.symbol = CASE s.market WHEN 'ndx' THEN '^NDX' WHEN 'spy' THEN 'SPY' WHEN 'qqq' THEN 'QQQ' ELSE '000001.SS' END
                           AND b.date = s.date
          GROUP BY s.market`,
       },
@@ -1175,11 +1180,11 @@ async function checkNeedsRefresh(db, now = new Date()) {
   const [unclosed, markets, barHeads] = await db.batch([
     { sql: "SELECT symbol, date, fetched_at FROM bars WHERE is_closed = 0" },
     { sql: "SELECT market, MAX(date) AS last_session, MAX(fetched_at) AS fetched_at FROM signals GROUP BY market" },
-    { sql: "SELECT symbol, MAX(date) AS max_date FROM bars WHERE symbol IN ('^NDX', 'QQQ', '000001.SS') GROUP BY symbol" },
+    { sql: "SELECT symbol, MAX(date) AS max_date FROM bars WHERE symbol IN ('^NDX', 'SPY', 'QQQ', '000001.SS') GROUP BY symbol" },
   ]);
 
   const sessions = Object.fromEntries(markets.map((row) => [row.market, row.last_session]));
-  if (markets.length < 3) return { needed: true, sessions };
+  if (markets.length < 4) return { needed: true, sessions };
 
   const barMaxBySym = new Map(barHeads.map((r) => [r.symbol, r.max_date]));
   for (const row of markets) {
@@ -1357,10 +1362,11 @@ async function refreshFromYahoo(db, env, url, force = false) {
       }
     });
 
-    const [eventsMeta, newsIndicators, ndxMeta, qqqMeta, ssecMeta] = await Promise.all([
+    const [eventsMeta, newsIndicators, ndxMeta, spyMeta, qqqMeta, ssecMeta] = await Promise.all([
       assetJson(env, url, "/_meta/events.json"),
       assetJson(env, url, "/_meta/news-indicators.json"),
       assetJson(env, url, "/_meta/cross-ndx.json"),
+      assetJson(env, url, "/_meta/cross-spy.json"),
       assetJson(env, url, "/_meta/cross-qqq.json"),
       assetJson(env, url, "/_meta/cross-ssec.json"),
     ]);
@@ -1371,6 +1377,7 @@ async function refreshFromYahoo(db, env, url, force = false) {
       newsIndicators,
       contextsByMarket: {
         ndx: (ndxMeta?.contexts || []).map((c) => c.key),
+        spy: (spyMeta?.contexts || []).map((c) => c.key),
         qqq: (qqqMeta?.contexts || []).map((c) => c.key),
         ssec: (ssecMeta?.contexts || []).map((c) => c.key),
       },
@@ -1826,7 +1833,7 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
     }
 
     const startCutoff = new Date(new Date(`${sigIso}T00:00:00Z`).getTime() - 400 * 86400000).toISOString().slice(0, 10);
-    const syms = ["^TNX", "DX-Y.NYB", "HYG", "TLT", "^VIX", "QQQ", "000001.SS"];
+    const syms = ["^TNX", "DX-Y.NYB", "HYG", "TLT", "^VIX", "SPY", "QQQ", "000001.SS"];
     const maxDay = dateStr > sigIso ? dateStr : sigIso;
     const newsDays = market === "ssec" && dateStr !== sigIso ? [sigIso, dateStr] : [sigIso];
     const newsPlaceholders = newsDays.map(() => "?").join(",");

@@ -24,15 +24,51 @@
 | 接口 | 数据来源 |
 |---|---|
 | `/api/cross/{spy,qqq,ssec,ndx}` | `signals LEFT JOIN bars`，汇总/分档/对比在 Worker 里算 |
-| `/api/signal-detail` | `signals` + `bars` + `news` + `news_labels` 逐日溯源快照 |
+| `/api/signal-detail` | `signals` + `bars` + `news` + `news_labels` 逐日溯源快照（含反向 ETF 做空比、`Z20`、`^SKEW` 与 Polymarket） |
+| `/api/news`、`/api/news/refresh` | `news` + `news_labels` + `bars` 跨资产与 T-1 反向 ETF 做空占比参考面板 |
 | `/api/agent/{deepseek,qwen}` | `agent_eval`，Brier / LogLoss / ECE 在 Worker 里算 |
 | `/api/timeline` | `_meta/timeline.json` 静态资源（VXN 类比模型是 ~900 行 numpy，部署时算好） |
 | `/api/state` | 六张表的水位线，给增量同步用 |
 | `/api/chat/threads`、`/api/chat/messages` | `chat_messages` |
-| `/api/refresh` | 增量补抓 Yahoo `bars` 并重算更新信号 |
+| `/api/refresh` | 增量补抓 Yahoo `bars` 并重算更新 4 个市场的 `signals` |
 | `/api/ingest` | 仅接受对六张表的 `INSERT [OR REPLACE\|IGNORE]`，单条 SQL ≤ 95 KB |
 
 `_meta/cross-*.json` 只放静态定义（问题文案、开关列表、日历/新闻来源说明），每天的数值来自数据库。
+
+## 信号开关与全量因子体检结论（8 美股 / 4 A 股）
+
+所有跨资产、反向 ETF 与期权偏度因子严格按 **开盘前 `T-1` 已收盘口径**（`bar.date < T AND is_closed = 1`，入场与基准价均为 `T` 日 `Open`，结算对比 `T+2` 与 `T+4` 日 `Close`）计算，本地 `src/forecast_log/cross.py`、`china.py`、`artifacts_db.py` 与边缘 `deploy/signals.mjs` 完全逐位对齐。
+
+### 1. 美股保留的 8 个正交开关（`spy` · `qqq`，`ndx` 为前 7 个）
+
+| 槽位 | Key | 类型 | 默认 | 规则与 2008–2026 实证依据 |
+|---|---|---|---|---|
+| 0 | `composite` | `trigger` | 必选 | 开盘前 5 因子（`^TNX` 20d/5d、`DX-Y.NYB` 20d、`HYG/TLT` 20d、`^VIX` 年中位偏离）扩张 Z 均值 `≥ 90%` 分位（QQQ 单笔 5d 均值 `+1.19%`） |
+| 1 | `cal_cpi` | `trigger` | 开启 | CPI 公布前 `0–3` 天且复合分 `≥` 中位（2015+ 样本外胜率 `64.2%–65.1%`） |
+| 2 | `cal_nfp` | `trigger` | 开启 | NFP 非农前 `3–7` 天且复合分 `≥` 中位（SPY 胜率 `67.8%` `p=0.005`，A 股 `62.7%` `p=0.001`） |
+| 3 | `tnx_surge_veto` | `veto` | 必选 | `^TNX` 5 日急升 `≥ +15bp` 否决买入（被砍样本胜率仅 `35.7%`、SPY 均值 `-1.58%`） |
+| 4 | `oil_surge_veto` | `veto` | 开启 | 原油 `USO` 20 日大涨 `≥ +12%` 否决买入（被砍样本胜率 `56.9%`、均值 `+0.15%`） |
+| 5 | `skew_tail_veto` | `veto` | 开启 | `^SKEW ≥ 145` 尾部期权保护否决买入（被砍样本均值 `+0.24%` vs 保留 `+0.99%`） |
+| 6 | `short_vol_resonance` | `sell_confirm` | 开启 | 杠杆加权反向 ETF 名义做空比 `(DV_SH+2×DV_SDS+DV_PSQ+2×DV_QID)/(DV_SPY+DV_QQQ)` 对数 20 日 `Z20 ≥ +1.0` 确认卖出（编码 `1`）；`Z20 ≥ +1.5` 编码 `2`，在买入侧作为逼空燃料保留不否决 |
+| 7 | `spy_gap_veto` / `qqq_gap_veto` | `veto` | 开启 | 开盘防追高：`SPY` 高开 `> +1.5%`（被砍均值 `-0.37%`），`QQQ` 高开 `> +2.0%`（被砍均值 `-0.69%`） |
+
+### 2. A 股保留的 4 个开关（`ssec` / `000001.SS`）
+
+仅保留 `composite`（必选，`59.6%` vs 基率 `52.4%`）、`cal_cpi`（开启，2015+ `61.8%`）、`cal_nfp`（开启，`62.7%`）与 `ssec_gap_veto`（次日高开 `> +1.0%` 否决追高，被砍样本均值 `-0.55%`）。
+
+### 3. 真实基准指标（2015–2026 样本外 / 2008–2026 全样本）
+
+- **SPY**：2015+ 样本外 `BUY` `401` 笔命中率 **`67.3%`**（基率 `59.6%`，单笔均值 `+0.62%`，全样本累计 5d 收益 `+346.8%`）；`SELL` `44` 笔命中率 **`65.9%`**（基率 `40.3%`，单笔均值 `+0.87%`）。
+- **QQQ**：2015+ 样本外 `BUY` `404` 笔命中率 **`64.9%`**（基率 `59.1%`，单笔均值 `+0.99%`，全样本累计 5d 收益 `+562.6%`）；`SELL` `44` 笔命中率 **`63.6%`**（基率 `40.8%`，单笔均值 `+1.00%`）。
+- **000001.SS**：2015+ 样本外 `BUY` `517` 笔命中率 **`60.9%`**（基率 `53.0%`，`+7.9 pp`）；`SELL` `283` 笔命中率 **`58.3%`**（单笔均值 `+0.52%`）。
+
+### 4. 已验证淘汰的 10 个零增益 / 反作用开关（勿再回加至 `signals`）
+
+经 2008–2026 全样本消融核验，以下开关已被永久移出信号位图（新闻与 LLM 标签仅保留在 `#news-view` 与 `#signal-popover` 供人工参阅）：
+- `news_bullish`（SPY 胜率 `38.9%`，倒挂 `-19.9 pp`）、`rate_cut_boost`（QQQ `58.5%` 零超额 `p=0.99`）、`ssec_oversold_boost`（单笔 `+0.02%`）；
+- `fomc_day`（被砍买点实际胜率 SPY `76.9%` / QQQ `69.2%`）、`rate_hike_veto`（被砍买点 SPY 胜率 `70.0%`）；
+- `news_bearish` 与 `news_qwen*`（被砍买点胜率 `64.6%` 与保留完全一致）、`riskoff_hits`（QQQ `+0.04 pp`、A 股 `-0.49 pp`）、`commodity_surge_veto`（`GC=F` 净拉动 `< 0.2 pp`）；
+- `*_below_ma20`（跌破 20 日均线一刀切误杀了 `89%` 的逼空深 V 买点，腰斩一半以上累计收益）。
 
 ## 用法
 

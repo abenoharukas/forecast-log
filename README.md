@@ -8,12 +8,12 @@ Point-in-time market forecasting, cross-asset signal validation, gated LLM agent
 make            # Creates .venv, downloads data/forecast.db, starts http://127.0.0.1:8731/
 ```
 
-`data/forecast.db` is published as an overwritten release asset on [`data-latest`](https://github.com/abenoharukas/forecast-log/releases/tag/data-latest) (never committed to git history) and ships pre-populated with 15 market series, 3 signal markets, historical news, and multi-model evaluation runs.
+`data/forecast.db` is published as an overwritten release asset on [`data-latest`](https://github.com/abenoharukas/forecast-log/releases/tag/data-latest) (never committed to git history) and ships pre-populated with 24 market series, 4 signal markets (`spy`, `qqq`, `ssec`, `ndx`), historical news + multi-model LLM labels, and evaluation runs.
 
 | Command | Description |
 |---|---|
 | `make` / `make dev` | Start local dashboard server on port `8731` (`make dev PORT=9000` to override) |
-| `make refresh` | Incrementally fetch latest Yahoo Finance bars across all 15 symbols and recompute local signals |
+| `make refresh` | Incrementally fetch latest Yahoo Finance bars across all 24 symbols and recompute local signals |
 | `make test` | Run the offline test suite (`pytest -q`, no network or API keys needed) |
 | `make cf-supabase-deploy` / `make cf-supabase-reseed` | Build static assets + incremental sync (or full truncate-and-reload) to **Supabase Postgres** + deploy **Cloudflare Worker** |
 | `make supabase-sync` / `make supabase-reseed` | Incremental sync / full reseed to **Supabase Postgres** only (no Worker deploy) |
@@ -24,15 +24,15 @@ make            # Creates .venv, downloads data/forecast.db, starts http://127.0
 
 ## Pages & Features
 
-### 1. Cross-Asset Risk-On Signals (`/`, `/ndx`, `/qqq`, `/a-shares`)
+### 1. Cross-Asset Pre-Open Signals (`/`, `/spy`, `/qqq`, `/a-shares`)
 
-Evaluates 5-session upside calls across Nasdaq-100 (`^NDX`), tradable Invesco QQQ (`QQQ`), and next-day Shanghai Composite (`000001.SS`) on a unified candlestick view (`web/points.html`, `cross.py`, `china.py`).
+Evaluates strictly pre-open (`T-1` closed bars -> day `T` open entry -> `T+2` / `T+4` close settlement) buy and sell calls across S&P 500 (`SPY`), Invesco QQQ (`QQQ`), and next-day Shanghai Composite (`000001.SS`) (`web/points.html`, `cross.py`, `china.py`).
 
-![Cross-Asset Risk-On Signals](docs/screenshots/signals-ndx.png)
+![Cross-Asset Pre-Open Signals](docs/screenshots/signals-ndx.png)
 
-- **Method**: Combines an expanding-window 4-factor composite (`^TNX` 20d yield drop, `DX-Y.NYB` 20d weakening, `HYG/TLT` credit appetite, `^VIX` vs. 1y median) with `CPI`/`NFP` pre-release windows and an `FOMC` decision-day veto, logging signal `base_close` separately from next-open `entry`.
-- **Controls**: Switch markets, toggle bit-packed factors and boolean rules (`OR`, `>= 2`, `AND`, veto tolerance, LLM news vetoes) in the floating `factors ▾` panel (`ctxbar.js`), or open the side-panel **DeepSeek × Qwen** group chat (`group_chat.py`) to debate `BUY` / `SELL` / `HOLD`.
-- **Benchmark**: Out-of-sample (2015+) 5-day precision reaches `67%` on `^NDX` (`+7.6 pp` over base rate), `+7.8 pp` on unadjusted `QQQ`, and `59.9%` (`+6.8 pp`) on `000001.SS`.
+- **Method**: Combines an expanding-z 5-factor pre-open composite (`^TNX` 20d & 5d yield drop, `DX-Y.NYB` 20d weakening, `HYG/TLT` 20d credit appetite, `^VIX` vs. 1y median) with `CPI`/`NFP` pre-release windows, macro/tail vetoes (`^TNX` 5d `>= +15bp`, `USO` 20d `>= +12%`, `^SKEW >= 145`, open gap), and leverage-weighted inverse-ETF (`SH`/`SDS`, `PSQ`/`QID`) short-volume resonance (`Z20 >= +1.0` confirms `SELL`, `Z20 >= +1.5` preserves short-squeeze `BUY`).
+- **Controls**: Switch `SPY` / `QQQ` / `000001.SS`, toggle the empirically pruned **8 US / 4 A-share switches** and boolean rules (`OR`, `>= 2`, `AND`, veto tolerance) in `factors ▾` (`ctxbar.js`), inspect point-in-time cross-asset, inverse-ETF `Z20`, `^SKEW`, Polymarket, and `DeepSeek × Qwen` evidence on any signal arrow (`#signal-popover`), or debate `BUY` / `SELL` / `HOLD` in the AI group chat (`group_chat.py`).
+- **Benchmark**: Out-of-sample (`2015+`) 5-day `BUY` precision reaches `67.3%` on `SPY` (`+7.7 pp` over `59.6%` base rate, avg `+0.62%`), `64.9%` on `QQQ` (`+5.8 pp`, avg `+0.99%`), and `60.9%` on `000001.SS` (`+7.9 pp`), while `Short Z20 >= +1.0` resonance lifts out-of-sample `SELL` precision from `45.5% -> 65.9%` on `SPY` (avg `+0.87%`) and `44.2% -> 63.6%` on `QQQ` (avg `+1.00%`).
 
 ### 2. `VXN` Volatility Analogue Intervals (`/vxn`)
 
@@ -66,13 +66,14 @@ Simulates cross-asset shock transmission across US (`^NDX` / `^VXN`) and China A
 
 ## Storage & Architecture
 
-`data/forecast.db` uses **5 flat SQLite tables** in WAL mode without foreign keys or redundant OHLCV copies (`src/forecast_log/db.py`):
+`data/forecast.db` and Supabase PostgreSQL (`deploy/schema.pg.sql`) share **6 orthogonal tables** without foreign keys or redundant OHLCV copies (`src/forecast_log/db.py`):
 
 | Table | Primary Key | Role |
 |---|---|---|
-| `bars` | `(symbol, date)` | Daily `open, high, low, close, volume`, settlement flag `is_closed` (`16:15 ET` / `15:05 CST`), and `fetched_at` across 15 symbols. |
-| `signals` | `(market, date)` | Signal basis, tradable `entry`, 3d/5d outcomes, composite scores, and 4-bit `factors_packed` masks for `ndx`, `qqq`, and `ssec` (`LEFT JOIN bars` on read). |
-| `news` | `(as_of, doc_id)` | Time-gated historical Wikipedia `Portal:Current events` corpus (`127k+` items) and daily GDELT / WSJ / Fed / SEC RSS fetches. |
+| `bars` | `(symbol, date)` | Daily `open, high, low, close, volume`, settlement flag `is_closed` (`16:15 ET` / `15:05 CST`), and `fetched_at` across 24 symbols (`164k+` rows). |
+| `signals` | `(market, date)` | Pre-open `entry`, 3d/5d outcomes, composite scores, and 53-bit-safe `factors_packed` masks for `spy`, `qqq`, `ssec`, and `ndx` (`LEFT JOIN bars` on read). |
+| `news` | `(as_of, doc_id)` | Time-gated historical Wikipedia `Portal:Current events` corpus (`129k+` items) and daily WSJ / CNBC / Fed / SEC / Yahoo RSS fetches. |
+| `news_labels` | `(as_of, model, prompt_version)` | Structured `JSONB` / `TEXT` daily news regime, severity, and surprise labels (`6k+` rows across `deepseek-chat`, `deepseek-flash`, `qwen3.8-flash`). |
 | `agent_eval` | `(dataset, question_id, predictor)` | Per-question benchmark probabilities, Brier inputs, USD cost, latency, tool calls, and gate violations. |
 | `chat_messages` | `(thread_id, seq)` | Persistent market context snapshots, user prompts, and multi-round `DeepSeek × Qwen` stance transcripts. |
 

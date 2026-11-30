@@ -15,7 +15,7 @@
 
 | 项目 | 值 |
 |---|---|
-| 标题来源 | `data/forecast.db` 的 `news_items` 表（Wikipedia 当日事件页，无库时回退 `data/news/<日期>.json`） |
+| 标题来源 | `data/forecast.db` 的 `news` 表，打标结果统一存入 `news_labels` 表（`PRIMARY KEY (as_of, model, prompt_version)`） |
 | 每天条数上限 | 25 条，两家一样 |
 | 提示词 | `news-label-v1`，同一段 SYSTEM + 同一段组装函数 |
 | 温度 | 0.1 |
@@ -119,3 +119,11 @@ forecast-log news-ab --per-year 20 --models deepseek-flash,qwen3.8-flash
 - **但差异不显著。** 58 个信号的配对 bootstrap 95% 区间：deepseek [−14.9, +24.0]、qwen [−12.6, +25.4]、both [−14.8, +22.8]，全部跨 0。这 490 天的样本量只能描述方向，不能定结论。
 
 产物：`artifacts/news_veto/report.json`，命令 `forecast-log news-veto`。
+
+## 全样本因子体检结论（2008–2026，4,636 个交易日）
+
+在将全库 `6,036` 条多模型标注统一迁入 `news_labels` 表并按严格开盘前 `T-1` 口径跑完 2008–2026 全样本消融后：
+- `news_bearish` 撤掉的 79 个核心买点实际 5 日胜率为 **SPY 64.6%、QQQ 64.6%**（与未撤买点完全一致，净增益 `≤ +0.04 pp`）；
+- `news_bullish` 独立补多的 18 个信号 SPY 胜率仅 **38.9%**（低于基率 `-19.9 pp`）。
+
+因此，`news_bearish`、`news_bullish` 与 `news_qwen*` 已从 `signals` 机械否决/补多开关中移除（见 `arch.md` 因子体检章节），所有 LLM 新闻结构化打标统一保留在 `news_labels` 表中，仅供右侧 `#news-view` 参考面板、信号箭头 `#signal-popover` 证据弹窗与 AI 群聊上下文调阅。

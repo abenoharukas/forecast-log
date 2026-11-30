@@ -20,7 +20,7 @@
  */
 
 import { createDb } from "./db.mjs";
-import { recomputeAllSignals } from "./signals.mjs";
+import { recomputeAllSignals, unpackSlot } from "./signals.mjs";
 
 const MARKET_BY_SLUG = { ndx: "ndx", spy: "spy", qqq: "qqq", ssec: "ssec", "a-shares": "ssec" };
 const INSTRUMENT = { ndx: "^NDX", spy: "SPY", qqq: "QQQ", ssec: "000001.SS" };
@@ -349,7 +349,7 @@ async function loadMarket(db, env, url, market) {
   doc.components = {};
   for (let position = 0; position < contexts.length; position += 1) {
     doc.components[contexts[position].key] = rows.map((row) =>
-      Math.floor(Number(row.factors_packed || 0) / 2 ** (4 * position)) % 16,
+      unpackSlot(row.factors_packed, position),
     );
   }
   if (market === "ssec") {
@@ -1539,12 +1539,146 @@ function classifyNewsRow(row) {
   return { ...row, category, tags: tags.slice(0, 5), sentiment };
 }
 
-async function crossAssetsSnapshot(db) {
-  const syms = ["^TNX", "DX-Y.NYB", "HYG", "TLT", "^VIX", "^VXN", "GC=F"];
+function computeShortSeriesFromMap(bySym, mode = "us") {
+  const needed = mode === "spy"
+    ? ["SH", "SDS", "SPY"]
+    : mode === "qqq"
+      ? ["PSQ", "QID", "QQQ"]
+      : ["SH", "SDS", "PSQ", "QID", "SPY", "QQQ"];
+  const dvMaps = {};
+  for (const sym of needed) {
+    const raw = bySym.get(sym) || [];
+    const m = new Map();
+    for (const r of raw) {
+      if (Number(r.is_closed) === 0) continue;
+      const c = Number(r.close);
+      const v = Number(r.volume);
+      if (Number.isFinite(c) && c > 0 && Number.isFinite(v) && v > 0) m.set(r.date, c * v);
+    }
+    if (!m.size) return null;
+    dvMaps[sym] = m;
+  }
+  const anchor = dvMaps[needed[needed.length - 1]];
+  const days = [];
+  for (const d of anchor.keys()) {
+    if (needed.every((s) => dvMaps[s].has(d))) days.push(d);
+  }
+  days.sort();
+  if (!days.length) return null;
+  const n = days.length;
+  const ratios = new Float64Array(n);
+  const logs = new Float64Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const d = days[i];
+    const num = mode === "spy"
+      ? dvMaps.SH.get(d) + 2 * dvMaps.SDS.get(d)
+      : mode === "qqq"
+        ? dvMaps.PSQ.get(d) + 2 * dvMaps.QID.get(d)
+        : dvMaps.SH.get(d) + 2 * dvMaps.SDS.get(d) + dvMaps.PSQ.get(d) + 2 * dvMaps.QID.get(d);
+    const den = mode === "spy"
+      ? dvMaps.SPY.get(d)
+      : mode === "qqq"
+        ? dvMaps.QQQ.get(d)
+        : dvMaps.SPY.get(d) + dvMaps.QQQ.get(d);
+    const r = den > 0 ? num / den : NaN;
+    ratios[i] = r;
+    logs[i] = r > 0 ? Math.log(r) : NaN;
+  }
+  const z20 = new Float64Array(n).fill(NaN);
+  for (let i = 19; i < n; i += 1) {
+    let s = 0;
+    let ok = true;
+    for (let k = i - 19; k <= i; k += 1) {
+      if (!Number.isFinite(logs[k])) { ok = false; break; }
+      s += logs[k];
+    }
+    if (!ok) continue;
+    const mu = s / 20;
+    let sq = 0;
+    for (let k = i - 19; k <= i; k += 1) sq += (logs[k] - mu) ** 2;
+    const std = Math.sqrt(sq / 20);
+    if (std > 0) z20[i] = (logs[i] - mu) / std;
+  }
+  return { days, ratios, z20 };
+}
+
+function buildShortPositioningFromMap(bySym) {
+  const modeItem = (mode, label) => {
+    const ser = computeShortSeriesFromMap(bySym, mode);
+    if (!ser || !ser.days.length) return null;
+    const n = ser.days.length;
+    const r0 = ser.ratios[n - 1] * 100;
+    if (!Number.isFinite(r0)) return null;
+    const r1 = n >= 2 ? ser.ratios[n - 2] * 100 : null;
+    const r5 = n >= 6 ? ser.ratios[n - 6] * 100 : null;
+    const r20 = n >= 21 ? ser.ratios[n - 21] * 100 : null;
+    const zRaw = ser.z20[n - 1];
+    const zVal = Number.isFinite(zRaw) ? rnd(zRaw, 2) : null;
+    let status = "常规区间";
+    let tone = "neutral";
+    if (zVal != null && zVal >= 1.5) {
+      status = "做空拥挤（买入逼空燃料 / 卖出共振）";
+      tone = "squeeze";
+    } else if (zVal != null && zVal >= 0.5) {
+      status = "做空放量（确认卖出共振）";
+      tone = "bear";
+    }
+    return {
+      mode,
+      label,
+      date: ser.days[n - 1],
+      ratio_pct: rnd(r0, 2),
+      z20: zVal,
+      chg_1d: r1 != null ? rnd(r0 - r1, 2) : null,
+      chg_5d: r5 != null ? rnd(r0 - r5, 2) : null,
+      chg_20d: r20 != null ? rnd(r0 - r20, 2) : null,
+      status,
+      tone,
+      hint: zVal != null ? `Z20 ${zVal >= 0 ? "+" : ""}${zVal.toFixed(2)} · ${status}` : status,
+    };
+  };
+  const spyItem = modeItem("spy", "标普反向ETF (SH+2×SDS)/SPY");
+  const qqqItem = modeItem("qqq", "纳指反向ETF (PSQ+2×QID)/QQQ");
+  const usItem = modeItem("us", "全美合计反向ETF做空比");
+
+  let skewItem = null;
+  const rawSkew = (bySym.get("^SKEW") || []).filter((r) => Number(r.is_closed) !== 0);
+  if (rawSkew.length) {
+    const n = rawSkew.length;
+    const c0 = Number(rawSkew[n - 1].close);
+    const c1 = n >= 2 ? Number(rawSkew[n - 2].close) : null;
+    const c5 = n >= 6 ? Number(rawSkew[n - 6].close) : null;
+    const c20 = n >= 21 ? Number(rawSkew[n - 21].close) : null;
+    const veto = c0 >= 145.0;
+    skewItem = {
+      date: rawSkew[n - 1].date,
+      close: rnd(c0, 2),
+      threshold: 145.0,
+      veto_active: veto,
+      chg_1d: c1 != null ? rnd(c0 - c1, 2) : null,
+      chg_5d: c5 != null ? rnd(c0 - c5, 2) : null,
+      chg_20d: c20 != null ? rnd(c0 - c20, 2) : null,
+      status: veto ? "≥145 触发买入尾部否决" : "低于 145 警戒线",
+      hint: veto ? "机构重度买远端暴跌 Put 保护（否决买入）" : "尾部期权偏度未超 145 警戒线",
+    };
+  }
+  const asOf = (usItem || spyItem || qqqItem)?.date || skewItem?.date || null;
+  return {
+    available: Boolean(usItem || spyItem || qqqItem || skewItem),
+    as_of: asOf,
+    spy: spyItem,
+    qqq: qqqItem,
+    us: usItem,
+    skew: skewItem,
+  };
+}
+
+async function crossAssetsAndShortSnapshot(db) {
+  const syms = ["^TNX", "DX-Y.NYB", "HYG", "TLT", "^VIX", "^VXN", "GC=F", "^SKEW", "SPY", "QQQ", "SH", "SDS", "PSQ", "QID"];
   const placeholders = syms.map(() => "?").join(",");
   const cutoff = daysAgoStr(400);
   const rows = await db.all(
-    `SELECT symbol, date, close, is_closed FROM bars WHERE symbol IN (${placeholders}) AND date >= ? ORDER BY symbol ASC, date ASC`,
+    `SELECT symbol, date, close, volume, is_closed FROM bars WHERE symbol IN (${placeholders}) AND date >= ? ORDER BY symbol ASC, date ASC`,
     [...syms, cutoff],
   );
   const bySym = new Map();
@@ -1619,7 +1753,44 @@ async function crossAssetsSnapshot(db) {
       });
     }
   }
-  return out;
+  const shortPositioning = buildShortPositioningFromMap(bySym);
+  if (shortPositioning.us) {
+    const u = shortPositioning.us;
+    out.push({
+      symbol: "SHORT_US",
+      label: "昨日反向ETF做空比 (全美)",
+      date: u.date,
+      close: u.ratio_pct,
+      unit: "ratio_pct",
+      z20: u.z20,
+      chg_1d: u.chg_1d,
+      chg_5d: u.chg_5d,
+      chg_20d: u.chg_20d,
+      is_closed: true,
+      hint: u.hint,
+    });
+  }
+  if (shortPositioning.skew) {
+    const sk = shortPositioning.skew;
+    out.push({
+      symbol: "^SKEW",
+      label: "昨日尾部期权偏度 ^SKEW",
+      date: sk.date,
+      close: sk.close,
+      unit: "pts",
+      chg_1d: sk.chg_1d,
+      chg_5d: sk.chg_5d,
+      chg_20d: sk.chg_20d,
+      is_closed: true,
+      hint: sk.hint,
+    });
+  }
+  return { crossAssets: out, shortPositioning };
+}
+
+async function crossAssetsSnapshot(db) {
+  const { crossAssets } = await crossAssetsAndShortSnapshot(db);
+  return crossAssets;
 }
 
 async function macroCalendarSnapshot(env, url, todayStr) {
@@ -1654,14 +1825,14 @@ async function macroCalendarSnapshot(env, url, todayStr) {
 async function loadNewsBundle(db, env, url, { market = "ndx", limit = 50, cached = true, fetchMeta = {} } = {}) {
   const todayBj = beijingDateStr();
   const newsCutoff = daysAgoStr(20);
-  const [aggRows, recentDays, itemRows, crossAssets, macroCalendar, ndxMeta, llmIndicators] = await Promise.all([
+  const [aggRows, recentDays, itemRows, crossSnap, macroCalendar, ndxMeta, llmIndicators] = await Promise.all([
     db.all("SELECT COUNT(*) AS total_rows, MAX(CASE WHEN doc_id != '' THEN as_of END) AS latest_as_of, MAX(CASE WHEN doc_id != '' THEN fetched_at END) AS latest_fetched_at FROM news"),
     db.all("SELECT as_of, COUNT(*) AS count, MAX(source) AS source, MAX(fetched_at) AS fetched_at FROM news WHERE doc_id != '' GROUP BY as_of ORDER BY as_of DESC LIMIT 7"),
     db.all(
       "SELECT as_of, doc_id AS id, published_at, title, text, url, domain, source, fetched_at FROM news WHERE doc_id != '' AND as_of >= ? ORDER BY substr(published_at,1,10) DESC, published_at DESC, as_of DESC, fetched_at DESC LIMIT ?",
       [newsCutoff, Math.max(limit * 3, 120)],
     ),
-    crossAssetsSnapshot(db),
+    crossAssetsAndShortSnapshot(db),
     macroCalendarSnapshot(env, url, todayBj),
     assetJson(env, url, "/_meta/cross-ndx.json"),
     assetJson(env, url, "/_meta/news-indicators.json"),
@@ -1711,7 +1882,8 @@ async function loadNewsBundle(db, env, url, { market = "ndx", limit = 50, cached
     keywords: kw,
     llm_indicators: llmIndicators || { running: false, deepseek: null, qwen: null, recent_days: [], errors: [] },
     macro_calendar: macroCalendar,
-    cross_assets: crossAssets,
+    cross_assets: crossSnap.crossAssets,
+    short_positioning: crossSnap.shortPositioning,
     daily_llm: ndxMeta?.context || null,
   });
 }
@@ -1835,14 +2007,14 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
     }
 
     const startCutoff = new Date(new Date(`${sigIso}T00:00:00Z`).getTime() - 400 * 86400000).toISOString().slice(0, 10);
-    const syms = ["^TNX", "DX-Y.NYB", "HYG", "TLT", "^VIX", "SPY", "QQQ", "000001.SS"];
+    const syms = ["^TNX", "DX-Y.NYB", "HYG", "TLT", "^VIX", "SHY", "USO", "GC=F", "^SKEW", "SPY", "QQQ", "SH", "SDS", "PSQ", "QID", "000001.SS"];
     const maxDay = dateStr > sigIso ? dateStr : sigIso;
     const newsDays = market === "ssec" && dateStr !== sigIso ? [sigIso, dateStr] : [sigIso];
     const newsPlaceholders = newsDays.map(() => "?").join(",");
 
     const [barRows, newsRows, labelRows, evDoc, llmInd, polyMeta] = await Promise.all([
       db.all(
-        `SELECT symbol, date, close, is_closed FROM bars WHERE symbol IN (${syms.map(() => "?").join(",")}) AND date >= ? AND date <= ? ORDER BY symbol ASC, date ASC`,
+        `SELECT symbol, date, close, volume, is_closed FROM bars WHERE symbol IN (${syms.map(() => "?").join(",")}) AND date >= ? AND date <= ? ORDER BY symbol ASC, date ASC`,
         [...syms, startCutoff, maxDay],
       ),
       db.all(
@@ -1955,12 +2127,121 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
       }
       crossFactors.push({
         symbol: "^VIX",
-        label: "恐慌指数 VIX",
+        label: "恐慌指数 VIX（开盘前）",
         date: vix[vix.length - 1].date,
         close: rnd(c0, 2),
         metric: vsMed != null ? `vs年均中位 ${vsMed >= 0 ? "+" : ""}${vsMed.toFixed(1)}%` : "—",
         tone: vsMed != null && vsMed > 0 ? "bull" : "neutral",
         note: vsMed != null && vsMed > 0 ? "高于年均中位 → 恐慌溢价补偿偏多" : "低于年均中位 → 波动平静",
+      });
+    }
+    if (market === "ndx" || market === "spy" || market === "qqq") {
+      const shy = bySym.get("SHY") || [];
+      if (shy.length) {
+        const c0 = Number(shy[shy.length - 1].close);
+        const p20 = shy.length >= 21 ? pct(c0, Number(shy[shy.length - 21].close)) : null;
+        crossFactors.push({
+          symbol: "SHY",
+          label: "1–3Y 短债 · 加息/降息定价（开盘前）",
+          date: shy[shy.length - 1].date,
+          close: rnd(c0, 2),
+          metric: p20 != null ? `20d ${p20 >= 0 ? "+" : ""}${p20.toFixed(2)}%` : "—",
+          tone: p20 != null && p20 <= -0.5 ? "bear" : p20 != null && p20 >= 0.5 ? "bull" : "neutral",
+          note: p20 != null && p20 <= -0.5 ? "20日跌 ≥ 0.5%（加息/紧缩定价否决）" : p20 != null && p20 >= 0.5 ? "20日涨 ≥ 0.5%（降息/宽松定价催化）" : "政策利率预期平稳",
+        });
+      }
+      const uso = bySym.get("USO") || [];
+      if (uso.length) {
+        const c0 = Number(uso[uso.length - 1].close);
+        const p20 = uso.length >= 21 ? pct(c0, Number(uso[uso.length - 21].close)) : null;
+        crossFactors.push({
+          symbol: "USO",
+          label: "原油 WTI · USO（开盘前）",
+          date: uso[uso.length - 1].date,
+          close: rnd(c0, 2),
+          metric: p20 != null ? `20d ${p20 >= 0 ? "+" : ""}${p20.toFixed(2)}%` : "—",
+          tone: p20 != null && p20 >= 12.0 ? "bear" : "neutral",
+          note: p20 != null && p20 >= 12.0 ? "20日大涨 ≥ +12%（油价通胀冲击否决）" : "油价波动处于常规区间",
+        });
+      }
+      const gold = bySym.get("GC=F") || [];
+      if (gold.length) {
+        const c0 = Number(gold[gold.length - 1].close);
+        const p20 = gold.length >= 21 ? pct(c0, Number(gold[gold.length - 21].close)) : null;
+        crossFactors.push({
+          symbol: "GC=F",
+          label: "黄金期货 · GC=F（开盘前）",
+          date: gold[gold.length - 1].date,
+          close: rnd(c0, 2),
+          metric: p20 != null ? `20d ${p20 >= 0 ? "+" : ""}${p20.toFixed(2)}%` : "—",
+          tone: p20 != null && p20 >= 8.0 ? "bear" : "neutral",
+          note: p20 != null && p20 >= 8.0 ? "20日大涨 ≥ +8%（避险/通胀压力否决）" : "贵金属波动温和",
+        });
+      }
+    }
+    const usShortSer = computeShortSeriesFromMap(bySym, "us");
+    const mktShortSer = (market === "spy" || market === "qqq") ? (computeShortSeriesFromMap(bySym, market) || usShortSer) : usShortSer;
+    if (mktShortSer && mktShortSer.days.length) {
+      const mLen = mktShortSer.days.length;
+      const ratioPct = rnd(mktShortSer.ratios[mLen - 1] * 100, 2);
+      const zLocalRaw = mktShortSer.z20[mLen - 1];
+      const zLocal = Number.isFinite(zLocalRaw) ? rnd(zLocalRaw, 2) : null;
+      const uLen = usShortSer ? usShortSer.days.length : 0;
+      const zUsRaw = uLen ? usShortSer.z20[uLen - 1] : NaN;
+      const zUs = Number.isFinite(zUsRaw) ? rnd(zUsRaw, 2) : zLocal;
+      const shortSym = market === "spy" ? "SHORT·SPY" : market === "qqq" ? "SHORT·QQQ" : "SHORT·US";
+      const shortLabel = market === "spy"
+        ? "昨日反向ETF做空占比 (SH+2×SDS)"
+        : market === "qqq"
+          ? "昨日反向ETF做空占比 (PSQ+2×QID)"
+          : "昨日美股反向ETF做空占比";
+      const fmtZ = (z) => `${z >= 0 ? "+" : ""}${z.toFixed(2)}`;
+      const metricStr = (zLocal != null && zUs != null && (market === "spy" || market === "qqq"))
+        ? `Z20 ${fmtZ(zLocal)} · 全美 ${fmtZ(zUs)}`
+        : zLocal != null
+          ? `Z20 ${fmtZ(zLocal)}`
+          : "—";
+      const refZ = zUs != null ? zUs : zLocal;
+      const isBuySig = Boolean(sigRow && Number(sigRow.flag || 0));
+      let shortTone = "neutral";
+      let shortNote = "昨日反向 ETF 名义做空成交占比处于常规区间";
+      if (refZ != null && refZ >= 1.5) {
+        shortTone = isBuySig ? "bull" : "bear";
+        shortNote = "做空拥挤 Z20 ≥ +1.5：买入侧为逼空燃料（保留不否决），卖出侧为放量激增共振";
+      } else if (refZ != null && refZ >= 0.5) {
+        shortTone = "bear";
+        shortNote = "昨日反向 ETF 做空放量 Z20 ≥ +0.5 → 触发卖出放量共振确认";
+      }
+      crossFactors.push({
+        symbol: shortSym,
+        label: shortLabel,
+        date: mktShortSer.days[mLen - 1],
+        close: ratioPct,
+        display: `${ratioPct.toFixed(2)}%`,
+        z20: zLocal,
+        us_z20: zUs,
+        metric: metricStr,
+        tone: shortTone,
+        note: shortNote,
+      });
+    }
+    const skew = bySym.get("^SKEW") || [];
+    if (skew.length) {
+      const c0 = Number(skew[skew.length - 1].close);
+      const d20 = skew.length >= 21 ? rnd(c0 - Number(skew[skew.length - 21].close), 1) : null;
+      const vetoed = c0 >= 145.0;
+      const d20Part = d20 != null ? `${d20 >= 0 ? "+" : ""}${d20.toFixed(1)}` : null;
+      const skewMetric = vetoed
+        ? `≥145 尾部否决${d20Part ? ` (20d ${d20Part})` : ""}`
+        : `${d20Part ? `20d ${d20Part} · ` : ""}警戒 145`;
+      crossFactors.push({
+        symbol: "^SKEW",
+        label: "昨日尾部期权偏度 ^SKEW",
+        date: skew[skew.length - 1].date,
+        close: rnd(c0, 2),
+        metric: skewMetric,
+        tone: vetoed ? "bear" : "neutral",
+        note: vetoed ? "^SKEW ≥ 145：机构重度买远端暴跌 Put 保护（触发买入尾部否决）" : "低于 145 尾部期权警戒线（未触发买入否决）",
       });
     }
 

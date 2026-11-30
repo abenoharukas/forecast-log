@@ -52,6 +52,27 @@ _TIMELINE_MEM_CACHE: dict[Path, tuple[tuple, dict]] = {}
 _NEWS_PROVENANCE_CACHE: dict[Path, tuple[int, dict]] = {}
 
 
+def _pack_factor_slot(mask: int, slot: int, raw: int) -> int:
+    """混合位宽压缩：前 8 槽（含 slot 6 的 riskoff_hits 计数）占 4 bit，slot >= 8 各占 2 bit。
+
+    这样 18 个上下文槽位合计仅占 32 + 20 = 52 bit，严格处于 JavaScript Number.MAX_SAFE_INTEGER
+    (2^53 - 1) 与 SQLite/Postgres 有符号 64 位整数安全范围内，且支持 0/1/2 多档共振状态。
+    """
+    if raw <= 0:
+        return mask
+    if slot < 8:
+        return mask | (min(int(raw), 0xF) << (4 * slot))
+    shift = 32 + 2 * (slot - 8)
+    return mask | (min(int(raw), 0x3) << shift)
+
+
+def _unpack_factor_slot(packed: int, slot: int) -> int:
+    if slot < 8:
+        return (packed >> (4 * slot)) & 0xF
+    shift = 32 + 2 * (slot - 8)
+    return (packed >> shift) & 0x3
+
+
 # ------------------------------------------------------------------ D1 同步辅助（保留供 publish_d1.py 调用）
 
 
@@ -163,6 +184,7 @@ def _contexts_for_market(
         for item in CONTEXTS
     ]
     _, news_contexts = _news_providers(root, ref_dates)
+    is_us = market in ("ndx", "spy", "qqq")
     extra: list[dict[str, Any]] = [
         {
             "key": "tnx_surge_veto",
@@ -171,45 +193,56 @@ def _contexts_for_market(
             "required": True,
             "note": "基本必选因子：开盘前 10Y 美债收益率 5 日急升 ≥ +15bp 时否决买入（规避长端国债冲击）",
             "available_from": first_day,
-        }
+        },
+        {
+            "key": "rate_hike_veto",
+            "label": "Fed rate hike pricing (1–3Y SHY 20d ≤ -0.5%)",
+            "kind": "veto",
+            "default": is_us,
+            "note": "开盘前 1–3Y 短债 SHY 20 日下跌 ≥ 0.5%（约 +25bp 加息定价）时否决买入",
+            "available_from": first_day,
+        },
+        {
+            "key": "rate_cut_boost",
+            "label": "Fed rate cut pricing (1–3Y SHY 20d ≥ +0.5%)",
+            "kind": "boost",
+            "default": is_us,
+            "note": "开盘前 1–3Y 短债 SHY 20 日上涨 ≥ 0.5%（约 -25bp 降息定价）且复合分 ≥ 中位时补多",
+            "available_from": first_day,
+        },
+        {
+            "key": "oil_surge_veto",
+            "label": "Crude oil surge (USO 20d ≥ +12%)",
+            "kind": "veto",
+            "default": is_us,
+            "note": "开盘前 WTI 原油 USO 20 日大涨 ≥ +12%（能源通胀冲击）时否决买入",
+            "available_from": "2006-05-10",
+        },
+        {
+            "key": "commodity_surge_veto",
+            "label": "Gold / safe-haven surge (GC=F 20d ≥ +8%)",
+            "kind": "veto",
+            "default": is_us,
+            "note": "开盘前黄金期货 GC=F 20 日大涨 ≥ +8%（贵金属避险/通胀压力，与原油正交）时否决买入",
+            "available_from": first_day,
+        },
+        {
+            "key": "skew_tail_veto",
+            "label": "Options tail-risk guard (^SKEW ≥ 145)",
+            "kind": "veto",
+            "default": is_us,
+            "note": "开盘前 Cboe SKEW ≥ 145（机构重度买远端暴跌 Put 保护）时否决买入",
+            "available_from": first_day,
+        },
+        {
+            "key": "short_vol_resonance",
+            "label": "Inverse ETF short-volume resonance (Short Z20 ≥ +0.5)",
+            "kind": "sell_confirm",
+            "default": is_us,
+            "note": "做空放量共振：昨日反向 ETF 名义成交占比 Z20 ≥ +0.5 确认卖出；保留买入侧逼空信号（Z20 ≥ +1.5）不否决",
+            "available_from": "2006-08-10",
+        },
     ]
-    if market in ("ndx", "spy", "qqq"):
-        extra.extend(
-            [
-                {
-                    "key": "rate_hike_veto",
-                    "label": "Fed rate hike pricing (1–3Y SHY 20d ≤ -0.5%)",
-                    "kind": "veto",
-                    "default": True,
-                    "note": "开盘前 1–3Y 短债 SHY 20 日下跌 ≥ 0.5%（约 +25bp 加息定价）时否决买入",
-                    "available_from": first_day,
-                },
-                {
-                    "key": "rate_cut_boost",
-                    "label": "Fed rate cut pricing (1–3Y SHY 20d ≥ +0.5%)",
-                    "kind": "boost",
-                    "default": True,
-                    "note": "开盘前 1–3Y 短债 SHY 20 日上涨 ≥ 0.5%（约 -25bp 降息定价）且复合分 ≥ 中位时补多",
-                    "available_from": first_day,
-                },
-                {
-                    "key": "oil_surge_veto",
-                    "label": "Crude oil surge (USO 20d ≥ +12%)",
-                    "kind": "veto",
-                    "default": True,
-                    "note": "开盘前 WTI 原油 USO 20 日大涨 ≥ +12%（能源通胀冲击）时否决买入",
-                    "available_from": "2006-05-10",
-                },
-                {
-                    "key": "commodity_surge_veto",
-                    "label": "Gold / safe-haven surge (GC=F 20d ≥ +8%)",
-                    "kind": "veto",
-                    "default": True,
-                    "note": "开盘前黄金期货 GC=F 20 日大涨 ≥ +8%（贵金属避险/通胀压力，与原油正交）时否决买入",
-                    "available_from": first_day,
-                },
-            ]
-        )
     if market in ("spy", "qqq"):
         extra.extend(
             [
@@ -548,8 +581,7 @@ def build_cross_bundle(doc: dict, market: str) -> dict:
         for key, slot in positions.items():
             series = components.get(key) or []
             if index < len(series) and series[index]:
-                nibble = min(int(series[index]), 0x7 if slot == 15 else 0xF)
-                mask |= nibble << (4 * slot)
+                mask = _pack_factor_slot(mask, slot, int(series[index]))
         row: dict[str, Any] = {"date": day, "factors_packed": mask}
         is_latest_day = day == latest_block.get("date")
         for column in SESSION_COLUMNS:
@@ -609,6 +641,12 @@ def build_cross_bundle(doc: dict, market: str) -> dict:
 
 def save_cross_market(root: Path, market: str, doc: dict) -> int:
     """仅将纯信号列增量写入独立的 `signals` 表，不重复存 OHLCV，也不生成任何配置碎表。"""
+    if not doc.get("contexts"):
+        instrument = str(doc.get("instrument") or DEFAULT_INSTRUMENTS.get(market, market))
+        doc = {
+            **doc,
+            "contexts": _contexts_for_market(root, market, instrument, [str(d) for d in (doc.get("time") or [])]),
+        }
     bundle = build_cross_bundle(doc, market)
     fetched_at = str(bundle["row"]["fetched_at"] or datetime.now(timezone.utc).isoformat(timespec="seconds"))
     conn = connect(db_path(root))
@@ -754,7 +792,7 @@ def load_cross_market(root: Path, market: str, _include_cross_ref: bool = True) 
             doc[column] = values
 
     doc["components"] = {
-        ctx["key"]: [(int(r["factors_packed"]) >> (4 * pos)) & 0xF for r in rows]
+        ctx["key"]: [_unpack_factor_slot(int(r["factors_packed"]), pos) for r in rows]
         for pos, ctx in enumerate(contexts)
     }
     if market == "ssec":

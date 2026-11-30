@@ -435,7 +435,119 @@ def _cross_assets_reference(root: Path) -> list[dict]:
                     "hint": "20日走强（偏多因子）" if (c20 or 0) > 0 else "20日走弱（避险偏空）",
                 },
             )
+
+    pos = _short_positioning_reference(root)
+    if pos.get("us"):
+        u = pos["us"]
+        out.append(
+            {
+                "symbol": "SHORT_US",
+                "label": "昨日反向ETF做空比 (全美)",
+                "date": u["date"],
+                "close": u["ratio_pct"],
+                "unit": "ratio_pct",
+                "z20": u["z20"],
+                "chg_1d": u.get("chg_1d"),
+                "chg_5d": u.get("chg_5d"),
+                "chg_20d": u.get("chg_20d"),
+                "is_closed": True,
+                "hint": u["hint"],
+            }
+        )
+    if pos.get("skew"):
+        sk = pos["skew"]
+        out.append(
+            {
+                "symbol": "^SKEW",
+                "label": "昨日尾部期权偏度 ^SKEW",
+                "date": sk["date"],
+                "close": sk["close"],
+                "unit": "pts",
+                "chg_1d": sk.get("chg_1d"),
+                "chg_5d": sk.get("chg_5d"),
+                "chg_20d": sk.get("chg_20d"),
+                "is_closed": True,
+                "hint": sk["hint"],
+            }
+        )
     return out
+
+
+def _short_positioning_reference(root: Path) -> dict[str, Any]:
+    """汇总昨日（最新已收盘交易日 T-1 口径）反向 ETF 名义做空成交占比、Z20 与 ^SKEW。"""
+    from forecast_log.cross import SKEW_TAIL_THRESHOLD, short_positioning_history
+
+    def _mode_item(mode: str, label: str) -> dict[str, Any] | None:
+        days, ratios, z20 = short_positioning_history(root, mode=mode)
+        if not days or not math.isfinite(float(ratios[-1])):
+            return None
+        r0 = float(ratios[-1]) * 100.0
+        r1 = float(ratios[-2]) * 100.0 if len(ratios) >= 2 else None
+        r5 = float(ratios[-6]) * 100.0 if len(ratios) >= 6 else None
+        r20 = float(ratios[-21]) * 100.0 if len(ratios) >= 21 else None
+        z_val = round(float(z20[-1]), 2) if math.isfinite(float(z20[-1])) else None
+        if z_val is not None and z_val >= 1.5:
+            status = "做空拥挤（买入逼空燃料 / 卖出共振）"
+            tone = "squeeze"
+        elif z_val is not None and z_val >= 0.5:
+            status = "做空放量（确认卖出共振）"
+            tone = "bear"
+        else:
+            status = "常规区间"
+            tone = "neutral"
+        return {
+            "mode": mode,
+            "label": label,
+            "date": days[-1].isoformat(),
+            "ratio_pct": round(r0, 2),
+            "z20": z_val,
+            "chg_1d": round(r0 - r1, 2) if r1 is not None else None,
+            "chg_5d": round(r0 - r5, 2) if r5 is not None else None,
+            "chg_20d": round(r0 - r20, 2) if r20 is not None else None,
+            "status": status,
+            "tone": tone,
+            "hint": f"Z20 {z_val:+.2f} · {status}" if z_val is not None else status,
+        }
+
+    spy_item = _mode_item("spy", "标普反向ETF (SH+2×SDS)/SPY")
+    qqq_item = _mode_item("qqq", "纳指反向ETF (PSQ+2×QID)/QQQ")
+    us_item = _mode_item("us", "全美合计反向ETF做空比")
+
+    skew_item: dict[str, Any] | None = None
+    skew_series = get_series(root, "^SKEW")
+    if skew_series and skew_series.bars:
+        closed = [b for b in skew_series.bars if b.is_closed]
+        bars = closed if closed else list(skew_series.bars)
+        if bars:
+            c0 = float(bars[-1].close)
+            c1 = float(bars[-2].close) if len(bars) >= 2 else None
+            c5 = float(bars[-6].close) if len(bars) >= 6 else None
+            c20 = float(bars[-21].close) if len(bars) >= 21 else None
+            veto = c0 >= SKEW_TAIL_THRESHOLD
+            skew_item = {
+                "date": bars[-1].date.isoformat(),
+                "close": round(c0, 2),
+                "threshold": SKEW_TAIL_THRESHOLD,
+                "veto_active": veto,
+                "chg_1d": round(c0 - c1, 2) if c1 is not None else None,
+                "chg_5d": round(c0 - c5, 2) if c5 is not None else None,
+                "chg_20d": round(c0 - c20, 2) if c20 is not None else None,
+                "status": "≥145 触发买入尾部否决" if veto else "低于 145 警戒线",
+                "hint": "机构重度买远端暴跌 Put 保护（否决买入）" if veto else "尾部期权偏度未超 145 警戒线",
+            }
+
+    as_of = (
+        (us_item or spy_item or qqq_item or {}).get("date")
+        or (skew_item or {}).get("date")
+    )
+    return {
+        "available": bool(us_item or spy_item or qqq_item or skew_item),
+        "as_of": as_of,
+        "spy": spy_item,
+        "qqq": qqq_item,
+        "us": us_item,
+        "skew": skew_item,
+    }
 
 
 def _daily_llm_summary(root: Path) -> dict | None:
@@ -794,6 +906,7 @@ def load_news_bundle(
         "llm_indicators": load_llm_indicators(root),
         "macro_calendar": _macro_calendar_reference(root, today_bj),
         "cross_assets": _cross_assets_reference(root),
+        "short_positioning": _short_positioning_reference(root),
         "polymarket": polymarket.load_cached_polymarket(root),
         "daily_llm": _daily_llm_summary(root),
     }

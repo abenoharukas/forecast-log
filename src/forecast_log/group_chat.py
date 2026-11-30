@@ -197,12 +197,25 @@ def build_market_context(root: Path, market: str) -> dict:
             else:
                 c5_str = f"{'+' if c5 >= 0 else ''}{c5:.2f}%" if c5 is not None else "—"
                 asset_parts.append(f"{name} {a['close']}(5d {c5_str})")
-        if cal_parts or asset_parts:
+        pos_ref = bundle.get("short_positioning") or {}
+        pos_bits = []
+        if pos_ref.get("us"):
+            u = pos_ref["us"]
+            z_str = f" (Z20 {u['z20']:+.2f})" if u.get("z20") is not None else ""
+            pos_bits.append(f"昨日全美反向ETF做空比 {u['ratio_pct']:.2f}%{z_str}")
+        if pos_ref.get("skew"):
+            sk = pos_ref["skew"]
+            pos_bits.append(
+                f"昨日^SKEW {sk['close']:.1f}" + (" [≥145尾部警戒]" if sk.get("veto_active") else "")
+            )
+        if cal_parts or asset_parts or pos_bits:
             ref_bits = []
             if cal_parts:
                 ref_bits.append("宏观日历：" + "；".join(cal_parts))
             if asset_parts:
                 ref_bits.append("开盘前跨资产(5因子已收盘前值)：" + " · ".join(asset_parts))
+            if pos_bits:
+                ref_bits.append("做空与尾部期权：" + " · ".join(pos_bits))
             lines.append("5. 宏观与跨资产参考：" + " | ".join(ref_bits))
 
         news_items = (bundle.get("news") or {}).get("items") or []

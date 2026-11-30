@@ -44,9 +44,31 @@ SHY_HIKE_20D_RET = -0.005    # 1-3Y 短债 SHY 20 日跌 <= -0.5%（约 +25bp �
 SHY_CUT_20D_RET = 0.005      # 1-3Y 短债 SHY 20 日涨 >= +0.5%（约 -25bp 降息/宽松定价，补多）
 OIL_SURGE_20D_RET = 0.12     # 原油 USO 20 日大涨 >= +12%（能源通胀冲击，否决）
 GOLD_SURGE_20D_RET = 0.08    # 黄金 GC=F 20 日大涨 >= +8%（贵金属避险/通胀压力，否决）
+SKEW_TAIL_THRESHOLD = 145.0  # Cboe SKEW >= 145（机构重度买远端暴跌 Put 保护，买入否决）
+SHORT_RESONANCE_Z20 = 0.5    # 反向 ETF 名义做空成交占比 Z20 >= +0.5（卖出放量共振确认）
+SHORT_SQUEEZE_Z20 = 1.5      # 反向 ETF 名义做空成交占比 Z20 >= +1.5（买入逼空燃料，保留不否决）
 
-# fetch 用：这五个因子背后的行情，以及备用（广度、黄金、利率、原油、大宗商品）
-CROSS_SYMBOLS = ("^TNX", "DX-Y.NYB", "HYG", "TLT", "SPY", "RSP", "GC=F", "^VIX", "^FVX", "SHY", "USO", "DBC")
+# fetch 用：这五个因子背后的行情，以及备用（广度、黄金、利率、原油、大宗商品、反向做空 ETF 与期权偏度）
+CROSS_SYMBOLS = (
+    "^TNX",
+    "DX-Y.NYB",
+    "HYG",
+    "TLT",
+    "SPY",
+    "RSP",
+    "GC=F",
+    "^VIX",
+    "^VIX3M",
+    "^SKEW",
+    "^FVX",
+    "SHY",
+    "USO",
+    "DBC",
+    "SH",
+    "SDS",
+    "PSQ",
+    "QID",
+)
 
 FACTORS = (
     ("^TNX", "diff20", -1.0),
@@ -104,6 +126,105 @@ def _leg(values: np.ndarray, how: str) -> np.ndarray:
                 out[i] = np.log(values[i] / np.median(window))
     else:
         raise ValueError(how)
+    return out
+
+
+def rolling_log_z20(ratios: np.ndarray) -> np.ndarray:
+    """对正值比例序列计算 20 日滚动对数 Z 分数（总体标准差 ddof=0）。"""
+    n = len(ratios)
+    out = np.full(n, np.nan)
+    if n < 20:
+        return out
+    with np.errstate(divide="ignore", invalid="ignore"):
+        logs = np.where(ratios > 0, np.log(ratios), np.nan)
+    for i in range(19, n):
+        win = logs[i - 19 : i + 1]
+        if np.all(np.isfinite(win)):
+            std = float(np.std(win))
+            if std > 0:
+                out[i] = (float(logs[i]) - float(np.mean(win))) / std
+    return out
+
+
+def short_positioning_history(
+    root: Path, mode: str = "us"
+) -> tuple[list[date], np.ndarray, np.ndarray]:
+    """计算美股反向做空 ETF 杠杆加权名义成交额占比及其 20 日滚动对数 Z 分数（仅取已收盘日线）。
+
+    - mode="spy": (DV_SH + 2 * DV_SDS) / DV_SPY
+    - mode="qqq": (DV_PSQ + 2 * DV_QID) / DV_QQQ
+    - mode="us" : (DV_SH + 2 * DV_SDS + DV_PSQ + 2 * DV_QID) / (DV_SPY + DV_QQQ)
+    """
+    from forecast_log.db import get_series
+
+    needed = (
+        ("SH", "SDS", "SPY")
+        if mode == "spy"
+        else ("PSQ", "QID", "QQQ")
+        if mode == "qqq"
+        else ("SH", "SDS", "PSQ", "QID", "SPY", "QQQ")
+    )
+    dv_maps: dict[str, dict[date, float]] = {}
+    for sym in needed:
+        series = get_series(root, sym)
+        if series is None or not series.bars:
+            return [], np.array([]), np.array([])
+        dv_maps[sym] = {
+            bar.date: float(bar.close) * float(bar.volume)
+            for bar in series.bars
+            if bar.is_closed and bar.volume is not None and bar.volume > 0 and bar.close > 0
+        }
+        if not dv_maps[sym]:
+            return [], np.array([]), np.array([])
+
+    common_days = sorted(set.intersection(*(set(m.keys()) for m in dv_maps.values())))
+    if not common_days:
+        return [], np.array([]), np.array([])
+
+    ratios = np.empty(len(common_days), dtype=float)
+    for idx, d in enumerate(common_days):
+        if mode == "spy":
+            num = dv_maps["SH"][d] + 2.0 * dv_maps["SDS"][d]
+            den = dv_maps["SPY"][d]
+        elif mode == "qqq":
+            num = dv_maps["PSQ"][d] + 2.0 * dv_maps["QID"][d]
+            den = dv_maps["QQQ"][d]
+        else:
+            num = (
+                dv_maps["SH"][d]
+                + 2.0 * dv_maps["SDS"][d]
+                + dv_maps["PSQ"][d]
+                + 2.0 * dv_maps["QID"][d]
+            )
+            den = dv_maps["SPY"][d] + dv_maps["QQQ"][d]
+        ratios[idx] = num / den if den > 0 else np.nan
+
+    return common_days, ratios, rolling_log_z20(ratios)
+
+
+def _align_dated_array(
+    target_dates: np.ndarray,
+    src_days: list[date],
+    values: np.ndarray,
+    *,
+    strict_before: bool = True,
+) -> np.ndarray:
+    out = np.full(len(target_dates), np.nan)
+    if not src_days or len(values) == 0:
+        return out
+    src_np = np.array([np.datetime64(d) for d in src_days])
+    pointer = 0
+    last = np.nan
+    for pos, day in enumerate(target_dates):
+        if strict_before:
+            while pointer < len(src_np) and src_np[pointer] < day:
+                last = float(values[pointer])
+                pointer += 1
+        else:
+            while pointer < len(src_np) and src_np[pointer] <= day:
+                last = float(values[pointer])
+                pointer += 1
+        out[pos] = last
     return out
 
 
@@ -678,11 +799,29 @@ def document(
             gc_r20 = _leg(gc_pre, "ret20")
             commodity_surge_veto = [int(np.isfinite(v) and v >= GOLD_SURGE_20D_RET) for v in gc_r20]
 
+        skew_tail_veto = [0] * len(rows)
+        if has_series(root, "^SKEW"):
+            skew_pre = _aligned(row_dates_np, load_series(root, "^SKEW"), strict_before=True)
+            skew_tail_veto = [int(np.isfinite(v) and v >= SKEW_TAIL_THRESHOLD) for v in skew_pre]
+
+        short_vol_resonance = [0] * len(rows)
+        short_days, _short_ratios, short_z20_hist = short_positioning_history(root, mode="us")
+        if short_days:
+            short_z20_pre = _align_dated_array(row_dates_np, short_days, short_z20_hist, strict_before=True)
+            for idx, z_val in enumerate(short_z20_pre):
+                if np.isfinite(z_val):
+                    if z_val >= SHORT_SQUEEZE_Z20:
+                        short_vol_resonance[idx] = 2
+                    elif z_val >= SHORT_RESONANCE_Z20:
+                        short_vol_resonance[idx] = 1
+
         extra_columns["tnx_surge_veto"] = tnx_surge_veto
         extra_columns["rate_hike_veto"] = rate_hike_veto
         extra_columns["rate_cut_boost"] = rate_cut_boost
         extra_columns["oil_surge_veto"] = oil_surge_veto
         extra_columns["commodity_surge_veto"] = commodity_surge_veto
+        extra_columns["skew_tail_veto"] = skew_tail_veto
+        extra_columns["short_vol_resonance"] = short_vol_resonance
         extra_contexts.extend(
             [
                 {
@@ -724,6 +863,22 @@ def document(
                     "default": True,
                     "note": "开盘前黄金期货 GC=F 20 日大涨 ≥ +8%（贵金属避险/通胀压力，与原油正交）时否决买入",
                     "available_from": first_day,
+                },
+                {
+                    "key": "skew_tail_veto",
+                    "label": "Options tail-risk guard (^SKEW ≥ 145)",
+                    "kind": "veto",
+                    "default": True,
+                    "note": "开盘前 Cboe SKEW ≥ 145（机构重度买远端暴跌 Put 保护）时否决买入",
+                    "available_from": first_day,
+                },
+                {
+                    "key": "short_vol_resonance",
+                    "label": "Inverse ETF short-volume resonance (Short Z20 ≥ +0.5)",
+                    "kind": "sell_confirm",
+                    "default": True,
+                    "note": "做空放量共振：昨日反向 ETF 名义成交占比 Z20 ≥ +0.5 确认卖出；保留买入侧逼空信号（Z20 ≥ +1.5）不否决",
+                    "available_from": "2006-08-10",
                 },
             ]
         )

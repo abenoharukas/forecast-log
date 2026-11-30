@@ -41,7 +41,27 @@ def _pct(curr: float, prev: float) -> float | None:
     return round((curr / prev - 1.0) * 100.0, 2)
 
 
-def _cross_factors_as_of(root: Path, sig_day: date, market: str, mkt_day: date) -> list[dict[str, Any]]:
+def _short_snapshot_before(root: Path, sig_day: date, mode: str) -> dict[str, Any] | None:
+    from forecast_log.cross import short_positioning_history
+
+    days, ratios, z20 = short_positioning_history(root, mode=mode)
+    if not days:
+        return None
+    idx = bisect_left(days, sig_day) - 1
+    if idx < 0 or not math.isfinite(float(ratios[idx])):
+        return None
+    r0 = float(ratios[idx]) * 100.0
+    z0 = float(z20[idx]) if math.isfinite(float(z20[idx])) else None
+    return {"date": days[idx].isoformat(), "ratio_pct": round(r0, 2), "z20": round(z0, 2) if z0 is not None else None}
+
+
+def _cross_factors_as_of(
+    root: Path,
+    sig_day: date,
+    market: str,
+    mkt_day: date,
+    is_buy_signal: bool = False,
+) -> list[dict[str, Any]]:
     """计算截至 `sig_day` 开盘前已知的 5 个核心跨资产因子与本土辅助指标（严格 `bar.date < sig_day`，零未来函数）。"""
     items: list[dict[str, Any]] = []
 
@@ -224,6 +244,84 @@ def _cross_factors_as_of(root: Path, sig_day: date, market: str, mkt_day: date) 
                         "note": "20日大涨 ≥ +8%（避险/通胀压力否决）" if (p20 is not None and p20 >= 8.0) else "贵金属波动温和",
                     }
                 )
+
+    # 昨日反向 ETF 名义做空成交占比 + Z20（严格开盘前 T-1 口径）
+    us_short = _short_snapshot_before(root, sig_day, "us")
+    mkt_short = (
+        _short_snapshot_before(root, sig_day, market)
+        if market in ("spy", "qqq")
+        else us_short
+    ) or us_short
+    if mkt_short is not None:
+        ratio_pct = mkt_short["ratio_pct"]
+        z_local = mkt_short["z20"]
+        z_us = us_short["z20"] if us_short is not None else z_local
+        short_sym = "SHORT·SPY" if market == "spy" else "SHORT·QQQ" if market == "qqq" else "SHORT·US"
+        short_label = (
+            "昨日反向ETF做空占比 (SH+2×SDS)"
+            if market == "spy"
+            else "昨日反向ETF做空占比 (PSQ+2×QID)"
+            if market == "qqq"
+            else "昨日美股反向ETF做空占比"
+        )
+        if z_local is not None and z_us is not None and market in ("spy", "qqq"):
+            metric_str = f"Z20 {z_local:+.2f} · 全美 {z_us:+.2f}"
+        elif z_local is not None:
+            metric_str = f"Z20 {z_local:+.2f}"
+        else:
+            metric_str = "—"
+        ref_z = z_us if z_us is not None else z_local
+        if ref_z is not None and ref_z >= 1.5:
+            short_tone = "bull" if is_buy_signal else "bear"
+            short_note = "做空拥挤 Z20 ≥ +1.5：买入侧为逼空燃料（保留不否决），卖出侧为放量激增共振"
+        elif ref_z is not None and ref_z >= 0.5:
+            short_tone = "bear"
+            short_note = "昨日反向 ETF 做空放量 Z20 ≥ +0.5 → 触发卖出放量共振确认"
+        else:
+            short_tone = "neutral"
+            short_note = "昨日反向 ETF 名义做空成交占比处于常规区间"
+        items.append(
+            {
+                "symbol": short_sym,
+                "label": short_label,
+                "date": mkt_short["date"],
+                "close": ratio_pct,
+                "display": f"{ratio_pct:.2f}%",
+                "z20": z_local,
+                "us_z20": z_us,
+                "metric": metric_str,
+                "tone": short_tone,
+                "note": short_note,
+            }
+        )
+
+    # 昨日 Cboe ^SKEW 尾部期权偏度（严格开盘前 T-1 口径）
+    skew = get_series(root, "^SKEW")
+    if skew and skew.bars:
+        idx = _bar_index_lt(skew.bars, sig_day)
+        if idx >= 0:
+            c0 = float(skew.bars[idx].close)
+            d20 = round(c0 - float(skew.bars[idx - 20].close), 1) if idx >= 20 else None
+            vetoed = c0 >= 145.0
+            if vetoed:
+                skew_metric = f"≥145 尾部否决" + (f" (20d {d20:+.1f})" if d20 is not None else "")
+            else:
+                skew_metric = (f"20d {d20:+.1f} · " if d20 is not None else "") + "警戒 145"
+            items.append(
+                {
+                    "symbol": "^SKEW",
+                    "label": "昨日尾部期权偏度 ^SKEW",
+                    "date": skew.bars[idx].date.isoformat(),
+                    "close": round(c0, 2),
+                    "metric": skew_metric,
+                    "tone": "bear" if vetoed else "neutral",
+                    "note": (
+                        "^SKEW ≥ 145：机构重度买远端暴跌 Put 保护（触发买入尾部否决）"
+                        if vetoed
+                        else "低于 145 尾部期权警戒线（未触发买入否决）"
+                    ),
+                }
+            )
 
     if market in ("spy", "qqq"):
         etf_sym = "SPY" if market == "spy" else "QQQ"
@@ -474,7 +572,13 @@ def load_signal_detail(
             "outcome": sig_row.get("outcome") if sig_row else None,
             "hit3": sig_row.get("hit3") if sig_row else None,
         },
-        "cross_factors": _cross_factors_as_of(root, sig_day, mkt, mkt_day),
+        "cross_factors": _cross_factors_as_of(
+            root,
+            sig_day,
+            mkt,
+            mkt_day,
+            is_buy_signal=bool(sig_row and sig_row.get("flag")),
+        ),
         "macro_calendar": _calendar_as_of(root, sig_day),
         "news": _news_on_day(root, sig_day, mkt, mkt_day),
         "polymarket": polymarket.load_polymarket_as_of(root, sig_day.isoformat(), allow_network=fetch_poly),

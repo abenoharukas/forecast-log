@@ -1,7 +1,8 @@
 // Context 面板：勾选框由文档里的 `contexts` 动态生成，规则按 `kind` 与用户选择的判断函数实时计算。
-//   trigger → 触发条件（支持任一命中 OR / 多因子共振 ≥2 / 全票通过 AND）
-//   boost   → 增强信号（在未触发时按触发逻辑补信号）
-//   veto    → 否决条件（支持一票否决 OR / 双重确认否决 ≥2）
+//   trigger      → 触发条件（支持任一命中 OR / 多因子共振 ≥2 / 全票通过 AND）
+//   boost        → 增强信号（在未触发时按触发逻辑补信号）
+//   veto         → 否决条件（支持一票否决 OR / 双重确认否决 ≥2）
+//   sell_confirm → 卖出放量共振确认（仅作用于卖出信号确认；买入侧保留逼空信号不否决）
 // 统一页面共用这一份，按 marketKey 记忆每个市场的勾选与判断规则配置。
 (function () {
   const DEFAULT_KEYS = ["composite", "cal_cpi", "cal_nfp", "fomc_day", "news_bearish", "tnx_surge_veto"];
@@ -101,12 +102,14 @@
     const active = new Set(picked);
     const useFomc = active.has("fomc_day") && Array.isArray(c.fomc_day);
     const useBullVeto = active.has("news_bullish") && Array.isArray(c.news_bullish);
+    const useShortResonance = active.has("short_vol_resonance") && Array.isArray(c.short_vol_resonance);
 
     for (let i = 0; i < data.time.length; i += 1) {
       if (buyFlags && buyFlags[i]) continue;
       let flag = baseSell[i] ? 1 : 0;
       if (flag && useFomc && c.fomc_day[i]) flag = 0;
       if (flag && useBullVeto && c.news_bullish[i]) flag = 0;
+      if (flag && useShortResonance && Number(c.short_vol_resonance[i] || 0) < 1) flag = 0;
       sellFlags[i] = flag;
     }
     return sellFlags;
@@ -354,7 +357,8 @@
         render();
       };
       const text = document.createElement("span");
-      text.innerHTML = item.label + ' <span class="kind">· ' + item.kind +
+      const kindLabel = item.kind === "sell_confirm" ? "sell resonance" : item.kind;
+      text.innerHTML = item.label + ' <span class="kind">· ' + kindLabel +
         (required ? ' <span class="badge">always on</span>' : "") + " · " + item.note + "</span>";
       label.appendChild(box);
       label.appendChild(text);
@@ -543,6 +547,21 @@
           passed: baseSell,
         },
       ];
+      const useShortResonance = active.has("short_vol_resonance") && Array.isArray(c.short_vol_resonance);
+      if (useShortResonance) {
+        const rawShort = Number(c.short_vol_resonance[index] || 0);
+        const hitShort = rawShort >= 1;
+        checks.push({
+          key: "short_vol_resonance",
+          label: rawShort >= 2
+            ? "反向 ETF 做空激增共振 (Short Z20 ≥ +1.5)"
+            : "反向 ETF 做空放量共振 (Short Z20 ≥ +0.5)",
+          kind: "trigger",
+          hit: hitShort,
+          passed: hitShort,
+          raw: rawShort,
+        });
+      }
       if (active.has("fomc_day") && Array.isArray(c.fomc_day)) {
         const isFomc = Boolean(c.fomc_day[index]);
         checks.push({
@@ -565,7 +584,7 @@
       }
       return {
         direction: "SELL",
-        ruleSummary: "复合因子 ≤ 10% 分位 + 否决门控通过",
+        ruleSummary: "复合因子 ≤ 10% 分位" + (useShortResonance ? " + 做空放量共振" : "") + " + 否决门控通过",
         checks,
       };
     }
@@ -585,6 +604,16 @@
         raw: c[item.key][index],
       });
     });
+    if (Array.isArray(c.short_vol_resonance) && Number(c.short_vol_resonance[index] || 0) >= 2) {
+      checks.push({
+        key: "short_squeeze_fuel",
+        label: "反向 ETF 逼空燃料共振 (Short Z20 ≥ +1.5 · 保留买入不否决)",
+        kind: "boost",
+        hit: true,
+        passed: true,
+        raw: 2,
+      });
+    }
     vetoes.forEach((item) => {
       const vetoed = isHit(item, c[item.key][index]);
       checks.push({

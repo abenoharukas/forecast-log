@@ -410,6 +410,7 @@
       overflow: hidden;
     }
     .sig-popover.dock-right { left: auto; right: 12px; }
+    .sig-popover:not(.pinned) { pointer-events: none; }
     .sig-popover[hidden] { display: none !important; }
     .sig-pop-head {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -712,7 +713,7 @@
       let shown = { flags: [], sellFlags: [], data: null, market: "spy" };
       let entryOf = {};
       let sellEntryOf = {};
-      let arrowMap = {};
+      const arrowByMarkerId = new Map();
       let indexOf = {};
 
       const percent = (v) => (v == null ? "—" : (v * 100).toFixed(1) + "%");
@@ -781,7 +782,7 @@
         const markers = [];
         entryOf = {};
         sellEntryOf = {};
-        arrowMap = {};
+        arrowByMarkerId.clear();
         const showBuy = signalFilter === "both" || signalFilter === "buy";
         const showSell = signalFilter === "both" || signalFilter === "sell";
 
@@ -793,7 +794,10 @@
             if (!when) return;
             const hit = resolved ? data.outcome[index] === 1 : null;
             const fast = resolved ? Boolean(hit && data.hit3[index] === 1) : false;
-            arrowMap[when] = {
+            const size = !resolved ? 1.5 : !hit ? 1.1 : fast ? 1.4 : 1.2;
+            const markerId = `${marketKey}:${when}:BUY`;
+            arrowByMarkerId.set(markerId, {
+              markerId,
               markerDay: when,
               sigIndex: index,
               marketDay: data.time[index],
@@ -802,13 +806,15 @@
               resolved,
               hit,
               fast,
-            };
+              size,
+            });
             if (!resolved) {
               markers.push({
+                id: markerId,
                 time: when,
                 position: "belowBar",
                 shape: "arrowUp",
-                size: 1.5,
+                size,
                 color: mp.pending,
                 text: "BUY",
               });
@@ -816,10 +822,11 @@
             }
             entryOf[when] = index;
             markers.push({
+              id: markerId,
               time: when,
               position: "belowBar",
               shape: "arrowUp",
-              size: !hit ? 1.1 : fast ? 1.4 : 1.2,
+              size,
               color: !hit ? mp.miss : fast ? mp.fast : mp.hit,
             });
           });
@@ -836,7 +843,10 @@
             if (!when) return;
             const hit = resolved ? c5 < base : null;
             const fast = resolved ? Boolean(hit && c3 !== null && c3 !== undefined && c3 < base) : false;
-            arrowMap[when] = {
+            const size = !resolved ? 1.5 : !hit ? 1.1 : fast ? 1.4 : 1.2;
+            const markerId = `${marketKey}:${when}:SELL`;
+            arrowByMarkerId.set(markerId, {
+              markerId,
               markerDay: when,
               sigIndex: index,
               marketDay: data.time[index],
@@ -845,13 +855,15 @@
               resolved,
               hit,
               fast,
-            };
+              size,
+            });
             if (!resolved) {
               markers.push({
+                id: markerId,
                 time: when,
                 position: "aboveBar",
                 shape: "arrowDown",
-                size: 1.5,
+                size,
                 color: mp.sellPending,
                 text: "SELL",
               });
@@ -859,10 +871,11 @@
             }
             sellEntryOf[when] = index;
             markers.push({
+              id: markerId,
               time: when,
               position: "aboveBar",
               shape: "arrowDown",
-              size: !hit ? 1.1 : fast ? 1.4 : 1.2,
+              size,
               color: !hit ? mp.miss : fast ? mp.sellFast : mp.sellHit,
             });
           });
@@ -992,8 +1005,6 @@
       let popoverState = {
         activeArrow: null,
         pinned: false,
-        hoveringPopover: false,
-        hideTimer: null,
         fetchTimer: null,
         reqSeq: 0,
       };
@@ -1004,21 +1015,6 @@
       const popBodyEl = document.querySelector("#sig-pop-body");
       const popCloseEl = document.querySelector("#sig-pop-close");
 
-      if (popEl) {
-        popEl.addEventListener("mouseenter", () => {
-          popoverState.hoveringPopover = true;
-          if (popoverState.hideTimer) {
-            clearTimeout(popoverState.hideTimer);
-            popoverState.hideTimer = null;
-          }
-        });
-        popEl.addEventListener("mouseleave", () => {
-          popoverState.hoveringPopover = false;
-          if (!popoverState.pinned) {
-            scheduleHidePopover(180);
-          }
-        });
-      }
       if (popCloseEl) {
         popCloseEl.addEventListener("click", (e) => {
           e.stopPropagation();
@@ -1033,44 +1029,48 @@
       });
 
       function closeSignalPopover() {
-        if (popoverState.hideTimer) clearTimeout(popoverState.hideTimer);
         if (popoverState.fetchTimer) clearTimeout(popoverState.fetchTimer);
         popoverState.activeArrow = null;
         popoverState.pinned = false;
-        if (popEl) popEl.hidden = true;
-      }
-
-      function scheduleHidePopover(delayMs = 240) {
-        if (popoverState.pinned) return;
-        if (popoverState.hideTimer) clearTimeout(popoverState.hideTimer);
-        popoverState.hideTimer = setTimeout(() => {
-          if (!popoverState.pinned && !popoverState.hoveringPopover) {
-            popoverState.activeArrow = null;
-            if (popEl) popEl.hidden = true;
-          }
-        }, delayMs);
+        if (popEl) {
+          popEl.classList.remove("pinned");
+          popEl.hidden = true;
+        }
       }
 
       function findArrowAtParam(param) {
-        if (!param || !shown.data) return null;
-        const exactDay = dayOf(param.time);
-        if (exactDay && arrowMap[exactDay]) {
-          return arrowMap[exactDay];
-        }
-        if (param.point && Number.isFinite(param.point.x)) {
-          let best = null;
-          let bestDist = 8;
-          for (const key of Object.keys(arrowMap)) {
-            const x = chart.timeScale().timeToCoordinate(key);
-            if (x !== null && Number.isFinite(x)) {
-              const dist = Math.abs(x - param.point.x);
-              if (dist < bestDist) {
-                bestDist = dist;
-                best = arrowMap[key];
-              }
-            }
+        if (!param || !param.point || !shown.data) return null;
+        const day = dayOf(param.time);
+        const index = indexOf[day];
+        if (!day || index === undefined) return null;
+        const point = param.point;
+        if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+
+        const data = shown.data;
+        const open = data.open && data.open[index] != null ? data.open[index] : data.close[index];
+        const high = data.high && data.high[index] != null ? data.high[index] : Math.max(open, data.close[index]);
+        const low = data.low && data.low[index] != null ? data.low[index] : Math.min(open, data.close[index]);
+        const barSpacing = chart.timeScale().options().barSpacing;
+        const baseSize = Math.min(Math.max(barSpacing, 12), 30);
+        // Match the bundled chart's even marker unit and 3px bar gap.
+        const markerUnit = Math.max(2, Math.floor((Math.ceil(baseSize) - 1) / 2) * 2);
+        const markerGap = 3;
+        const prefix = `${shown.market}:${day}:`;
+        const candidates = [
+          arrowByMarkerId.get(prefix + "BUY"),
+          arrowByMarkerId.get(prefix + "SELL"),
+        ];
+
+        for (const arrow of candidates) {
+          if (!arrow) continue;
+          const x = chart.timeScale().timeToCoordinate(arrow.markerDay);
+          const priceY = candles.priceToCoordinate(arrow.direction === "BUY" ? low : high);
+          if (x === null || priceY === null) continue;
+          const offset = markerUnit * arrow.size / 2 + markerGap;
+          const y = priceY + (arrow.direction === "BUY" ? offset : -offset);
+          if (Math.abs(point.x - x) <= 5.5 && Math.abs(point.y - y) <= 5.5) {
+            return arrow;
           }
-          return best;
         }
         return null;
       }
@@ -1089,6 +1089,7 @@
         const data = shown.data;
         const mkt = shown.market;
         const idx = arrow.sigIndex;
+        popEl.classList.toggle("pinned", popoverState.pinned);
 
         if (popTitleEl) {
           if (mkt === "ssec") {
@@ -1145,7 +1146,7 @@
             const th = document.createElement("th");
             th.textContent = f.label;
             const tdVal = document.createElement("td");
-            tdVal.textContent = String(f.close);
+            tdVal.textContent = f.display != null ? String(f.display) : String(f.close);
             const tdMet = document.createElement("td");
             tdMet.textContent = f.metric || "—";
             if (f.tone === "bull") tdMet.className = "bull";
@@ -1437,15 +1438,10 @@
 
       async function openArrowPopover(arrow, { pin = false, pointX = null } = {}) {
         if (!arrow || !shown.data) return;
-        if (popoverState.hideTimer) {
-          clearTimeout(popoverState.hideTimer);
-          popoverState.hideTimer = null;
-        }
         const sameArrow =
           popoverState.activeArrow &&
-          popoverState.activeArrow.markerDay === arrow.markerDay &&
-          popoverState.activeArrow.direction === arrow.direction &&
-           shown.market === activeMarket;
+          popoverState.activeArrow.markerId === arrow.markerId &&
+          shown.market === activeMarket;
 
         popoverState.activeArrow = arrow;
         if (pin) popoverState.pinned = true;
@@ -1500,7 +1496,7 @@
 
       function syncPopoverWithMarkers() {
         if (!popoverState.activeArrow) return;
-        const updated = arrowMap[popoverState.activeArrow.markerDay];
+        const updated = arrowByMarkerId.get(popoverState.activeArrow.markerId);
         if (!updated) {
           closeSignalPopover();
           return;
@@ -1519,8 +1515,8 @@
         const hitArrow = findArrowAtParam(param);
         if (hitArrow) {
           openArrowPopover(hitArrow, { pin: false, pointX: param && param.point ? param.point.x : null });
-        } else if (!popoverState.hoveringPopover && popoverState.activeArrow) {
-          scheduleHidePopover(220);
+        } else if (popoverState.activeArrow) {
+          closeSignalPopover();
         }
       });
 
@@ -2305,6 +2301,8 @@
         const num = Number(val);
         const sign = num >= 0 ? "+" : "−";
         if (unit === "diff") return sign + Math.round(Math.abs(num) * 100) + " bp";
+        if (unit === "pts") return sign + Math.abs(num).toFixed(1) + " pt";
+        if (unit === "ratio_pct") return sign + Math.abs(num).toFixed(2) + " pt";
         return sign + Math.abs(num).toFixed(2) + "%";
       }
 
@@ -2547,7 +2545,89 @@
           container.appendChild(secCal);
         }
 
-        // 3. 跨资产参考指标快照
+        // 3a. 昨日反向 ETF 做空成交占比、Z20 与尾部期权偏度 ^SKEW（开盘前 T-1 口径）
+        const shortPos = bundle.short_positioning || {};
+        if (shortPos.available) {
+          const secShort = document.createElement("section");
+          secShort.className = "news-section";
+          const h2Short = document.createElement("h2");
+          h2Short.textContent = "昨日做空成交占比与尾部期权（开盘前 T-1 · " + (shortPos.as_of || "最新收盘") + "）";
+          secShort.appendChild(h2Short);
+
+          const posGrid = document.createElement("div");
+          posGrid.className = "llm-ind-grid";
+
+          const fmtSignedZ = (z) => (z == null || !Number.isFinite(Number(z)) ? "—" : "Z20 " + (Number(z) >= 0 ? "+" : "−") + Math.abs(Number(z)).toFixed(2));
+          const addShortCard = (titleText, subDate, valMain, pillText, pillTone, footNote) => {
+            const card = document.createElement("div");
+            card.className = "llm-ind-card";
+            const head = document.createElement("div");
+            head.className = "llm-ind-head";
+            const nm = document.createElement("span");
+            nm.className = "llm-ind-name";
+            nm.textContent = titleText;
+            const dt = document.createElement("span");
+            dt.className = "llm-ind-date";
+            dt.textContent = subDate || "";
+            head.appendChild(nm);
+            head.appendChild(dt);
+            card.appendChild(head);
+
+            const valRow = document.createElement("div");
+            valRow.className = "llm-ind-val";
+            const mainSpan = document.createElement("span");
+            mainSpan.style.fontWeight = "500";
+            mainSpan.textContent = valMain;
+            valRow.appendChild(mainSpan);
+            if (pillText) {
+              const pill = document.createElement("span");
+              pill.className = "kw-pill" + (pillTone ? " " + pillTone : "");
+              pill.textContent = pillText;
+              valRow.appendChild(pill);
+            }
+            card.appendChild(valRow);
+            if (footNote) {
+              const note = document.createElement("div");
+              note.className = "llm-ind-note";
+              note.textContent = footNote;
+              card.appendChild(note);
+            }
+            posGrid.appendChild(card);
+          };
+
+          [shortPos.spy && ["标普做空比 (SH+2×SDS)", shortPos.spy], shortPos.qqq && ["纳指做空比 (PSQ+2×QID)", shortPos.qqq], shortPos.us && ["全美反向ETF合计做空比", shortPos.us]]
+            .filter(Boolean)
+            .forEach(([cardTitle, it]) => {
+              const z = it.z20;
+              const pTone = z != null && z >= 1.5 ? "watch" : z != null && z >= 0.5 ? "risk-off" : "";
+              addShortCard(
+                cardTitle,
+                it.date ? it.date.slice(5) : "",
+                Number(it.ratio_pct).toFixed(2) + "%",
+                fmtSignedZ(z),
+                pTone,
+                it.status || ""
+              );
+            });
+
+          if (shortPos.skew) {
+            const sk = shortPos.skew;
+            const d20Str = sk.chg_20d != null ? "20d " + (sk.chg_20d >= 0 ? "+" : "−") + Math.abs(sk.chg_20d).toFixed(1) : "";
+            addShortCard(
+              "尾部期权偏度 ^SKEW",
+              sk.date ? sk.date.slice(5) : "",
+              Number(sk.close).toFixed(2),
+              sk.veto_active ? "≥145 买入否决" : "<145 未否决",
+              sk.veto_active ? "risk-off" : "risk-on",
+              (d20Str ? d20Str + " · " : "") + (sk.hint || "")
+            );
+          }
+
+          secShort.appendChild(posGrid);
+          container.appendChild(secShort);
+        }
+
+        // 3b. 跨资产参考指标快照
         if (assets.length) {
           const secAssets = document.createElement("section");
           secAssets.className = "news-section";
@@ -2563,7 +2643,7 @@
 
           const thead = document.createElement("thead");
           const hrow = document.createElement("tr");
-          ["指标", "最新", "5日", "20日"].forEach((label) => {
+          ["指标", "最新", "5日", "20日 / Z20"].forEach((label) => {
             const th = document.createElement("th");
             th.scope = "col";
             th.textContent = label;
@@ -2580,13 +2660,21 @@
             th.scope = "row";
             th.textContent = a.label;
             const tdClose = document.createElement("td");
-            tdClose.textContent = a.close != null ? (a.unit === "diff" ? Number(a.close).toFixed(2) + "%" : String(a.close)) : "—";
+            tdClose.textContent = a.close != null
+              ? (a.unit === "diff" || a.unit === "ratio_pct" ? Number(a.close).toFixed(2) + "%" : String(a.close))
+              : "—";
             const td5 = document.createElement("td");
             td5.textContent = fmtAssetDelta(a.chg_5d, a.unit);
             if (a.chg_5d != null) td5.className = a.chg_5d > 0 ? "up" : a.chg_5d < 0 ? "down" : "";
             const td20 = document.createElement("td");
-            td20.textContent = fmtAssetDelta(a.chg_20d, a.unit);
-            if (a.chg_20d != null) td20.className = a.chg_20d > 0 ? "up" : a.chg_20d < 0 ? "down" : "";
+            if (a.unit === "ratio_pct" && a.z20 != null && Number.isFinite(Number(a.z20))) {
+              const zv = Number(a.z20);
+              td20.textContent = "Z20 " + (zv >= 0 ? "+" : "−") + Math.abs(zv).toFixed(2);
+              td20.className = zv >= 0.5 ? "down" : "";
+            } else {
+              td20.textContent = fmtAssetDelta(a.chg_20d, a.unit);
+              if (a.chg_20d != null) td20.className = a.chg_20d > 0 ? "up" : a.chg_20d < 0 ? "down" : "";
+            }
             tr.appendChild(th);
             tr.appendChild(tdClose);
             tr.appendChild(td5);

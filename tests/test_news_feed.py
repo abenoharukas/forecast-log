@@ -379,3 +379,100 @@ def test_end_to_end_llm_news_scoring_reads_sqlite_and_feeds_cross(tmp_path: Path
     assert not (tmp_path / "artifacts" / "news_ab").exists()
     assert not (tmp_path / "artifacts" / "surprise").exists()
     assert not (tmp_path / "artifacts" / "surprise.jsonl").exists()
+
+
+def test_short_positioning_skew_no_lookahead_and_53bit_packing(tmp_path: Path):
+    from forecast_log.artifacts_db import _pack_factor_slot, _unpack_factor_slot, load_cross_market, save_cross_market
+    from forecast_log.signal_detail import load_signal_detail
+
+    # 1. Verify 18-slot hybrid bit-packing stays strictly under JS Number.MAX_SAFE_INTEGER (2^53 - 1)
+    sample_slots = {
+        0: 1,
+        3: 1,
+        6: 9,   # riskoff_hits 4-bit nibble
+        7: 1,
+        13: 1,  # skew_tail_veto
+        14: 2,  # short_vol_resonance = 2 (squeeze fuel + sell surge)
+        15: 1,  # spy_below_ma20
+        16: 1,  # spy_gap_veto
+        17: 1,  # sell_composite
+    }
+    packed = 0
+    for slot, val in sample_slots.items():
+        packed = _pack_factor_slot(packed, slot, val)
+    assert packed <= (2**53 - 1)
+    for slot in range(18):
+        assert _unpack_factor_slot(packed, slot) == sample_slots.get(slot, 0)
+
+    # 2. Seed 25 closed sessions + 1 signal day with massive same-day short spike & SKEW=160 to verify strict T-1 cutoff
+    start = date(2026, 10, 1)
+    days = [start + timedelta(days=i) for i in range(26)]
+    sig_day = days[24]   # T: pre-open signal day -> must read days[23] (T-1)!
+    for sym, price, base_vol, spike_t1, spike_t0 in (
+        ("SPY", 500.0, 10_000_000, 1.0, 1.0),
+        ("QQQ", 400.0, 10_000_000, 1.0, 1.0),
+        ("SH", 15.0, 500_000, 4.0, 50.0),
+        ("SDS", 20.0, 400_000, 4.0, 50.0),
+        ("PSQ", 12.0, 500_000, 4.0, 50.0),
+        ("QID", 18.0, 400_000, 4.0, 50.0),
+    ):
+        bars = []
+        for idx, d in enumerate(days):
+            mult = spike_t1 if idx == 23 else spike_t0 if idx == 24 else (1.0 + 0.03 * (idx % 3))
+            bars.append(Bar(d, price, open=price, high=price + 1, low=price - 1, volume=int(base_vol * mult), is_closed=True))
+        upsert_series(tmp_path, Series(sym, "America/New_York", "2026-11-28T21:00:00Z", tuple(bars)))
+
+    skew_bars = tuple(
+        Bar(d, 148.5 if idx == 23 else (175.0 if idx == 24 else 128.0), is_closed=True)
+        for idx, d in enumerate(days)
+    )
+    upsert_series(tmp_path, Series("^SKEW", "America/New_York", "2026-11-28T21:00:00Z", skew_bars))
+
+    save_cross_market(
+        tmp_path,
+        "spy",
+        {
+            "instrument": "SPY",
+            "fetched_at": "2026-11-28T21:00:00Z",
+            "time": [sig_day.isoformat()],
+            "flag": [1],
+            "flag_price_only": [1],
+            "sell_flag": [0],
+            "score": [0.95],
+            "threshold": [0.55],
+            "sell_threshold": [-0.55],
+            "components": {
+                "composite": [1],
+                "skew_tail_veto": [1],
+                "short_vol_resonance": [2],
+            },
+        },
+    )
+    loaded_spy = load_cross_market(tmp_path, "spy")
+    assert loaded_spy["components"]["skew_tail_veto"] == [1]
+    assert loaded_spy["components"]["short_vol_resonance"] == [2]
+
+    # 3. Signal detail on sig_day strictly reads T-1 (days[23]: SKEW=148.5, spike=4x), NOT same-day (SKEW=175, spike=50x)
+    detail = load_signal_detail(tmp_path, "spy", sig_day.isoformat(), fetch_poly=False)
+    by_sym = {f["symbol"]: f for f in detail["cross_factors"]}
+    assert "SHORT·SPY" in by_sym
+    assert by_sym["SHORT·SPY"]["date"] == days[23].isoformat()
+    assert by_sym["SHORT·SPY"]["z20"] > 1.5
+    assert by_sym["SHORT·SPY"]["tone"] == "bull"  # BUY signal + Short Z20 >= 1.5 -> short-squeeze fuel
+    assert "^SKEW" in by_sym
+    assert by_sym["^SKEW"]["date"] == days[23].isoformat()
+    assert by_sym["^SKEW"]["close"] == 148.5
+    assert by_sym["^SKEW"]["tone"] == "bear"
+
+    # 4. News bundle exposes latest closed short_positioning & cross_assets entries
+    bundle = news_feed.load_news_bundle(tmp_path, market="spy", cached=True)
+    sp = bundle["short_positioning"]
+    assert sp["available"] is True
+    assert sp["spy"]["ratio_pct"] > 0
+    assert sp["qqq"]["z20"] is not None
+    assert sp["us"]["z20"] is not None
+    assert sp["skew"]["close"] == 128.0
+    ca_syms = {a["symbol"]: a for a in bundle["cross_assets"]}
+    assert "SHORT_US" in ca_syms and ca_syms["SHORT_US"]["z20"] is not None
+    assert "^SKEW" in ca_syms
+

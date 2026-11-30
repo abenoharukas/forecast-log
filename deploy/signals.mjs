@@ -18,6 +18,13 @@ const NFP_LOW = 3;
 const NFP_HIGH = 7;
 const TNX_SURGE_5D_BP = 0.15;
 const TNX_DROP_5D_BP = -0.2;
+const SHY_HIKE_20D_RET = -0.005;
+const SHY_CUT_20D_RET = 0.005;
+const OIL_SURGE_20D_RET = 0.12;
+const GOLD_SURGE_20D_RET = 0.08;
+const SKEW_TAIL_THRESHOLD = 145.0;
+const SHORT_RESONANCE_Z20 = 0.5;
+const SHORT_SQUEEZE_Z20 = 1.5;
 
 const FACTORS = [
   ["^TNX", "diff20", -1.0],
@@ -137,16 +144,22 @@ function quantileSorted(sorted, q) {
   return sorted[lo] + (pos - lo) * (sorted[hi] - sorted[lo]);
 }
 
-function unpackSlot(packed, slot) {
-  return Math.floor(Number(packed || 0) / 2 ** (4 * slot)) % 16;
+export function unpackSlot(packed, slot) {
+  const num = Number(packed || 0);
+  if (slot < 8) return Math.floor(num / 2 ** (4 * slot)) % 16;
+  return Math.floor(num / 2 ** (32 + 2 * (slot - 8))) % 4;
 }
 
-function packFactors(orderedKeys, valuesByKey) {
+export function packFactors(orderedKeys, valuesByKey) {
   let packed = 0;
   for (let slot = 0; slot < orderedKeys.length; slot += 1) {
-    const raw = valuesByKey[orderedKeys[slot]] || 0;
-    const clamped = Math.max(0, Math.min(15, Math.trunc(raw)));
-    if (clamped) packed += clamped * 2 ** (4 * slot);
+    const raw = Math.trunc(Number(valuesByKey[orderedKeys[slot]] || 0));
+    if (raw <= 0) continue;
+    if (slot < 8) {
+      packed += Math.min(15, raw) * 2 ** (4 * slot);
+    } else {
+      packed += Math.min(3, raw) * 2 ** (32 + 2 * (slot - 8));
+    }
   }
   return packed;
 }
@@ -320,8 +333,73 @@ function buildRecentNewsLabelMap(newsIndicators) {
   return map;
 }
 
+export function computeShortZ20Pre(dates, factorBars, spyBars, qqqBars) {
+  const needed = [
+    ["SH", factorBars.get("SH") || []],
+    ["SDS", factorBars.get("SDS") || []],
+    ["PSQ", factorBars.get("PSQ") || []],
+    ["QID", factorBars.get("QID") || []],
+    ["SPY", spyBars || []],
+    ["QQQ", qqqBars || []],
+  ];
+  const dvMaps = {};
+  for (const [sym, bars] of needed) {
+    const m = new Map();
+    for (const b of bars) {
+      if (b.is_closed !== undefined && Number(b.is_closed) === 0) continue;
+      const c = Number(b.close);
+      const v = Number(b.volume);
+      if (Number.isFinite(c) && c > 0 && Number.isFinite(v) && v > 0) m.set(b.date, c * v);
+    }
+    if (!m.size) return new Float64Array(dates.length).fill(NaN);
+    dvMaps[sym] = m;
+  }
+  const commonDays = [];
+  for (const d of dvMaps.SPY.keys()) {
+    if (dvMaps.QQQ.has(d) && dvMaps.SH.has(d) && dvMaps.SDS.has(d) && dvMaps.PSQ.has(d) && dvMaps.QID.has(d)) {
+      commonDays.push(d);
+    }
+  }
+  commonDays.sort();
+  const mLen = commonDays.length;
+  if (mLen < 20) return new Float64Array(dates.length).fill(NaN);
+  const logs = new Float64Array(mLen);
+  for (let i = 0; i < mLen; i += 1) {
+    const d = commonDays[i];
+    const num = dvMaps.SH.get(d) + 2 * dvMaps.SDS.get(d) + dvMaps.PSQ.get(d) + 2 * dvMaps.QID.get(d);
+    const den = dvMaps.SPY.get(d) + dvMaps.QQQ.get(d);
+    logs[i] = num > 0 && den > 0 ? Math.log(num / den) : NaN;
+  }
+  const z20 = new Float64Array(mLen).fill(NaN);
+  for (let i = 19; i < mLen; i += 1) {
+    let sum = 0;
+    let ok = true;
+    for (let k = i - 19; k <= i; k += 1) {
+      if (!Number.isFinite(logs[k])) { ok = false; break; }
+      sum += logs[k];
+    }
+    if (!ok) continue;
+    const mu = sum / 20;
+    let sq = 0;
+    for (let k = i - 19; k <= i; k += 1) sq += (logs[k] - mu) ** 2;
+    const std = Math.sqrt(sq / 20);
+    if (std > 0) z20[i] = (logs[i] - mu) / std;
+  }
+  const out = new Float64Array(dates.length).fill(NaN);
+  let ptr = 0;
+  let last = NaN;
+  for (let i = 0; i < dates.length; i += 1) {
+    while (ptr < mLen && commonDays[ptr] < dates[i]) {
+      last = z20[ptr];
+      ptr += 1;
+    }
+    out[i] = last;
+  }
+  return out;
+}
+
 /**
- * Pure computation of NDX or QQQ signals (mirrors `cross.py::calls` + `document`).
+ * Pure computation of NDX, SPY, or QQQ signals (mirrors `cross.py::calls` + `document`).
  */
 export function computeUsMarket({
   market,
@@ -329,6 +407,11 @@ export function computeUsMarket({
   targetBars,
   scores,
   tnxBars = [],
+  shyBars = [],
+  usoBars = [],
+  goldBars = [],
+  skewBars = [],
+  shortZ20Pre = null,
   calendar,
   contextKeys,
   existingByDate,
@@ -395,10 +478,23 @@ export function computeUsMarket({
   const calDists = calendarDistances(calendar, dates);
   const tnxPre = alignSeries(dates, tnxBars);
   const tnxD5 = factorLeg(tnxPre, "diff5");
+  const shyR20 = shyBars.length ? factorLeg(alignSeries(dates, shyBars), "ret20") : null;
+  const usoR20 = usoBars.length ? factorLeg(alignSeries(dates, usoBars), "ret20") : null;
+  const goldR20 = goldBars.length ? factorLeg(alignSeries(dates, goldBars), "ret20") : null;
+  const skewPre = skewBars.length ? alignSeries(dates, skewBars) : null;
 
   const orderedKeys = [...(contextKeys && contextKeys.length ? contextKeys : DEFAULT_US_CONTEXTS)];
-  if (!orderedKeys.includes("tnx_surge_veto")) orderedKeys.push("tnx_surge_veto");
-  if (!orderedKeys.includes("tnx_drop_boost")) orderedKeys.push("tnx_drop_boost");
+  for (const k of [
+    "tnx_surge_veto",
+    "rate_hike_veto",
+    "rate_cut_boost",
+    "oil_surge_veto",
+    "commodity_surge_veto",
+    "skew_tail_veto",
+    "short_vol_resonance",
+  ]) {
+    if (!orderedKeys.includes(k)) orderedKeys.push(k);
+  }
   const targetPrefix = targetBars ? market : null;
   if (targetBars) {
     if (!orderedKeys.includes(`${targetPrefix}_below_ma20`)) orderedKeys.push(`${targetPrefix}_below_ma20`);
@@ -472,6 +568,16 @@ export function computeUsMarket({
     const d5 = tnxD5[i];
     const tnxSurgeVeto = Number.isFinite(d5) && d5 >= TNX_SURGE_5D_BP ? 1 : 0;
     const tnxDropBoost = Number.isFinite(d5) && d5 <= TNX_DROP_5D_BP && sc >= middle ? 1 : 0;
+    const r20Shy = shyR20 ? shyR20[i] : NaN;
+    const rateHikeVeto = Number.isFinite(r20Shy) && r20Shy <= SHY_HIKE_20D_RET ? 1 : 0;
+    const rateCutBoost = Number.isFinite(r20Shy) && r20Shy >= SHY_CUT_20D_RET && sc >= middle ? 1 : 0;
+    const oilSurgeVeto = usoR20 && Number.isFinite(usoR20[i]) && usoR20[i] >= OIL_SURGE_20D_RET ? 1 : 0;
+    const commoditySurgeVeto = goldR20 && Number.isFinite(goldR20[i]) && goldR20[i] >= GOLD_SURGE_20D_RET ? 1 : 0;
+    const skewTailVeto = skewPre && Number.isFinite(skewPre[i]) && skewPre[i] >= SKEW_TAIL_THRESHOLD ? 1 : 0;
+    const sz20 = shortZ20Pre ? shortZ20Pre[i] : NaN;
+    const shortVolResonance = Number.isFinite(sz20)
+      ? (sz20 >= SHORT_SQUEEZE_Z20 ? 2 : sz20 >= SHORT_RESONANCE_Z20 ? 1 : 0)
+      : 0;
 
     const priceOnly = (compositeFlag || calCpi || calNfp) && !fomcDay && !tnxSurgeVeto ? 1 : 0;
     const flag = priceOnly && !bearish ? 1 : 0;
@@ -517,6 +623,12 @@ export function computeUsMarket({
         riskoff_hits: riskoffHits,
         tnx_surge_veto: tnxSurgeVeto,
         tnx_drop_boost: tnxDropBoost,
+        rate_hike_veto: rateHikeVeto,
+        rate_cut_boost: rateCutBoost,
+        oil_surge_veto: oilSurgeVeto,
+        commodity_surge_veto: commoditySurgeVeto,
+        skew_tail_veto: skewTailVeto,
+        short_vol_resonance: shortVolResonance,
         ...extraNewsVals,
       },
     });
@@ -801,10 +913,10 @@ export async function recomputeAllSignals(
 ) {
   const [targetBarRows, factorBarRows, existingSignalRows] = await db.batch([
     {
-      sql: "SELECT symbol, date, open, close, is_closed FROM bars WHERE symbol IN ('^NDX', 'SPY', 'QQQ', '000001.SS') ORDER BY symbol ASC, date ASC",
+      sql: "SELECT symbol, date, open, close, volume, is_closed FROM bars WHERE symbol IN ('^NDX', 'SPY', 'QQQ', '000001.SS') ORDER BY symbol ASC, date ASC",
     },
     {
-      sql: "SELECT symbol, date, close, is_closed FROM bars WHERE symbol IN ('^TNX', 'DX-Y.NYB', 'HYG', 'TLT', '^VIX') ORDER BY symbol ASC, date ASC",
+      sql: "SELECT symbol, date, close, volume, is_closed FROM bars WHERE symbol IN ('^TNX', 'DX-Y.NYB', 'HYG', 'TLT', '^VIX', 'SHY', 'USO', 'GC=F', '^SKEW', 'SH', 'SDS', 'PSQ', 'QID') ORDER BY symbol ASC, date ASC",
     },
     {
       sql: `SELECT market, date, entry, entry_at, base_close, close3, close5, hit3,
@@ -858,13 +970,20 @@ export async function recomputeAllSignals(
   const recentNewsLabels = buildRecentNewsLabelMap(newsIndicators);
 
   const tnxBars = factorBarsBySym.get("^TNX") || [];
+  const shyBars = factorBarsBySym.get("SHY") || [];
+  const usoBars = factorBarsBySym.get("USO") || [];
+  const goldBars = factorBarsBySym.get("GC=F") || [];
+  const skewBars = factorBarsBySym.get("^SKEW") || [];
+  const shortZ20Pre = computeShortZ20Pre(dates, factorBarsBySym, spyBars, qqqBars);
+
+  const sharedMacro = { tnxBars, shyBars, usoBars, goldBars, skewBars, shortZ20Pre };
 
   const ndxRes = computeUsMarket({
     market: "ndx",
     ndxBars,
     targetBars: null,
     scores,
-    tnxBars,
+    ...sharedMacro,
     calendar,
     contextKeys: contextsByMarket.ndx || [],
     existingByDate: existingByMarket.ndx,
@@ -879,7 +998,7 @@ export async function recomputeAllSignals(
     ndxBars,
     targetBars: spyBars,
     scores,
-    tnxBars,
+    ...sharedMacro,
     calendar,
     contextKeys: contextsByMarket.spy || [],
     existingByDate: existingByMarket.spy,
@@ -894,7 +1013,7 @@ export async function recomputeAllSignals(
     ndxBars,
     targetBars: qqqBars,
     scores,
-    tnxBars,
+    ...sharedMacro,
     calendar,
     contextKeys: contextsByMarket.qqq || [],
     existingByDate: existingByMarket.qqq,

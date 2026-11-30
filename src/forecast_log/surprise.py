@@ -120,8 +120,11 @@ def run(
     limit: int | None = None,
     overwrite_days: set[str] | None = None,
 ) -> dict:
+    from forecast_log.db import existing_news_label_dates, save_news_labels
+
     overwrite = overwrite_days or set()
-    todo = [day for day in days if day.isoformat() in overwrite or not day_path(root, day.isoformat()).is_file()]
+    done = existing_news_label_dates(root, prompt_version=PROMPT_VERSION)
+    todo = [day for day in days if day.isoformat() in overwrite or day.isoformat() not in done]
     if limit:
         todo = todo[:limit]
     stats = {"todo": len(todo), "days": 0, "failed": 0, "cost_usd": 0.0, "errors": []}
@@ -142,7 +145,6 @@ def run(
             batch[day.isoformat()] = titles
     keys = list(batch)
     chunks = [{k: batch[k] for k in keys[i : i + BATCH_DAYS]} for i in range(0, len(keys), BATCH_DAYS)]
-    label_dir(root).mkdir(parents=True, exist_ok=True)
 
     def one(chunk: dict[str, list[str]]):
         try:
@@ -160,6 +162,7 @@ def run(
 
     from concurrent.futures import ThreadPoolExecutor
 
+    model_name = getattr(llm, "name", "deepseek-chat")
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for chunk, result in pool.map(one, chunks):
             if isinstance(result, Exception):
@@ -173,29 +176,28 @@ def run(
                 stats["errors"].append(f"{min(chunk)}: parse {error}")
                 continue
             stats["cost_usd"] += result.usage.cost_usd
-            for entry in labeled:
-                day_path(root, entry["as_of"]).write_text(
-                    json.dumps(
-                        {
-                            "as_of": entry["as_of"],
-                            "prompt_version": PROMPT_VERSION,
-                            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                            "model": getattr(llm, "name", "?"),
-                            "label": {k: v for k, v in entry.items() if k != "as_of"},
-                        },
-                        ensure_ascii=False,
-                    )
-                )
-                stats["days"] += 1
+            now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            usage_json = result.usage.to_json()
+            records = [
+                {
+                    "as_of": entry["as_of"],
+                    "model": model_name,
+                    "prompt_version": PROMPT_VERSION,
+                    "label": {k: v for k, v in entry.items() if k != "as_of"},
+                    "meta": {
+                        "headlines_used": len(chunk.get(entry["as_of"], [])),
+                        "usage": usage_json,
+                    },
+                    "generated_at": now_iso,
+                }
+                for entry in labeled
+            ]
+            stats["days"] += save_news_labels(root, records)
     return stats
 
 
 def export_jsonl(root: Path, path: Path | None = None) -> Path:
-    """把逐日文件压成一行一天，进 git 的那份。
-
-    逐日原文（含 prompt 版本、模型、生成时间）留在 `artifacts/surprise/`，不进 git；
-    真正被判分用到的是 `surprise` × `direction` 两个字段，这份 JSONL 就够复现。
-    """
+    """从 `news_labels` 表导出单文件 JSONL 快照（仅按需备份使用）。"""
     target = path or (root / "artifacts" / "surprise.jsonl")
     rows = load(root)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -207,25 +209,39 @@ def export_jsonl(root: Path, path: Path | None = None) -> Path:
 
 
 def load_compact(root: Path) -> dict[str, dict]:
-    path = root / "artifacts" / "surprise.jsonl"
-    if not path.is_file():
-        return load(root)
-    out: dict[str, dict] = {}
-    for line in path.read_text().splitlines():
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        day = row.pop("as_of")
-        out[day] = row
-    return out
+    return load(root)
 
 
 def load(root: Path) -> dict[str, dict]:
+    from forecast_log.db import load_news_labels
+
+    db_rows = load_news_labels(root, prompt_version=PROMPT_VERSION)
+    if db_rows:
+        return {
+            r["as_of"]: {
+                **r["label"],
+                "model": r["model"],
+                "prompt_version": r["prompt_version"],
+            }
+            for r in db_rows
+        }
+    path = root / "artifacts" / "surprise.jsonl"
+    if path.is_file():
+        out: dict[str, dict] = {}
+        for line in path.read_text().splitlines():
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            day = row.pop("as_of", None)
+            if day:
+                out[day] = row
+        if out:
+            return out
     out = {}
-    for path in label_dir(root).glob("????-??-??.json"):
+    for p in label_dir(root).glob("????-??-??.json"):
         try:
-            record = json.loads(path.read_text())
+            record = json.loads(p.read_text())
         except json.JSONDecodeError:
             continue
         out[record["as_of"]] = record["label"]

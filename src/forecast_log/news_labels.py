@@ -164,8 +164,11 @@ def label_batch(root: Path, batch: dict[str, list[str]], llm: LLM) -> tuple[list
     return _parse_days(reply.content or "", list(batch)), usage
 
 
-def pending(root: Path, days: list[date]) -> list[date]:
-    return [day for day in days if not day_path(root, day.isoformat()).is_file()]
+def pending(root: Path, days: list[date], model: str = "deepseek-chat") -> list[date]:
+    from forecast_log.db import existing_news_label_dates
+
+    done = existing_news_label_dates(root, prompt_version=PROMPT_VERSION, model=model)
+    return [day for day in days if day.isoformat() not in done]
 
 
 def run(
@@ -177,20 +180,22 @@ def run(
     workers: int = 1,
     progress=None,
 ) -> dict:
-    """按批标注，逐天落盘。中断重跑只补没标的那些天。"""
-    todo = pending(root, days)
+    """按批标注，直接写入 SQLite `news_labels` 表。中断重跑只补没标的那些天。"""
+    from forecast_log.db import save_news_labels
+
+    if llm is None:
+        llm = OpenAICompatLLM.from_env(merged_env(root))
+    model_name = getattr(llm, "name", "deepseek-chat")
+    todo = pending(root, days, model=model_name)
     if limit is not None:
         todo = todo[:limit]
     stats = {"todo": len(todo), "days": 0, "batches": 0, "failed": 0, "cost_usd": 0.0, "errors": []}
     if not todo:
         return stats
-    if llm is None:
-        llm = OpenAICompatLLM.from_env(merged_env(root))
 
     titles = read_day_titles(root, todo)
     keys = list(titles)
     chunks = [{key: titles[key] for key in keys[start : start + batch_size]} for start in range(0, len(keys), batch_size)]
-    label_dir(root).mkdir(parents=True, exist_ok=True)
 
     def one(chunk: dict[str, list[str]]) -> tuple[dict[str, list[str]], tuple[list[dict], dict] | Exception]:
         try:
@@ -209,24 +214,29 @@ def run(
             labeled, usage = result
             stats["batches"] += 1
             stats["cost_usd"] += usage.get("cost_usd", 0.0)
-            for entry in labeled:
-                record = {
+            now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            records = [
+                {
                     "as_of": entry["as_of"],
-                    "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "model": usage.get("model") or model_name,
                     "prompt_version": PROMPT_VERSION,
-                    "model": usage.get("model"),
                     "label": {key: value for key, value in entry.items() if key != "as_of"},
-                    "headlines_used": len(chunk.get(entry["as_of"], [])),
+                    "meta": {
+                        "headlines_used": len(chunk.get(entry["as_of"], [])),
+                        "usage": usage,
+                    },
+                    "generated_at": now_iso,
                 }
-                day_path(root, entry["as_of"]).write_text(json.dumps(record, ensure_ascii=False))
-                stats["days"] += 1
+                for entry in labeled
+            ]
+            stats["days"] += save_news_labels(root, records)
             if progress:
                 progress(stats)
     return stats
 
 
 def export_jsonl(root: Path, path: Path | None = None) -> Path:
-    """逐日标签压成一行一天。进 git 的是这份；逐日文件留在本地做审计。"""
+    """从 `news_labels` 表导出单文件 JSONL 快照（仅按需备份使用）。"""
     target = path or (root / "artifacts" / "news_labels.jsonl")
     rows = load(root)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -236,7 +246,22 @@ def export_jsonl(root: Path, path: Path | None = None) -> Path:
     return target
 
 
-def load(root: Path) -> dict[str, dict]:
+def load(root: Path, model: str = "deepseek-chat") -> dict[str, dict]:
+    from forecast_log.db import load_news_labels
+
+    db_rows = load_news_labels(root, prompt_version=PROMPT_VERSION, model=model)
+    if db_rows:
+        return {
+            r["as_of"]: {
+                "as_of": r["as_of"],
+                "generated_at": r["generated_at"],
+                "prompt_version": r["prompt_version"],
+                "model": r["model"],
+                "label": r["label"],
+                "headlines_used": r["meta"].get("headlines_used", 0),
+            }
+            for r in db_rows
+        }
     out: dict[str, dict] = {}
     for path in label_dir(root).glob("????-??-??.json"):
         try:

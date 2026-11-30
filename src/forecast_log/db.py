@@ -1,11 +1,12 @@
-"""SQLite 极简存储层：全库仅保留 5 张纯粹的业务实体表（`bars`、`signals`、`news`、`agent_eval`、`chat_messages`）。
+"""SQLite 极简存储层：全库保留 6 张纯粹的业务实体表（`bars`、`signals`、`news`、`news_labels`、`agent_eval`、`chat_messages`）。
 
-5 张核心表职责：
+6 张核心表职责：
 1. `bars`          —— 全品种客观日线行情（OHLCV、是否收盘 `is_closed`、抓取时间戳 `fetched_at`）
-2. `signals`       —— 跨资产买入信号与结算结果（不含重复 OHLCV，读取时按品种关联 `bars`）
-3. `news`          —— 每日新闻标题、正文与抓取来源记录
-4. `agent_eval`    —— LLM 盲测做题结果扁平表（一行对应一道题×一个预测模型）
-5. `chat_messages` —— 多模型（DeepSeek × Qwen）与用户的群聊研判历史记录
+2. `signals`       —— 跨资产买卖信号与结算结果（不含重复 OHLCV，读取时按品种关联 `bars`）
+3. `news`          —— 每日新闻标题、正文与抓取来源记录（按单篇新闻粒度）
+4. `news_labels`   —— 多模型每日新闻结构化打标结果（按日期×模型×Prompt 文档粒度）
+5. `agent_eval`    —— LLM 盲测做题结果扁平表（一行对应一道题×一个预测模型）
+6. `chat_messages` —— 多模型（DeepSeek × Qwen）与用户的群聊研判历史记录
 
 设计约束：
 - 不使用外键（FOREIGN KEY），靠联合主键 + CHECK 约束 + 索引保证数据完整性。
@@ -149,6 +150,19 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
 
         CREATE INDEX IF NOT EXISTS idx_news_domain
             ON news(domain);
+
+        CREATE TABLE IF NOT EXISTS news_labels (
+            as_of          TEXT NOT NULL,
+            model          TEXT NOT NULL,
+            prompt_version TEXT NOT NULL,
+            label          TEXT NOT NULL,
+            meta           TEXT NOT NULL DEFAULT '{}',
+            generated_at   TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (as_of, model, prompt_version)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_news_labels_model_prompt
+            ON news_labels(model, prompt_version, as_of);
 
         CREATE TABLE IF NOT EXISTS agent_eval (
             dataset               TEXT NOT NULL,
@@ -1153,5 +1167,168 @@ def list_chat_threads(root: Path, market: str, limit: int = 20) -> list[dict]:
             (market, limit),
         ).fetchall()
         return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+# ------------------------------------------------------------------ 多模型新闻打标（news_labels）
+
+
+def normalize_model_slug(model: str | None) -> str:
+    """归一化模型标识（去掉 `@endpoint` 后缀，把 `/` 与空格替换成安全字符）。"""
+    raw = (model or "").strip()
+    if not raw or raw == "?":
+        return "unknown"
+    base = raw.split("@", 1)[0].strip()
+    return base.replace("/", "_").replace(" ", "") or "unknown"
+
+
+def save_news_labels(root: Path, records: list[dict[str, Any]]) -> int:
+    """批量写入或更新每日新闻 LLM 打标记录（JSON 文档列 `label` + `meta`）。"""
+    if not records:
+        return 0
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    rows: list[tuple[str, str, str, str, str, str]] = []
+    for rec in records:
+        as_of = str(rec["as_of"]).strip()
+        if not as_of:
+            continue
+        model = normalize_model_slug(rec.get("model"))
+        prompt_version = str(rec.get("prompt_version") or "").strip() or "news-label-v1"
+        label_obj = rec.get("label") if isinstance(rec.get("label"), dict) else {}
+        meta_obj = dict(rec.get("meta") or {})
+        raw_model = str(rec.get("model") or "").strip()
+        if "@" in raw_model and "raw_model" not in meta_obj:
+            meta_obj["raw_model"] = raw_model
+        generated_at = str(rec.get("generated_at") or now_iso)
+        rows.append(
+            (
+                as_of,
+                model,
+                prompt_version,
+                json.dumps(label_obj, ensure_ascii=False, separators=(",", ":")),
+                json.dumps(meta_obj, ensure_ascii=False, separators=(",", ":")),
+                generated_at,
+            )
+        )
+    if not rows:
+        return 0
+    conn = connect(db_path(root))
+    try:
+        with conn:
+            conn.executemany(
+                """
+                INSERT INTO news_labels (as_of, model, prompt_version, label, meta, generated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(as_of, model, prompt_version) DO UPDATE SET
+                    label        = excluded.label,
+                    meta         = excluded.meta,
+                    generated_at = excluded.generated_at
+                """,
+                rows,
+            )
+        return len(rows)
+    finally:
+        conn.close()
+
+
+def load_news_labels(
+    root: Path,
+    *,
+    prompt_version: str | None = None,
+    model: str | None = None,
+    as_of: str | None = None,
+) -> list[dict[str, Any]]:
+    """按条件查询 `news_labels` 并解析 `label` 与 `meta` JSON 字段。"""
+    path = db_path(root)
+    if not path.is_file():
+        return []
+    clauses: list[str] = []
+    params: list[Any] = []
+    if prompt_version is not None:
+        clauses.append("prompt_version = ?")
+        params.append(prompt_version)
+    if model is not None:
+        clauses.append("model = ?")
+        params.append(normalize_model_slug(model))
+    if as_of is not None:
+        clauses.append("as_of = ?")
+        params.append(as_of)
+    where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    conn = connect(path)
+    try:
+        rows = conn.execute(
+            f"""
+            SELECT as_of, model, prompt_version, label, meta, generated_at
+            FROM news_labels
+            {where_sql}
+            ORDER BY as_of ASC, model ASC, prompt_version ASC
+            """,
+            tuple(params),
+        ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                lbl = json.loads(r["label"]) if isinstance(r["label"], str) else (r["label"] or {})
+            except json.JSONDecodeError:
+                lbl = {}
+            try:
+                meta = json.loads(r["meta"]) if isinstance(r["meta"], str) else (r["meta"] or {})
+            except json.JSONDecodeError:
+                meta = {}
+            out.append(
+                {
+                    "as_of": str(r["as_of"]),
+                    "model": str(r["model"]),
+                    "prompt_version": str(r["prompt_version"]),
+                    "label": lbl if isinstance(lbl, dict) else {},
+                    "meta": meta if isinstance(meta, dict) else {},
+                    "generated_at": str(r["generated_at"] or ""),
+                }
+            )
+        return out
+    finally:
+        conn.close()
+
+
+def existing_news_label_dates(
+    root: Path,
+    *,
+    prompt_version: str,
+    model: str | None = None,
+) -> set[str]:
+    """返回指定 `prompt_version`（及可选 `model`）已完成打标的日期集合。"""
+    path = db_path(root)
+    if not path.is_file():
+        return set()
+    conn = connect(path)
+    try:
+        if model is not None:
+            rows = conn.execute(
+                "SELECT as_of FROM news_labels WHERE prompt_version = ? AND model = ?",
+                (prompt_version, normalize_model_slug(model)),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT as_of FROM news_labels WHERE prompt_version = ?",
+                (prompt_version,),
+            ).fetchall()
+        return {str(r["as_of"]) for r in rows}
+    finally:
+        conn.close()
+
+
+def list_news_label_models(root: Path, prompt_version: str = "news-label-v1") -> list[str]:
+    """列出 `news_labels` 中给定 `prompt_version` 下的全部模型标识。"""
+    path = db_path(root)
+    if not path.is_file():
+        return []
+    conn = connect(path)
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT model FROM news_labels WHERE prompt_version = ? ORDER BY model ASC",
+            (prompt_version,),
+        ).fetchall()
+        return [str(r["model"]) for r in rows]
     finally:
         conn.close()

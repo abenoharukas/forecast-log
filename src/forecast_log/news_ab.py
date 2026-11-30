@@ -56,15 +56,24 @@ def ab_dir(root: Path, slug: str | None = None) -> Path:
 
 
 def slug_of(model: str) -> str:
-    return model.replace("/", "_").replace(" ", "")
+    from forecast_log.db import normalize_model_slug
+
+    return normalize_model_slug(model)
 
 
 def sample_days(root: Path, per_year: int = 30, seed: int = 7) -> list[date]:
-    """按年分层抽样。分层是为了避免 2020 那种单年占据大半样本。"""
+    """按年分层抽样。优先读取 SQLite `news` 表，回退兼容旧 `data/news/*.json`。"""
+    from forecast_log.db import existing_news_dates
+
+    raw_dates = set(existing_news_dates(root))
+    news_dir = root / "data" / "news"
+    if news_dir.is_dir():
+        for path in news_dir.glob("????-??-??.json"):
+            raw_dates.add(path.stem)
     by_year: dict[str, list[date]] = {}
-    for path in sorted((root / "data" / "news").glob("????-??-??.json")):
+    for raw in sorted(raw_dates):
         try:
-            day = date.fromisoformat(path.stem)
+            day = date.fromisoformat(raw)
         except ValueError:
             continue
         by_year.setdefault(str(day.year), []).append(day)
@@ -78,8 +87,25 @@ def sample_days(root: Path, per_year: int = 30, seed: int = 7) -> list[date]:
 
 
 def load_labeler(root: Path, slug: str) -> dict[str, dict]:
+    from forecast_log.db import load_news_labels
+
+    norm = slug_of(slug)
+    db_rows = load_news_labels(root, prompt_version=PROMPT_VERSION, model=norm)
+    if db_rows:
+        return {
+            r["as_of"]: {
+                "as_of": r["as_of"],
+                "generated_at": r["generated_at"],
+                "prompt_version": r["prompt_version"],
+                "model": r["model"],
+                "label": r["label"],
+                "headlines_used": r["meta"].get("headlines_used", 0),
+                "usage": r["meta"].get("usage") or {},
+            }
+            for r in db_rows
+        }
     out: dict[str, dict] = {}
-    for path in ab_dir(root, slug).glob("????-??-??.json"):
+    for path in ab_dir(root, norm).glob("????-??-??.json"):
         try:
             record = json.loads(path.read_text())
         except json.JSONDecodeError:
@@ -99,12 +125,13 @@ def label(
     overwrite_days: set[str] | None = None,
     batch_days: int = BATCH_DAYS,
 ) -> dict:
-    """标这批天，一天一个文件。已有文件的跳过，中断重跑只补缺的。"""
+    """按批标注并直接写入 SQLite `news_labels` 表（不再生成逐日 JSON 文件）。"""
+    from forecast_log.db import existing_news_label_dates, save_news_labels
+
     slug = slug_of(model)
-    target = ab_dir(root, slug)
-    target.mkdir(parents=True, exist_ok=True)
     overwrite = overwrite_days or set()
-    todo = [day for day in days if day.isoformat() in overwrite or not (target / f"{day.isoformat()}.json").is_file()]
+    done = existing_news_label_dates(root, prompt_version=PROMPT_VERSION, model=slug)
+    todo = [day for day in days if day.isoformat() in overwrite or day.isoformat() not in done]
     stats = {"model": model, "todo": len(todo), "days": 0, "failed": 0, "cost_usd": 0.0, "errors": []}
     if not todo:
         return stats
@@ -155,18 +182,22 @@ def label(
             if not labeled:
                 continue
             stats["cost_usd"] += usage.get("cost_usd", 0.0)
-            for entry in labeled:
-                record = {
+            now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            records = [
+                {
                     "as_of": entry["as_of"],
-                    "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "model": slug,
                     "prompt_version": PROMPT_VERSION,
-                    "model": model,
                     "label": {key: value for key, value in entry.items() if key != "as_of"},
-                    "headlines_used": len(chunk.get(entry["as_of"], [])),
-                    "usage": usage,
+                    "meta": {
+                        "headlines_used": len(chunk.get(entry["as_of"], [])),
+                        "usage": usage,
+                    },
+                    "generated_at": now_iso,
                 }
-                (target / f"{entry['as_of']}.json").write_text(json.dumps(record, ensure_ascii=False))
-                stats["days"] += 1
+                for entry in labeled
+            ]
+            stats["days"] += save_news_labels(root, records)
     return stats
 
 

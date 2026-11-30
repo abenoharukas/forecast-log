@@ -335,52 +335,23 @@ def _mtime(path: Path) -> float:
 
 
 def _load_news_labels_map(root: Path) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
-    jsonl_path = root / "artifacts" / "news_labels.jsonl"
-    if jsonl_path.is_file():
-        for line in jsonl_path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            day = str(row.get("as_of") or "").strip()
-            if day:
-                out[day] = row
+    from forecast_log.db import load_news_labels
 
-    ab_root = root / "artifacts" / "news_ab"
-    if ab_root.is_dir():
-        for cand in sorted(ab_root.glob("*qwen*/????-??-??.json")):
-            day = cand.stem
-            if day in out:
-                continue
-            try:
-                raw = json.loads(cand.read_text(encoding="utf-8"))
-                lbl = raw.get("label")
-                if isinstance(lbl, dict):
-                    out[day] = {"as_of": day, **lbl}
-            except Exception:
-                continue
+    out: dict[str, dict[str, Any]] = {}
+    db_rows = load_news_labels(root, prompt_version="news-label-v1")
+    if db_rows:
+        for r in db_rows:
+            if r["model"] == "deepseek-chat":
+                out[r["as_of"]] = {"as_of": r["as_of"], **r["label"]}
+        for r in db_rows:
+            if "qwen" in r["model"] and r["as_of"] not in out:
+                out[r["as_of"]] = {"as_of": r["as_of"], **r["label"]}
+        return out
     return out
 
 
 def _load_surprise_map(root: Path) -> dict[str, dict[str, Any]]:
-    out = dict(surprise.load_compact(root))
-    sdir = surprise.label_dir(root)
-    if sdir.is_dir():
-        for cand in sdir.glob("????-??-??.json"):
-            day = cand.stem
-            if day in out:
-                continue
-            try:
-                raw = json.loads(cand.read_text(encoding="utf-8"))
-                lbl = raw.get("label")
-                if isinstance(lbl, dict):
-                    out[day] = lbl
-            except Exception:
-                continue
-    return out
+    return dict(surprise.load(root))
 
 
 def _snap_to_trading_day(trading_dates: list[str], target: str) -> str | None:
@@ -468,11 +439,7 @@ def load_major_events(root: Path, market: str = "spy") -> dict[str, Any]:
     mkt = market if market in MARKET_SYMBOL else "spy"
     symbol = MARKET_SYMBOL[mkt]
 
-    sig = (
-        _mtime(root / "artifacts" / "news_labels.jsonl"),
-        _mtime(root / "artifacts" / "surprise.jsonl"),
-        _mtime(root / "data" / "forecast.db"),
-    )
+    sig = (0.0, 0.0, _mtime(root / "data" / "forecast.db"))
     cached = _CACHE.get(mkt)
     if cached and cached[0] == sig:
         return cached[1]

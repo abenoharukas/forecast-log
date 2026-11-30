@@ -1,4 +1,4 @@
--- Cloudflare D1 schema — mirrors the local `data/forecast.db` exactly (5 domain tables).
+-- Cloudflare D1 schema — mirrors the local `data/forecast.db` exactly (6 domain tables).
 -- Kept in sync with `src/forecast_log/db.py::ensure_schema`.
 -- Every statement is idempotent so this file can be re-applied at any time.
 
@@ -65,6 +65,19 @@ CREATE INDEX IF NOT EXISTS idx_news_published_at
 
 CREATE INDEX IF NOT EXISTS idx_news_domain
     ON news(domain);
+
+CREATE TABLE IF NOT EXISTS news_labels (
+    as_of          TEXT NOT NULL,
+    model          TEXT NOT NULL,
+    prompt_version TEXT NOT NULL,
+    label          TEXT NOT NULL,
+    meta           TEXT NOT NULL DEFAULT '{}',
+    generated_at   TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (as_of, model, prompt_version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_news_labels_model_prompt
+    ON news_labels(model, prompt_version, as_of);
 
 CREATE TABLE IF NOT EXISTS agent_eval (
     dataset               TEXT NOT NULL,

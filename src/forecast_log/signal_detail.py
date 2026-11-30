@@ -301,16 +301,22 @@ def _calendar_as_of(root: Path, sig_day: date) -> list[dict[str, Any]]:
 
 
 def _llm_labels_on_day(root: Path, day_iso: str) -> dict[str, Any]:
+    from forecast_log.db import load_news_labels
+
     ds_rec: dict[str, Any] | None = None
-    day_file = surprise.day_path(root, day_iso)
-    if day_file.is_file():
-        try:
-            raw = json.loads(day_file.read_text(encoding="utf-8"))
-            lbl = raw.get("label") or {}
+    qw_rec: dict[str, Any] | None = None
+    env = merged_env(root)
+    qw_model = env.get("QWEN_MODEL") or "qwen3.8-flash"
+    qw_slug = news_ab.slug_of(qw_model)
+
+    for row in load_news_labels(root, as_of=day_iso):
+        pv = row["prompt_version"]
+        lbl = row["label"]
+        if pv == surprise.PROMPT_VERSION and ds_rec is None:
             sur = str(lbl.get("surprise") or "none")
             direc = str(lbl.get("direction") or "ambiguous")
             ds_rec = {
-                "model": raw.get("model") or "deepseek-chat",
+                "model": row["model"] or "deepseek-chat",
                 "surprise": sur,
                 "direction": direc,
                 "category": str(lbl.get("category") or ""),
@@ -318,49 +324,16 @@ def _llm_labels_on_day(root: Path, day_iso: str) -> dict[str, Any]:
                 "veto": sur == "strong" and direc == "bearish",
                 "boost": sur == "strong" and direc == "bullish",
             }
-        except Exception:
-            ds_rec = None
-    if ds_rec is None:
-        compact = surprise.load_compact(root)
-        if day_iso in compact:
-            row = compact[day_iso]
-            sur = str(row.get("surprise") or "none")
-            direc = str(row.get("direction") or "ambiguous")
-            ds_rec = {
-                "model": row.get("model") or "deepseek-chat",
-                "surprise": sur,
-                "direction": direc,
-                "category": str(row.get("category") or ""),
-                "evidence": str(row.get("evidence") or ""),
-                "veto": sur == "strong" and direc == "bearish",
-                "boost": sur == "strong" and direc == "bullish",
-            }
-
-    qw_rec: dict[str, Any] | None = None
-    env = merged_env(root)
-    qw_model = env.get("QWEN_MODEL") or "qwen3.8-flash"
-    qw_file = news_ab.ab_dir(root, news_ab.slug_of(qw_model)) / f"{day_iso}.json"
-    if not qw_file.is_file():
-        ab_root = root / "artifacts" / "news_ab"
-        if ab_root.is_dir():
-            for cand in sorted(ab_root.glob(f"*qwen*/{day_iso}.json")):
-                qw_file = cand
-                break
-    if qw_file.is_file():
-        try:
-            raw = json.loads(qw_file.read_text(encoding="utf-8"))
-            lbl = raw.get("label") or {}
+        elif pv == news_labels.PROMPT_VERSION and (row["model"] == qw_slug or "qwen" in row["model"]):
             sev = float(lbl.get("severity") or 0.0)
             qw_rec = {
-                "model": raw.get("model") or qw_model,
+                "model": row["model"] or qw_model,
                 "regime": str(lbl.get("regime") or "neutral"),
                 "severity": round(sev, 3),
                 "size_multiplier": news_labels.size_multiplier(sev),
                 "veto": sev >= 0.6,
                 "note": str(lbl.get("note") or ""),
             }
-        except Exception:
-            qw_rec = None
 
     return {"deepseek": ds_rec, "qwen": qw_rec}
 

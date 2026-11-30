@@ -368,7 +368,38 @@ def test_four_core_tables_schema_and_orthogonal_signals_join(tmp_path):
     assert ag is not None and ag["n"] == 1
     assert ag["predictors"]["agent deepseek-chat"]["brier"] == pytest.approx(0.04)
 
-    # 确认全库严格只存在 5 张核心业务表（含多模型群聊记录 chat_messages）
+    # 4b. 多模型新闻打标写入 news_labels（JSON 文档列 + 联合主键）
+    from forecast_log.db import existing_news_label_dates, list_news_label_models, load_news_labels, save_news_labels
+
+    saved_cnt = save_news_labels(
+        tmp_path,
+        [
+            {
+                "as_of": "2026-11-13",
+                "model": "deepseek-chat@api.deepseek.com",
+                "prompt_version": "surprise-v1",
+                "label": {"surprise": "strong", "direction": "bearish", "category": "macro", "evidence": "headline"},
+                "meta": {"headlines_used": 1},
+                "generated_at": "2026-11-13T12:00:00Z",
+            },
+            {
+                "as_of": "2026-11-13",
+                "model": "qwen3.8-flash",
+                "prompt_version": "news-label-v1",
+                "label": {"regime": "risk_off", "severity": 0.72, "novelty": 0.6},
+                "meta": {"usage": {"cost_usd": 0.001}},
+                "generated_at": "2026-11-13T12:01:00Z",
+            },
+        ],
+    )
+    assert saved_cnt == 2
+    assert existing_news_label_dates(tmp_path, prompt_version="surprise-v1", model="deepseek-chat") == {"2026-11-13"}
+    assert list_news_label_models(tmp_path, prompt_version="news-label-v1") == ["qwen3.8-flash"]
+    loaded_labels = load_news_labels(tmp_path, as_of="2026-11-13")
+    assert [r["model"] for r in loaded_labels] == ["deepseek-chat", "qwen3.8-flash"]
+    assert loaded_labels[0]["meta"]["raw_model"] == "deepseek-chat@api.deepseek.com"
+
+    # 确认全库严格只存在 6 张核心业务表（无外键约束）
     conn = connect(db_path(tmp_path))
     try:
         tables = sorted(
@@ -377,9 +408,14 @@ def test_four_core_tables_schema_and_orthogonal_signals_join(tmp_path):
         )
         sig_cols = {r["name"] for r in conn.execute("PRAGMA table_info(signals)").fetchall()}
         bar_cols = {r["name"] for r in conn.execute("PRAGMA table_info(bars)").fetchall()}
+        fk_count = sum(
+            len(conn.execute(f"PRAGMA foreign_key_list({t})").fetchall())
+            for t in tables
+        )
     finally:
         conn.close()
-    assert tables == ["agent_eval", "bars", "chat_messages", "news", "signals"]
+    assert tables == ["agent_eval", "bars", "chat_messages", "news", "news_labels", "signals"]
+    assert fk_count == 0
     assert "close" not in sig_cols and "open" not in sig_cols
     assert "flag" not in bar_cols and "factors_packed" not in bar_cols
 

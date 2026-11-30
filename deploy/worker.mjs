@@ -1,8 +1,8 @@
 /**
  * Cloudflare Worker for forecast-log.
  *
- * Data model: the same five tables as the local `data/forecast.db`
- * (`bars`, `signals`, `news`, `agent_eval`, `chat_messages`).
+ * Data model: the same six tables as the local `data/forecast.db`
+ * (`bars`, `signals`, `news`, `news_labels`, `agent_eval`, `chat_messages`).
  * Supports Supabase PostgreSQL (via Cloudflare Hyperdrive or `DATABASE_URL`)
  * with automatic fallback to Cloudflare D1 (`env.DB`).
  *
@@ -16,7 +16,7 @@
  *   - /api/timeline        Asset: the VXN analogue-model fan charts are ~900 lines of
  *                          numpy and are built once at deploy time by
  *                          `scripts/build_d1_payloads.py`.
- *   - /api/state, /api/chat/*, /api/ingest, /api/refresh use the five tables directly.
+ *   - /api/state, /api/chat/*, /api/ingest, /api/refresh use the six tables directly.
  */
 
 import { createDb } from "./db.mjs";
@@ -937,7 +937,7 @@ function ece(pairs, bins = 5) {
 
 async function getDbState(db) {
   try {
-    const [marketRows, barRows, newsRows, agentRows, chatRows] = await db.batch([
+    const [marketRows, barRows, newsRows, newsLabelRows, agentRows, chatRows] = await db.batch([
       {
         sql: `SELECT s.market,
                 COUNT(*) AS cnt,
@@ -952,6 +952,7 @@ async function getDbState(db) {
       },
       { sql: "SELECT symbol, COUNT(*) AS cnt, MAX(date) AS max_date FROM bars GROUP BY symbol" },
       { sql: "SELECT COUNT(*) AS cnt, MAX(as_of) AS max_as_of FROM news" },
+      { sql: "SELECT COUNT(*) AS cnt, MAX(as_of) AS max_as_of, MAX(generated_at) AS max_generated_at FROM news_labels" },
       { sql: "SELECT dataset, COUNT(*) AS cnt, MAX(generated_at) AS generated_at FROM agent_eval GROUP BY dataset" },
       { sql: "SELECT COUNT(*) AS cnt, MAX(created_at) AS max_created_at FROM chat_messages" },
     ]);
@@ -969,11 +970,12 @@ async function getDbState(db) {
     const bars = {};
     for (const row of barRows) bars[row.symbol] = { count: row.cnt, max_date: row.max_date };
     const news = newsRows[0] ?? { cnt: 0, max_as_of: null };
+    const news_labels = newsLabelRows[0] ?? { cnt: 0, max_as_of: null, max_generated_at: null };
     const agents = {};
     for (const row of agentRows) agents[row.dataset] = { count: row.cnt, generated_at: row.generated_at };
     const chat = chatRows[0] ?? { cnt: 0, max_created_at: null };
 
-    return json({ ok: true, backend: db.backend, markets, bars, news, agents, chat });
+    return json({ ok: true, backend: db.backend, markets, bars, news, news_labels, agents, chat });
   } catch (err) {
     return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);
   }
@@ -1114,9 +1116,9 @@ async function ingest(request, db, env) {
       return json({ ok: false, error: "Postgres backend active; use scripts/sync_supabase.py or Postgres INSERT ... ON CONFLICT syntax" }, 400);
     }
     if (
-      !/^\s*INSERT\s+(OR\s+(REPLACE|IGNORE)\s+)?INTO\s+(bars|signals|news|agent_eval|chat_messages)\b/i.test(body.sql)
+      !/^\s*INSERT\s+(OR\s+(REPLACE|IGNORE)\s+)?INTO\s+(bars|signals|news|news_labels|agent_eval|chat_messages)\b/i.test(body.sql)
     ) {
-      return json({ ok: false, error: "INSERT only on bars/signals/news/agent_eval/chat_messages" }, 400);
+      return json({ ok: false, error: "INSERT only on bars/signals/news/news_labels/agent_eval/chat_messages" }, 400);
     }
     const result = await db.execRaw(body.sql);
     return json({ ok: true, op: "sql", count: result.count ?? null });
@@ -1838,7 +1840,7 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
     const newsDays = market === "ssec" && dateStr !== sigIso ? [sigIso, dateStr] : [sigIso];
     const newsPlaceholders = newsDays.map(() => "?").join(",");
 
-    const [barRows, newsRows, evDoc, llmInd, polyMeta] = await Promise.all([
+    const [barRows, newsRows, labelRows, evDoc, llmInd, polyMeta] = await Promise.all([
       db.all(
         `SELECT symbol, date, close, is_closed FROM bars WHERE symbol IN (${syms.map(() => "?").join(",")}) AND date >= ? AND date <= ? ORDER BY symbol ASC, date ASC`,
         [...syms, startCutoff, maxDay],
@@ -1846,6 +1848,10 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
       db.all(
         `SELECT as_of, title, url, domain, source FROM news WHERE doc_id != '' AND as_of IN (${newsPlaceholders}) ORDER BY as_of DESC`,
         newsDays,
+      ),
+      db.all(
+        "SELECT model, prompt_version, label FROM news_labels WHERE as_of = ? ORDER BY model ASC",
+        [sigIso],
       ),
       assetJson(env, url, "/_meta/events.json"),
       assetJson(env, url, "/_meta/news-indicators.json"),
@@ -1998,6 +2004,39 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
     const kw = scanKeywords(enrichedNews.map((x) => x.title));
     enrichedNews.sort((a, b) => b._rel - a._rel);
     const dayRec = (llmInd?.recent_days || []).find((d) => d.as_of === sigIso) || {};
+    let dsLabel = dayRec.deepseek || null;
+    let qwLabel = dayRec.qwen || null;
+    for (const lr of labelRows || []) {
+      let parsed = lr.label;
+      if (typeof parsed === "string") {
+        try { parsed = JSON.parse(parsed); } catch { parsed = null; }
+      }
+      if (!parsed || typeof parsed !== "object") continue;
+      if (lr.prompt_version === "surprise-v1") {
+        const sur = String(parsed.surprise || "none");
+        const direc = String(parsed.direction || "ambiguous");
+        dsLabel = {
+          model: lr.model || "deepseek-chat",
+          surprise: sur,
+          direction: direc,
+          category: String(parsed.category || ""),
+          evidence: String(parsed.evidence || ""),
+          veto: sur === "strong" && direc === "bearish",
+          boost: sur === "strong" && direc === "bullish",
+        };
+      } else if (lr.prompt_version === "news-label-v1" && String(lr.model || "").includes("qwen")) {
+        const sev = Number(parsed.severity || 0);
+        const mult = sev < 0.3 ? 1.0 : sev < 0.6 ? 0.5 : 0.0;
+        qwLabel = {
+          model: lr.model || "qwen3.8-flash",
+          regime: String(parsed.regime || "neutral"),
+          severity: rnd(sev, 3),
+          size_multiplier: mult,
+          veto: sev >= 0.6,
+          note: String(parsed.note || ""),
+        };
+      }
+    }
     const polyOut = sigIso < "2023-01-01"
       ? { available: false, as_of: sigIso, mode: "pre_polymarket", note: `该信号日（${sigIso}）早于 Polymarket 宏观与利率 CLOB 盘口覆盖期（2023+）。`, items: [] }
       : (polyMeta && Array.isArray(polyMeta.items) && sigIso >= daysAgoStr(3)
@@ -2027,7 +2066,7 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
         as_of: sigIso,
         total_count: enrichedNews.length,
         keywords: { risk_off_hits: kw.risk_off_hits, risk_on_hits: kw.risk_on_hits, hits: kw.hits.slice(0, 8) },
-        llm: { deepseek: dayRec.deepseek || null, qwen: dayRec.qwen || null },
+        llm: { deepseek: dsLabel, qwen: qwLabel },
         items: enrichedNews.slice(0, 10).map(({ _rel, ...rest }) => rest),
       },
       polymarket: polyOut,

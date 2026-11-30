@@ -12,8 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from forecast_log import providers
+from forecast_log import news_labels, providers
 from forecast_log.agent.llm import LLMError
+from forecast_log.db import save_news_fetch, save_news_labels
 from forecast_log.news_ab import compare, sample_days, slug_of
 
 
@@ -23,21 +24,30 @@ def root(tmp_path: Path) -> Path:
 
 
 def _news_day(root: Path, day: str, titles: list[str]) -> None:
-    path = root / "data" / "news" / f"{day}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"as_of": day, "documents": [{"title": title} for title in titles]}))
+    save_news_fetch(
+        root,
+        {
+            "as_of": day,
+            "source": "test",
+            "documents": [{"id": f"d{i}", "published_at": day, "title": title} for i, title in enumerate(titles)],
+        },
+    )
 
 
 def _labels(root: Path, slug: str, rows: dict[str, dict]) -> None:
-    target = root / "artifacts" / "news_ab" / slug
-    target.mkdir(parents=True, exist_ok=True)
-    for day, label in rows.items():
-        (target / f"{day}.json").write_text(
-            json.dumps(
-                {"as_of": day, "model": slug, "label": label, "usage": {"cost_usd": 0.001, "latency_s": 10.0}},
-                ensure_ascii=False,
-            )
-        )
+    save_news_labels(
+        root,
+        [
+            {
+                "as_of": day,
+                "model": slug,
+                "prompt_version": news_labels.PROMPT_VERSION,
+                "label": label,
+                "meta": {"usage": {"cost_usd": 0.001, "latency_s": 10.0}},
+            }
+            for day, label in rows.items()
+        ],
+    )
 
 
 def test_sampling_is_reproducible_and_stratified(root: Path) -> None:

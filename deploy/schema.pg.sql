@@ -1,4 +1,4 @@
--- Supabase PostgreSQL schema — mirrors local `data/forecast.db` (5 domain tables).
+-- Supabase PostgreSQL schema — mirrors local `data/forecast.db` (6 domain tables).
 -- Kept in sync with `src/forecast_log/db.py::ensure_schema` and `deploy/schema.sql`.
 -- Key Postgres type notes:
 --   * DOUBLE PRECISION (float8) is used instead of REAL (float4) to preserve
@@ -74,6 +74,19 @@ CREATE INDEX IF NOT EXISTS idx_news_domain
 CREATE INDEX IF NOT EXISTS idx_news_as_of_doc_id
     ON news(as_of DESC)
     WHERE doc_id <> '';
+
+CREATE TABLE IF NOT EXISTS news_labels (
+    as_of          TEXT NOT NULL,
+    model          TEXT NOT NULL,
+    prompt_version TEXT NOT NULL,
+    label          JSONB NOT NULL,
+    meta           JSONB NOT NULL DEFAULT '{}'::jsonb,
+    generated_at   TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (as_of, model, prompt_version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_news_labels_model_prompt
+    ON news_labels(model, prompt_version, as_of);
 
 CREATE TABLE IF NOT EXISTS agent_eval (
     dataset               TEXT NOT NULL,

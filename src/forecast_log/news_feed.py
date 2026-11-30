@@ -498,23 +498,27 @@ def _pending_llm_days(
     days_back: int = MAX_GAP_BACKFILL_DAYS,
     force_today: bool = False,
 ) -> tuple[list[date], list[date], str, str, dict[str, str]]:
+    from forecast_log.db import existing_news_label_dates
+
     ds_model, qw_model, env = _resolve_llm_models(root)
     candidates = _recent_news_dates(root, today, days_back=days_back)
     today_iso = today.isoformat()
 
     ds_todo: list[date] = []
     if env.get("DEEPSEEK_API_KEY"):
+        ds_done = existing_news_label_dates(root, prompt_version=surprise.PROMPT_VERSION)
         for day in candidates:
             iso = day.isoformat()
-            if (force_today and iso == today_iso) or not surprise.day_path(root, iso).is_file():
+            if (force_today and iso == today_iso) or iso not in ds_done:
                 ds_todo.append(day)
 
     qw_todo: list[date] = []
     if env.get("QWEN_API_KEY"):
-        qw_dir = news_ab.ab_dir(root, news_ab.slug_of(qw_model))
+        qw_slug = news_ab.slug_of(qw_model)
+        qw_done = existing_news_label_dates(root, prompt_version=news_labels.PROMPT_VERSION, model=qw_slug)
         for day in candidates:
             iso = day.isoformat()
-            if (force_today and iso == today_iso) or not (qw_dir / f"{iso}.json").is_file():
+            if (force_today and iso == today_iso) or iso not in qw_done:
                 qw_todo.append(day)
 
     return ds_todo, qw_todo, ds_model, qw_model, env
@@ -557,8 +561,6 @@ def score_recent_news_with_llms(
             return 0, []
         llm = providers.build(ds_model, root, env=env)
         st = surprise.run(root, ds_todo, llm=llm, workers=2, overwrite_days=overwrite)
-        if st.get("days", 0) > 0:
-            surprise.export_jsonl(root)
         return int(st.get("days", 0)), list(st.get("errors") or [])
 
     def _run_qw() -> tuple[int, list[str]]:
@@ -672,15 +674,13 @@ def load_llm_indicators(root: Path) -> dict[str, Any]:
     ds_model, qw_model, _ = _resolve_llm_models(root)
     state = _get_llm_state(root)
 
-    # DeepSeek: 合并 surprise.jsonl 与逐日 artifacts/surprise/*.json
+    # DeepSeek & Qwen: 直接从 SQLite `news_labels` 表读取
     ds_map: dict[str, dict] = {}
     try:
-        ds_map.update(surprise.load_compact(root))
-        ds_map.update(surprise.load(root))
+        ds_map = surprise.load(root)
     except Exception:
         pass
 
-    # Qwen: 读取 artifacts/news_ab/<qwen_slug>/*.json
     qw_slug = news_ab.slug_of(qw_model)
     qw_raw: dict[str, dict] = {}
     try:

@@ -26,6 +26,7 @@ TABLES = (
     ("bars", ("symbol", "date")),
     ("signals", ("market", "date")),
     ("news", ("as_of", "doc_id")),
+    ("news_labels", ("as_of", "model", "prompt_version")),
     ("agent_eval", ("dataset", "question_id", "predictor")),
     ("chat_messages", ("thread_id", "seq")),
 )

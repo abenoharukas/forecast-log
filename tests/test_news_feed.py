@@ -369,10 +369,13 @@ def test_end_to_end_llm_news_scoring_reads_sqlite_and_feeds_cross(tmp_path: Path
     cols, _ = cross._news_providers(tmp_path, [day_iso])
     assert cols["news_qwen3.8-flash"] == [1]
 
-    # 4. load_llm_indicators exposes both models cleanly
+    # 4. load_llm_indicators exposes both models cleanly from SQLite without creating JSON files
     ind = news_feed.load_llm_indicators(tmp_path)
     assert ind["deepseek"]["as_of"] == day_iso
     assert ind["deepseek"]["veto"] is True
     assert ind["qwen"]["as_of"] == day_iso
     assert ind["qwen"]["veto"] is True
     assert ind["qwen"]["severity"] == 0.78
+    assert not (tmp_path / "artifacts" / "news_ab").exists()
+    assert not (tmp_path / "artifacts" / "surprise").exists()
+    assert not (tmp_path / "artifacts" / "surprise.jsonl").exists()

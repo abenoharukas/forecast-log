@@ -276,8 +276,8 @@ def _contexts_for_market(
 
 def _cached_news_provenance(root: Path) -> dict[str, Any]:
     resolved_root = root.resolve()
-    surprise_file = resolved_root / "artifacts" / "surprise.jsonl"
-    mtime = surprise_file.stat().st_mtime_ns if surprise_file.is_file() else -1
+    db_file = db_path(resolved_root)
+    mtime = db_file.stat().st_mtime_ns if db_file.is_file() else -1
     cached = _NEWS_PROVENANCE_CACHE.get(resolved_root)
     if cached is not None and cached[0] == mtime:
         return dict(cached[1])

@@ -287,7 +287,7 @@ def test_macro_shock_backtest_runs_end_to_end_and_preserves_five_db_tables(tmp_p
     finally:
         conn.close()
     assert tables in (
-        ["agent_eval", "bars", "chat_messages", "news", "signals"],
+        ["agent_eval", "bars", "chat_messages", "news", "news_labels", "signals"],
     )
 
 

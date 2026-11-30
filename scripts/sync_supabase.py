@@ -80,6 +80,10 @@ TABLES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ),
         ("as_of", "doc_id"),
     ),
+    "news_labels": (
+        ("as_of", "model", "prompt_version", "label", "meta", "generated_at"),
+        ("as_of", "model", "prompt_version"),
+    ),
     "agent_eval": (
         (
             "dataset",
@@ -217,6 +221,13 @@ def remote_state(url: str) -> dict:
     news_rows = query_rows(url, "SELECT COUNT(*), COALESCE(MAX(as_of), '') FROM news")
     news = {"count": int(news_rows[0][0]), "max_as_of": news_rows[0][1] or None} if news_rows else {"count": 0, "max_as_of": None}
 
+    nl_rows = query_rows(url, "SELECT COUNT(*), COALESCE(MAX(as_of), ''), COALESCE(MAX(generated_at), '') FROM news_labels")
+    news_labels = (
+        {"count": int(nl_rows[0][0]), "max_as_of": nl_rows[0][1] or None, "max_generated_at": nl_rows[0][2] or None}
+        if nl_rows
+        else {"count": 0, "max_as_of": None, "max_generated_at": None}
+    )
+
     agents = {}
     for row in query_rows(url, "SELECT dataset, COUNT(*), COALESCE(MAX(generated_at), '') FROM agent_eval GROUP BY dataset"):
         agents[row[0]] = {"count": int(row[1]), "generated_at": row[2] or ""}
@@ -224,7 +235,7 @@ def remote_state(url: str) -> dict:
     chat_rows = query_rows(url, "SELECT COUNT(*), COALESCE(MAX(created_at), '') FROM chat_messages")
     chat = {"count": int(chat_rows[0][0]), "max_created_at": chat_rows[0][1] or None} if chat_rows else {"count": 0, "max_created_at": None}
 
-    return {"bars": bars, "markets": markets, "news": news, "agents": agents, "chat": chat}
+    return {"bars": bars, "markets": markets, "news": news, "news_labels": news_labels, "agents": agents, "chat": chat}
 
 
 def _csv_cell(value) -> str:
@@ -323,9 +334,16 @@ def main() -> None:
     full_mode = args.full or args.truncate or remote_bar_total == 0
 
     if args.truncate:
-        print("清空远端 5 张表 (TRUNCATE) ...", flush=True)
-        run_psql(url, sql="TRUNCATE TABLE bars, signals, news, agent_eval, chat_messages;")
-        state = {"bars": {}, "markets": {}, "news": {"count": 0, "max_as_of": None}, "agents": {}, "chat": {"count": 0, "max_created_at": None}}
+        print("清空远端 6 张表 (TRUNCATE) ...", flush=True)
+        run_psql(url, sql="TRUNCATE TABLE bars, signals, news, news_labels, agent_eval, chat_messages;")
+        state = {
+            "bars": {},
+            "markets": {},
+            "news": {"count": 0, "max_as_of": None},
+            "news_labels": {"count": 0, "max_as_of": None, "max_generated_at": None},
+            "agents": {},
+            "chat": {"count": 0, "max_created_at": None},
+        }
 
     conn = sqlite3.connect(DB)
     conn.row_factory = sqlite3.Row
@@ -336,6 +354,7 @@ def main() -> None:
             push_table(conn, url, "signals", "", (), args.batch)
             if not args.skip_news:
                 push_table(conn, url, "news", "", (), min(args.batch, 10_000))
+            push_table(conn, url, "news_labels", "", (), args.batch)
             push_table(conn, url, "agent_eval", "", (), args.batch)
             push_table(conn, url, "chat_messages", "", (), args.batch)
         else:
@@ -343,6 +362,7 @@ def main() -> None:
             remote_bars = state["bars"]
             remote_markets = state["markets"]
             remote_news = state["news"]
+            remote_news_labels = state["news_labels"]
             remote_agents = state["agents"]
             remote_chat = state["chat"]
 
@@ -381,6 +401,29 @@ def main() -> None:
                     cutoff = (date.fromisoformat(remote_as_of) - timedelta(days=2)).isoformat() if remote_as_of else "1900-01-01"
                     push_table(conn, url, "news", "as_of >= ?", (cutoff,), min(args.batch, 10_000))
 
+            # 3b. news_labels: full if empty, else tail 14 days or newer generated_at
+            local_nl = conn.execute(
+                "SELECT COUNT(*) AS cnt, COALESCE(MAX(generated_at), '') AS max_gen FROM news_labels"
+            ).fetchone()
+            if local_nl and local_nl["cnt"]:
+                if not remote_news_labels.get("count"):
+                    push_table(conn, url, "news_labels", "", (), args.batch)
+                elif (
+                    remote_news_labels.get("count") != local_nl["cnt"]
+                    or (remote_news_labels.get("max_generated_at") or "") != local_nl["max_gen"]
+                ):
+                    nl_as_of = remote_news_labels.get("max_as_of")
+                    cutoff_as_of = (date.fromisoformat(nl_as_of) - timedelta(days=14)).isoformat() if nl_as_of else "1900-01-01"
+                    cutoff_gen = remote_news_labels.get("max_generated_at") or "1900-01-01"
+                    push_table(
+                        conn,
+                        url,
+                        "news_labels",
+                        "as_of >= ? OR generated_at >= ?",
+                        (cutoff_as_of, cutoff_gen),
+                        args.batch,
+                    )
+
             # 4. agent_eval: resend dataset when count or generated_at changed
             for dataset in ("deepseek", "qwen"):
                 row = conn.execute(
@@ -414,6 +457,7 @@ def main() -> None:
         f"bars={sum(v['count'] for v in final['bars'].values())} "
         f"signals={sum(v['count'] for v in final['markets'].values())} "
         f"news={final['news']['count']} "
+        f"news_labels={final['news_labels']['count']} "
         f"agent_eval={sum(v['count'] for v in final['agents'].values())} "
         f"chat={final['chat']['count']}",
         flush=True,

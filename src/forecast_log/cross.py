@@ -132,37 +132,49 @@ def _vendor_name(slug: str) -> str:
 
 
 def _news_providers(root: Path, dates: list[str]) -> tuple[dict[str, list[int]], list[dict]]:
-    """每个读过新闻的模型，各自一列否决位。
+    """每个读过新闻的模型（从 SQLite `news_labels` 表读取），各自一列否决位。
 
-    标签是分批实验产出的（`artifacts/news_ab/<模型>/`），覆盖天数远少于价格序列，所以
     没标过的日子一律记 0（不否决），并把覆盖区间写进 `note`，页面上看得见。
     加这一列不改变 `flag`：默认选中的仍是原来那一个 `news_bearish`。
     """
-    base = root / "artifacts" / "news_ab"
-    if not base.is_dir():
-        return {}, []
-    columns: dict[str, list[int]] = {}
-    contexts: list[dict] = []
-    for folder in sorted(path for path in base.iterdir() if path.is_dir()):
-        if folder.name.startswith("deepseek"):
+    from forecast_log.db import load_news_labels
+
+    by_model: dict[str, dict[str, float]] = {}
+    for row in load_news_labels(root, prompt_version="news-label-v1"):
+        slug = row["model"]
+        if slug.startswith("deepseek"):
             # DeepSeek 已由全量的 news_bearish (deepseek-chat) 代表，避免列表中重复出现两个 DeepSeek
             continue
-        labels: dict[str, float] = {}
-        for path in folder.glob("????-??-??.json"):
-            try:
-                record = json.loads(path.read_text())
-            except json.JSONDecodeError:
-                continue
-            labels[record["as_of"]] = float(record.get("label", {}).get("severity", 0.0))
+        by_model.setdefault(slug, {})[row["as_of"]] = float(row["label"].get("severity", 0.0))
+
+    if not by_model:
+        base = root / "artifacts" / "news_ab"
+        if base.is_dir():
+            for folder in sorted(path for path in base.iterdir() if path.is_dir()):
+                if folder.name.startswith("deepseek"):
+                    continue
+                for path in folder.glob("????-??-??.json"):
+                    try:
+                        record = json.loads(path.read_text())
+                    except json.JSONDecodeError:
+                        continue
+                    by_model.setdefault(folder.name, {})[record["as_of"]] = float(
+                        record.get("label", {}).get("severity", 0.0)
+                    )
+
+    columns: dict[str, list[int]] = {}
+    contexts: list[dict] = []
+    for slug in sorted(by_model):
+        labels = by_model[slug]
         if not labels:
             continue
-        key = f"news_{folder.name}"
+        key = f"news_{slug}"
         columns[key] = [1 if labels.get(day, 0.0) >= 0.6 else 0 for day in dates]
         ordered = sorted(labels)
         contexts.append(
             {
                 "key": key,
-                "label": f"News score — {_vendor_name(folder.name)}",
+                "label": f"News score — {_vendor_name(slug)}",
                 "kind": "veto",
                 "note": (
                     f"severity ≥ 0.6 on a labeled day removes that day's signal; "
@@ -296,42 +308,22 @@ CONTEXTS: list[dict] = [
 
 
 def _news_labels(root: Path) -> tuple[dict[str, dict], dict]:
-    """新闻侧的标签，两种来源都读：LLM 的「意外」标注优先，退回事件标签。
-
-    这是第一个**进入 `flag` 判定**的新闻因子。它能不能留下，看 `document()` 里
-    `with_news` 和 `price_only` 两套数的差 —— 页面上是并排显示的，不藏。
-    """
+    """从 SQLite `news_labels` 表读取新闻意外度标注（`surprise-v1`）。"""
     labels: dict[str, dict] = {}
     provenance: dict = {"source": None, "days": 0, "veto_days": 0}
 
     from forecast_log import surprise as surprise_module
 
-    compact = surprise_module.load_compact(root)
-    if compact:
-        for day, label in compact.items():
+    loaded = surprise_module.load(root)
+    if loaded:
+        for day, label in loaded.items():
             labels[day] = {
                 "surprise": label.get("surprise", "none"),
                 "direction": label.get("direction", "ambiguous"),
                 "prompt_version": label.get("prompt_version", "surprise-v1"),
                 "model": label.get("model", "deepseek-chat"),
             }
-        provenance.update(source="artifacts/surprise.jsonl (LLM: surprise x direction)", days=len(labels))
-
-    surprise_path = root / "artifacts" / "surprise"
-    if not labels and surprise_path.is_dir():
-        for path in surprise_path.glob("????-??-??.json"):
-            try:
-                record = json.loads(path.read_text())
-            except json.JSONDecodeError:
-                continue
-            label = record.get("label") or {}
-            labels[record["as_of"]] = {
-                "surprise": label.get("surprise", "none"),
-                "direction": label.get("direction", "ambiguous"),
-                "prompt_version": record.get("prompt_version"),
-                "model": record.get("model"),
-            }
-        provenance.update(source="artifacts/surprise (LLM: surprise x direction)", days=len(labels))
+        provenance.update(source="forecast.db:news_labels (LLM: surprise x direction)", days=len(labels))
     provenance["veto_days"] = sum(
         1 for label in labels.values() if label["surprise"] == "strong" and label["direction"] == "bearish"
     )

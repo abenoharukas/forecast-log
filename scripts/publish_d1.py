@@ -70,6 +70,7 @@ NEWS_COLUMNS = (
     "page",
     "fetched_at",
 )
+NEWS_LABEL_COLUMNS = ("as_of", "model", "prompt_version", "label", "meta", "generated_at")
 AGENT_COLUMNS = (
     "dataset",
     "question_id",
@@ -257,6 +258,7 @@ def main() -> None:
         remote_bars = state.get("bars") or {}
         remote_markets = state.get("markets") or {}
         remote_news = state.get("news") or {}
+        remote_news_labels = state.get("news_labels") or {}
         remote_agents = state.get("agents") or {}
         remote_chat = state.get("chat") or {}
 
@@ -295,6 +297,14 @@ def main() -> None:
             else:
                 cutoff = (date.fromisoformat(remote_as_of) - timedelta(days=2)).isoformat() if remote_as_of else "1900-01-01"
                 push(conn, args.url, args.token, "news", NEWS_COLUMNS, "as_of >= ?", (cutoff,), max(args.batch, 100))
+
+        # 3b. news_labels: 增量推送新打标的记录（若为空则整表推送）
+        nl_as_of = remote_news_labels.get("max_as_of")
+        if not nl_as_of and not remote_news_labels.get("cnt"):
+            push(conn, args.url, args.token, "news_labels", NEWS_LABEL_COLUMNS, "1=1", (), max(args.batch, 200))
+        else:
+            cutoff_nl = (date.fromisoformat(nl_as_of) - timedelta(days=14)).isoformat() if nl_as_of else "1900-01-01"
+            push(conn, args.url, args.token, "news_labels", NEWS_LABEL_COLUMNS, "as_of >= ?", (cutoff_nl,), max(args.batch, 200))
 
         # 4. agent_eval: generated_at 变了就整份重发（每份约 1 千行）
         for dataset in ("deepseek", "qwen"):

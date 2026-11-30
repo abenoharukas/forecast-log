@@ -11,10 +11,10 @@
   <link rel="preload" href="/fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/ibm-plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/ibm-plex-mono-500.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/theme.css?v=20261130c">
   <script src="/vendor/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/theme.js" defer></script>
-  <script src="/ctxbar.js" defer></script>
+  <script src="/theme.js?v=20261130c" defer></script>
+  <script src="/ctxbar.js?v=20261130c" defer></script>
   <style>
     * { box-sizing: border-box; }
     html, body { height: 100%; }
@@ -2155,7 +2155,9 @@
         const b1 = addBlock(aside, "");
         const v = document.createElement("div");
         v.className = "verdict";
-        v.textContent = "The signal points the right way here too, at a third of the size: " +
+        v.textContent = (a.lift >= r.lift
+          ? "With T-1 domestic volume confirmation and National Team broad-ETF surges, A-share lift exceeds the US benchmark: "
+          : "Pre-open US + domestic liquidity resonance lifts A-share precision by ") +
           points(a.lift) + " against " + points(r.lift) + " on the Nasdaq 100.";
         const vn = document.createElement("div");
         vn.className = "note";
@@ -2177,7 +2179,7 @@
         ], ["", d.instrument, r.instrument]));
         const n2 = document.createElement("div");
         n2.className = "note";
-        n2.textContent = "Combines the strictly pre-open US composite trigger (D_us < T) with prior-day National Team broad-ETF stabilization surges (Share Z20 ≥ +1.5).";
+        n2.textContent = "Requires T-1 A-share volume confirmation (SSEC Vol Z20 ≥ +1.0) on US triggers, while exempting National Team broad-ETF stabilization surges (Share Z20 ≥ +1.5).";
         b2.appendChild(n2);
 
         if (d.summary_sell && d.summary_sell.all && d.summary_sell.all.signals != null) {
@@ -2209,8 +2211,8 @@
         const n4 = document.createElement("div");
         n4.className = "note";
         n4.textContent =
-          "Overnight US signals (closed at 04:00/05:00 Beijing) and T-1 National Team broad-ETF surges (510300/510050/510500/159919 Share Z20 ≥ +1.5) enter immediately at the 09:30 A-share open (Open[T] → Close[T+4]). " +
-          "SELL signals require US short-volume resonance (Z20 ≥ +1.0, plus optional USD/CNY 20d depreciation) and are suppressed on Huijin rescue days.";
+          "Overnight US triggers (D_us < T) require T-1 Shanghai Composite volume expansion (SSEC Vol Z20 ≥ +1.0) to avoid low-volume fadeouts, while T-1 National Team broad-ETF surges (Share Z20 ≥ +1.5) enter directly at Open[T] (settled at Close[T+4]). " +
+          "SELL signals require US short-volume resonance (Z20 ≥ +1.0, plus optional USD/CNY 20d depreciation) and are suppressed on rescue days.";
         b4.appendChild(n4);
       }
 

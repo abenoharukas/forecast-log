@@ -25,8 +25,42 @@ _REFRESH_LOCK = threading.Lock()
 _TIMELINE_LOCK = threading.Lock()
 _SIM_RELOAD_LOCK = threading.Lock()
 _SIM_MTIME: float = 0.0
+_CORE_MTIMES: dict[str, float] = {}
+_CORE_MODULES = (
+    "forecast_log.features",
+    "forecast_log.cross",
+    "forecast_log.china",
+    "forecast_log.artifacts_db",
+    "forecast_log.signal_detail",
+    "forecast_log.news_feed",
+    "forecast_log.commands",
+)
 INTRADAY_COOLDOWN_SECONDS = 300
 DEFAULT_PORT = 8731
+
+
+def _ensure_fresh_core_modules() -> None:
+    """Hot-reload core signal/API modules in dependency order if edited while `serve` is running."""
+    import importlib
+
+    pkg_dir = ROOT / "src" / "forecast_log"
+    with _SIM_RELOAD_LOCK:
+        changed = False
+        for mod_name in _CORE_MODULES:
+            short = mod_name.rsplit(".", 1)[-1]
+            mod_file = pkg_dir / f"{short}.py"
+            mtime = mod_file.stat().st_mtime if mod_file.is_file() else 0.0
+            prev = _CORE_MTIMES.get(mod_name)
+            if prev is None:
+                _CORE_MTIMES[mod_name] = mtime
+            elif mtime > prev:
+                changed = True
+                _CORE_MTIMES[mod_name] = mtime
+        if changed:
+            for mod_name in _CORE_MODULES:
+                mod = sys.modules.get(mod_name)
+                if mod is not None:
+                    importlib.reload(mod)
 
 
 def _sim_module():
@@ -370,6 +404,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path, _, query = self.path.partition("?")
+        if path.startswith("/api/"):
+            _ensure_fresh_core_modules()
         if path in ("/api/refresh", "/api/fetch"):
             self._handle_refresh(force="force=1" in query)
             return
@@ -638,6 +674,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path, _, query = self.path.partition("?")
+        if path.startswith("/api/"):
+            _ensure_fresh_core_modules()
         if path in ("/api/refresh", "/api/fetch"):
             self._handle_refresh(force="force=1" in query)
             return

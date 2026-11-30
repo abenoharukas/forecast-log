@@ -1,4 +1,4 @@
-import shutil
+import sqlite3
 from pathlib import Path
 
 from forecast_log import china
@@ -13,13 +13,14 @@ def _have_inputs() -> bool:
     return load_cross_market(ROOT, "ndx") is not None and has_series(ROOT, china.TARGET)
 
 
-def test_every_signal_is_strictly_pre_open_and_guarded_by_gap_veto():
+def test_every_signal_is_strictly_pre_open_and_volume_confirmed_or_huijin_exempt():
     if not _have_inputs():
         return
     series = load_series(ROOT, china.TARGET)
     days = [bar.date.isoformat() for bar in series.bars]
     bars_by_day = {bar.date.isoformat(): bar for bar in series.bars}
     nt_hist = china.national_team_etf_history(ROOT)
+    vol_z_hist = china.ssec_volume_z20_history(ROOT)
     signal_doc, close_days = china._us_close_signal_doc(ROOT)
     us_flagged = {
         day
@@ -36,7 +37,7 @@ def test_every_signal_is_strictly_pre_open_and_guarded_by_gap_veto():
     assert rows
     assert len({row.date for row in rows}) == len(rows)
 
-    huijin_triggered_entries = 0
+    huijin_exempt_count = 0
     for row in rows:
         assert row.us_date < row.date
         index = days.index(row.date)
@@ -44,20 +45,23 @@ def test_every_signal_is_strictly_pre_open_and_guarded_by_gap_veto():
         prev_a_day = days[index - 1]
         nt_rec = nt_hist.get(prev_a_day)
         hj_fired = bool(nt_rec and nt_rec.get("triggered"))
-        if hj_fired:
-            huijin_triggered_entries += 1
-        # Every BUY entry must come from an overnight closed US trigger (D_us < T)
-        # or prior-day National Team broad-ETF surge (T-1), and satisfy gap <= +1.0%.
-        assert (row.us_date in us_flagged) or hj_fired
+        vz = vol_z_hist.get(prev_a_day)
+        vol_ok = vz is not None and vz >= china.SSEC_VOL_CONFIRM_Z20
+
+        # Non-Huijin US triggers must satisfy T-1 SSEC Vol Z20 >= +1.0; Huijin rescues are exempt.
+        assert (row.us_date in us_flagged and vol_ok) or hj_fired
+        if hj_fired and not vol_ok:
+            huijin_exempt_count += 1
         if not hj_fired:
             assert prev_a_day <= row.us_date
+
         prev_close = bars_by_day[prev_a_day].close
         curr_open = bars_by_day[row.date].open
         assert curr_open is not None and prev_close > 0
         assert (curr_open / prev_close - 1.0) <= china.SSEC_GAP_VETO_RET + 1e-12
 
     if nt_hist:
-        assert huijin_triggered_entries >= 50
+        assert huijin_exempt_count >= 20
 
 
 def test_the_entry_is_the_open_and_the_window_starts_there():
@@ -114,9 +118,10 @@ def test_document_switches_and_db_roundtrip(tmp_path: Path):
     doc = china.document(ROOT)
     assert doc["instrument"] == "000001.SS"
     assert len(doc["time"]) == len(doc["close"]) == len(doc["flag"]) == len(doc["sell_flag"])
-    assert sum(doc["flag"]) > 500
+    assert sum(doc["flag"]) > 200
+    assert doc["summary"]["holdout"]["hit"] >= 0.67
     assert sum(doc["sell_flag"]) > 20
-    assert doc["summary"]["all"]["lift"] is not None
+    assert doc["summary"]["all"]["lift"] >= 0.12
     assert doc["summary_sell"]["all"]["signals"] == sum(
         1 for f, o in zip(doc["sell_flag"], doc["outcome"]) if f and o is not None
     )
@@ -129,21 +134,47 @@ def test_document_switches_and_db_roundtrip(tmp_path: Path):
         "cal_cpi",
         "cal_nfp",
         "huijin_etf_buy",
+        "ssec_vol_confirm",
         "ssec_gap_veto",
         "short_vol_resonance",
         "cny_deprec_confirm",
     ]
+    vol_ctx = next(c for c in doc["contexts"] if c["key"] == "ssec_vol_confirm")
+    assert vol_ctx["kind"] == "buy_confirm"
+    assert vol_ctx["exempt_triggers"] == ["huijin_etf_buy"]
     assert "sell_composite" in doc["components"]
     assert sum(doc["components"]["huijin_etf_buy"]) >= 100
+    assert sum(1 for v in doc["components"]["ssec_vol_confirm"] if v >= 1) >= 500
     assert sum(doc["components"]["sell_composite"]) > sum(doc["sell_flag"])
 
-    # Verify lossless factors_packed roundtrip (including slot 7 sell_composite) in isolated temp DB
+    # Verify lossless factors_packed roundtrip (including slot 8 sell_composite) in lightweight temp DB
     tmp_data = tmp_path / "data"
     tmp_data.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(db_path(ROOT), tmp_data / "forecast.db")
+    tmp_db = tmp_data / "forecast.db"
+    src_conn = sqlite3.connect(db_path(ROOT))
+    dst_conn = sqlite3.connect(tmp_db)
+    try:
+        for (ddl,) in src_conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name IN ('bars', 'signals', 'news', 'news_labels')"
+        ):
+            if ddl:
+                dst_conn.execute(ddl)
+        bar_rows = src_conn.execute("SELECT * FROM bars WHERE symbol IN ('000001.SS', '^NDX')").fetchall()
+        if bar_rows:
+            dst_conn.executemany(f"INSERT INTO bars VALUES ({','.join(['?'] * len(bar_rows[0]))})", bar_rows)
+        sig_rows = src_conn.execute("SELECT * FROM signals WHERE market = 'ndx'").fetchall()
+        if sig_rows:
+            dst_conn.executemany(f"INSERT INTO signals VALUES ({','.join(['?'] * len(sig_rows[0]))})", sig_rows)
+        dst_conn.commit()
+    finally:
+        src_conn.close()
+        dst_conn.close()
+
     save_cross_market(tmp_path, "ssec", doc)
     reloaded = load_cross_market(tmp_path, "ssec")
     assert reloaded is not None
     assert [c["key"] for c in reloaded["contexts"]] == ctx_keys
+    reloaded_vol_ctx = next(c for c in reloaded["contexts"] if c["key"] == "ssec_vol_confirm")
+    assert reloaded_vol_ctx.get("exempt_triggers") == ["huijin_etf_buy"]
     for k in [*ctx_keys, "sell_composite"]:
         assert reloaded["components"][k] == doc["components"][k]

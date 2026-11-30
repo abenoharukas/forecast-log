@@ -282,7 +282,50 @@ def _cross_factors_as_of(
             )
 
     if market == "ssec":
-        from forecast_log.china import NATIONAL_TEAM_ETFS, national_team_etf_history
+        from forecast_log.china import (
+            NATIONAL_TEAM_ETFS,
+            _norm_ssec_volume,
+            national_team_etf_history,
+            ssec_volume_z20_history,
+        )
+
+        ssec_ser = get_series(root, "000001.SS")
+        vol_z_hist = ssec_volume_z20_history(root)
+        if ssec_ser and ssec_ser.bars:
+            idx_v = _bar_index_lt(ssec_ser.bars, mkt_day)
+            if idx_v >= 0:
+                b_v = ssec_ser.bars[idx_v]
+                d_v = b_v.date.isoformat()
+                nv0 = _norm_ssec_volume(b_v.volume)
+                vz = vol_z_hist.get(d_v)
+                nv20_list = [
+                    nv_k
+                    for b_k in ssec_ser.bars[max(0, idx_v - 19) : idx_v + 1]
+                    if b_k.is_closed and (nv_k := _norm_ssec_volume(b_k.volume)) is not None
+                ]
+                vs_avg20 = _pct(nv0, sum(nv20_list) / len(nv20_list)) if (nv0 and len(nv20_list) >= 10) else None
+                vol_confirmed = vz is not None and vz >= 1.0
+                items.append(
+                    {
+                        "symbol": "SSEC·VOL",
+                        "label": "昨日上证量能（T-1）",
+                        "date": d_v,
+                        "close": round(vz, 2) if vz is not None else 0.0,
+                        "display": f"Z20 {vz:+.2f}" if vz is not None else "—",
+                        "z20": round(vz, 2) if vz is not None else None,
+                        "metric": (
+                            f"较20d均量 {vs_avg20:+.1f}%"
+                            if vs_avg20 is not None
+                            else ("放量确认" if vol_confirmed else "常规量能")
+                        ),
+                        "tone": "bull" if vol_confirmed else "neutral",
+                        "note": (
+                            "★ 触发本土放量买点共振（SSEC Vol Z20 ≥ +1.0 → 放行美股盘前买点）"
+                            if vol_confirmed
+                            else "未达 +1.0 放量门槛（拦截缩量一日游，仅国家队宽基护盘买点豁免）"
+                        ),
+                    }
+                )
 
         nt_hist = national_team_etf_history(root)
         if nt_hist:

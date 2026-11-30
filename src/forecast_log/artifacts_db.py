@@ -120,16 +120,16 @@ def _question_meta(market: str, instrument: str) -> dict[str, Any]:
                     "from open above today's open?"
                 ),
                 "factors": [
-                    "BUY trigger 1 — US pre-open 5-factor composite ≥ 90th percentile (or CPI 0-3d / NFP 3-7d ≥ median)",
-                    "BUY trigger 2 — National Team 4 broad-ETF share-of-turnover mean Z20 ≥ +1.5 (510300/510050/510500/159919)",
+                    "BUY trigger 1 — US pre-open 5-factor composite ≥ 90th percentile (or CPI 0-3d / NFP 3-7d ≥ median), confirmed by SSEC T-1 Vol Z20 ≥ +1.0",
+                    "BUY trigger 2 — National Team 4 broad-ETF share-of-turnover mean Z20 ≥ +1.5 (510300/510050/510500/159919, exempt from index volume gate)",
                     "BUY guard — veto chasing when Shanghai composite opens more than +1.0% above prior close",
                     "SELL confirmation — US composite ≤ 10th percentile confirmed by US short surge (Z20 ≥ +1.0) or RMB depreciation (CNY=X 20d > 0)",
                 ],
                 "rule": (
-                    "Strictly pre-open (`T-1` closed data only): combine the overnight US cross-asset trigger (`D_us < T`) "
-                    "with prior-day National Team broad-ETF stabilization surges (`Share Z20 ≥ +1.5`, guarded by `gap ≤ +1.0%`). "
-                    "Confirm SELL signals with US inverse-ETF short surges (`Z20 ≥ +1.0`) or RMB depreciation (`CNY=X 20d > 0`), "
-                    f"suppressing shorts on Huijin rescue days. Entry and basis equal `Open[T]`, settled at `Close[T+2]` and `Close[T+{HORIZON - 1}]`."
+                    "Strictly pre-open (`T-1` closed data only): require prior-day A-share volume expansion (`SSEC Vol Z20 ≥ +1.0`) "
+                    "to confirm overnight US cross-asset BUY triggers (`D_us < T`), while exempting National Team broad-ETF stabilization surges "
+                    "(`Share Z20 ≥ +1.5`), guarded by `gap ≤ +1.0%`. Confirm SELL signals with US inverse-ETF short surges (`Z20 ≥ +1.0`) "
+                    f"or RMB depreciation (`CNY=X 20d > 0`), suppressing shorts on rescue days. Entry and basis equal `Open[T]`, settled at `Close[T+2]` and `Close[T+{HORIZON - 1}]`."
                 ),
             },
         }
@@ -242,6 +242,8 @@ def _contexts_for_market(
         for field in ("label", "kind", "group", "group_label", "note", "available_from"):
             if item.get(field):
                 out[field] = item[field]
+        if item.get("exempt_triggers"):
+            out["exempt_triggers"] = list(item["exempt_triggers"])
         if item.get("required"):
             out["required"] = True
         if item.get("default"):

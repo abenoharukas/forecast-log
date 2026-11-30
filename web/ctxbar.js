@@ -1,6 +1,7 @@
 // Context 面板：勾选框由文档里的 `contexts` 动态生成，规则按 `kind` 与用户选择的判断函数实时计算。
 //   trigger      → 触发条件（支持任一命中 OR / 多因子共振 ≥2 / 全票通过 AND）
 //   boost        → 增强信号（在未触发时按触发逻辑补信号）
+//   buy_confirm  → 买入放量共振确认（对非豁免触发器要求共振确认；exempt_triggers 中的护盘买点直接豁免）
 //   veto         → 否决条件（支持一票否决 OR / 双重确认否决 ≥2）
 //   sell_confirm → 卖出放量共振确认（仅作用于卖出信号确认；买入侧保留逼空信号不否决）
 // 统一页面共用这一份，按 marketKey 记忆每个市场的勾选与判断规则配置。
@@ -41,7 +42,17 @@
     const contexts = data.contexts.filter((item) => active.has(item.key) && Array.isArray(c[item.key]));
     const triggers = contexts.filter((item) => item.kind === "trigger");
     const boosts = contexts.filter((item) => item.kind === "boost");
+    const buyConfirms = contexts.filter((item) => item.kind === "buy_confirm");
     const vetoes = contexts.filter((item) => item.kind === "veto");
+
+    const triggerFires = (item, idx) => {
+      if (!isHit(item, c[item.key][idx])) return false;
+      for (const bc of buyConfirms) {
+        if (Array.isArray(bc.exempt_triggers) && bc.exempt_triggers.includes(item.key)) continue;
+        if (!isHit(bc, c[bc.key][idx])) return false;
+      }
+      return true;
+    };
 
     const triggerMode = (rules && rules.triggerMode) || "any";
     const vetoMode = (rules && rules.vetoMode) || "any";
@@ -50,25 +61,25 @@
     for (let i = 0; i < data.time.length; i += 1) {
       let flag = 0;
       if (triggerMode === "all") {
-        flag = triggers.length > 0 && triggers.every((item) => isHit(item, c[item.key][i])) ? 1 : 0;
+        flag = triggers.length > 0 && triggers.every((item) => triggerFires(item, i)) ? 1 : 0;
         if (!flag && boosts.length > 0) {
           for (const item of boosts) {
-            if (isHit(item, c[item.key][i])) { flag = 1; break; }
+            if (triggerFires(item, i)) { flag = 1; break; }
           }
         }
       } else if (triggerMode === "consensus") {
         let count = 0;
-        for (const item of triggers) if (isHit(item, c[item.key][i])) count += 1;
-        for (const item of boosts) if (isHit(item, c[item.key][i])) count += 1;
+        for (const item of triggers) if (triggerFires(item, i)) count += 1;
+        for (const item of boosts) if (triggerFires(item, i)) count += 1;
         const needed = Math.min(2, triggers.length + boosts.length);
         flag = needed > 0 && count >= needed ? 1 : 0;
       } else {
         for (const item of triggers) {
-          if (isHit(item, c[item.key][i])) { flag = 1; break; }
+          if (triggerFires(item, i)) { flag = 1; break; }
         }
         if (!flag) {
           for (const item of boosts) {
-            if (isHit(item, c[item.key][i])) { flag = 1; break; }
+            if (triggerFires(item, i)) { flag = 1; break; }
           }
         }
       }
@@ -263,15 +274,33 @@
     const latestFlag = flags[latestIdx];
     const latestSellFlag = sellFlags[latestIdx];
 
+    const totalSignals = now.signals + sellNow.signals;
+    const totalHits =
+      (now.precision != null ? Math.round(now.precision * now.signals) : 0) +
+      (sellNow.precision != null ? Math.round(sellNow.precision * sellNow.signals) : 0);
+    const totalPrecision = totalSignals ? totalHits / totalSignals : null;
+    const totalHoldoutSignals = now.holdoutSignals + sellNow.holdoutSignals;
+    const totalHoldoutHits =
+      (now.holdoutPrecision != null ? Math.round(now.holdoutPrecision * now.holdoutSignals) : 0) +
+      (sellNow.holdoutPrecision != null ? Math.round(sellNow.holdoutPrecision * sellNow.holdoutSignals) : 0);
+    const totalHoldoutPrecision = totalHoldoutSignals ? totalHoldoutHits / totalHoldoutSignals : null;
+
     const table = document.querySelector("#ctx-table");
     if (table) {
       table.textContent = "";
       row(table, ["", "预测上涨 (BUY)", "真实上涨 (基率)", "预测下跌 (SELL)", "真实下跌 (基率)"], true);
       row(table, ["样本 / 信号数", String(now.signals), String(actual.up.total), String(sellNow.signals), String(actual.down.total)]);
       row(table, ["1–3d 命中率", pct(now.precision3), pct(actual.up.precision3), pct(sellNow.precision3), pct(actual.down.precision3)]);
-      row(table, ["4–5d 命中率", pct(now.precision45), pct(actual.up.precision45), pct(sellNow.precision45), pct(actual.down.precision45)]);
+      row(table, ["4–5d 补中率", pct(now.precision45), pct(actual.up.precision45), pct(sellNow.precision45), pct(actual.down.precision45)]);
       row(table, ["5d 收盘命中率", pct(now.precision), pct(actual.up.precision), pct(sellNow.precision), pct(actual.down.precision)]);
       row(table, ["2015+ 样本外", pct(now.holdoutPrecision) + " (" + now.holdoutSignals + ")", pct(actual.up.holdoutPrecision), pct(sellNow.holdoutPrecision) + " (" + sellNow.holdoutSignals + ")", pct(actual.down.holdoutPrecision)]);
+      row(table, [
+        "买卖合并总准确率",
+        "全样本 " + pct(totalPrecision) + " (" + totalSignals + ")",
+        "—",
+        "2015+ " + pct(totalHoldoutPrecision) + " (" + totalHoldoutSignals + ")",
+        "—",
+      ]);
       row(table, [
         "最新交易日",
         latestFlag ? "BUY" : "—",
@@ -296,14 +325,14 @@
       buyLine.className = "rule-line";
       buyLine.textContent =
         "▲ 预测上涨 " + now.signals +
-        " · 1-3d " + pct(now.precision3) + " vs 真实 " + pct(actual.up.precision3) +
-        " · 4-5d " + pct(now.precision45) + " vs 真实 " + pct(actual.up.precision45);
+        " · 5d " + pct(now.precision) + " (2015+ " + pct(now.holdoutPrecision) + ") vs 基率 " + pct(actual.up.precision) +
+        " · 1-3d " + pct(now.precision3);
       const sellLine = document.createElement("span");
       sellLine.className = "rule-line";
       sellLine.textContent =
         "▼ 预测下跌 " + sellNow.signals +
-        " · 1-3d " + pct(sellNow.precision3) + " vs 真实 " + pct(actual.down.precision3) +
-        " · 4-5d " + pct(sellNow.precision45) + " vs 真实 " + pct(actual.down.precision45) +
+        " · 5d " + pct(sellNow.precision) + " (2015+ " + pct(sellNow.holdoutPrecision) + ") vs 基率 " + pct(actual.down.precision) +
+        " · 总准确率 " + pct(totalHoldoutPrecision) +
         " · " + active.length + "/" + data.contexts.length + " factors (" + ruleLabel + ")";
       rule.appendChild(buyLine);
       rule.appendChild(sellLine);
@@ -363,7 +392,12 @@
         render();
       };
       const text = document.createElement("span");
-      const kindLabel = item.kind === "sell_confirm" ? "sell resonance" : item.kind;
+      const kindLabel =
+        item.kind === "sell_confirm"
+          ? "sell resonance"
+          : item.kind === "buy_confirm"
+            ? "buy resonance"
+            : item.kind;
       text.innerHTML = item.label + ' <span class="kind">· ' + kindLabel +
         (required ? ' <span class="badge">always on</span>' : "") + " · " + item.note + "</span>";
       label.appendChild(box);
@@ -590,6 +624,7 @@
 
     const contexts = data.contexts.filter((item) => active.has(item.key) && Array.isArray(c[item.key]));
     const triggers = contexts.filter((item) => item.kind === "trigger" || item.kind === "boost");
+    const buyConfirms = contexts.filter((item) => item.kind === "buy_confirm");
     const vetoes = contexts.filter((item) => item.kind === "veto");
     const checks = [];
     triggers.forEach((item) => {
@@ -601,6 +636,28 @@
         hit,
         passed: hit,
         raw: c[item.key][index],
+      });
+    });
+    buyConfirms.forEach((bc) => {
+      const rawVal = Number(c[bc.key][index] || 0);
+      const hitVal = isHit(bc, rawVal);
+      const exemptFired = Array.isArray(bc.exempt_triggers) && triggers.some(
+        (t) => bc.exempt_triggers.includes(t.key) && isHit(t, c[t.key][index])
+      );
+      let lbl = bc.label;
+      if (bc.key === "ssec_vol_confirm") {
+        if (rawVal >= 2) lbl = "A股昨日巨量突破共振 (SSEC Vol Z20 ≥ +1.5)";
+        else if (hitVal) lbl = "A股昨日放量活跃共振 (SSEC Vol Z20 ≥ +1.0)";
+        else if (exemptFired) lbl = "A股昨日量能未超 +1.0（国家队护盘买点已豁免）";
+        else lbl = "A股昨日放量共振确认 (需 SSEC Vol Z20 ≥ +1.0)";
+      }
+      checks.push({
+        key: bc.key,
+        label: lbl,
+        kind: exemptFired && !hitVal ? "boost" : "trigger",
+        hit: hitVal || exemptFired,
+        passed: hitVal || exemptFired,
+        raw: rawVal,
       });
     });
     if (Array.isArray(c.short_vol_resonance) && Number(c.short_vol_resonance[index] || 0) >= 2) {
@@ -630,10 +687,11 @@
         : ruleConfig.triggerMode === "all"
           ? "全部触发 AND"
           : "任一触发 OR";
+    const buyConfirmSuffix = buyConfirms.length ? " · 买点放量共振" : "";
     const vetoLabel = ruleConfig.vetoMode === "consensus" ? "双重否决 ≥2" : "一票否决";
     return {
       direction: "BUY",
-      ruleSummary: "触发规则：" + trigLabel + " · 否决规则：" + vetoLabel,
+      ruleSummary: "触发规则：" + trigLabel + buyConfirmSuffix + " · 否决规则：" + vetoLabel,
       checks,
     };
   };

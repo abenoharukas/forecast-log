@@ -39,6 +39,8 @@ NATIONAL_TEAM_ETFS: tuple[tuple[str, str], ...] = (
 )
 HUIJIN_MIN_ACTIVE_ETFS = 3
 HUIJIN_SHARE_Z20_THRESHOLD = 1.5
+SSEC_VOL_CONFIRM_Z20 = 1.0
+SSEC_VOL_SURGE_Z20 = 1.5
 SSEC_GAP_VETO_RET = 0.010
 
 # fetch / refresh 用：A 股结算指数 + 国家队四大宽基护盘 ETF + 夜盘中国资产与人民币汇率。
@@ -205,6 +207,34 @@ def _cny_deprec_flags(root: Path, dates: list[str]) -> list[int]:
             out.append(int(c_vals[idx] > c_vals[idx - 20]))
         else:
             out.append(0)
+    return out
+
+
+def ssec_volume_z20_history(root: Path) -> dict[str, float]:
+    """按日计算上证综指（`000001.SS`）归一化成交量的 20 日滚动对数 Z 分数（仅使用已正式收盘日线）。"""
+    from forecast_log.db import get_series
+
+    ser = get_series(root, TARGET)
+    if ser is None or not ser.bars:
+        return {}
+    closed = [b for b in ser.bars if b.is_closed]
+    if len(closed) < 20:
+        return {}
+    b_dates = [b.date.isoformat() for b in closed]
+    logs = np.array(
+        [
+            float(np.log(nv)) if (nv := _norm_ssec_volume(b.volume)) is not None and nv > 0 else np.nan
+            for b in closed
+        ],
+        dtype=float,
+    )
+    out: dict[str, float] = {}
+    for idx in range(19, len(closed)):
+        win = logs[idx - 19 : idx + 1]
+        if np.all(np.isfinite(win)):
+            std = float(np.std(win))
+            if std > 0:
+                out[b_dates[idx]] = round((float(win[-1]) - float(np.mean(win))) / std, 4)
     return out
 
 
@@ -411,12 +441,15 @@ def _build_session_state(root: Path) -> dict[str, Any]:
     kept = list(range(first, n))
 
     nt_hist = national_team_etf_history(root)
+    vol_z20_hist = ssec_volume_z20_history(root)
+    closed_a_days = [b.date.isoformat() for b in series.bars if b.is_closed]
     kept_dates = [dates[i] for i in kept]
     cny_deprec = _cny_deprec_flags(root, kept_dates)
 
     comp_rows: list[dict[str, int]] = []
     ref_us_dates: list[str | None] = []
     huijin_buy: list[int] = []
+    vol_confirm: list[int] = []
     gap_veto: list[int] = []
     buy_flags: list[int] = []
     sell_flags: list[int] = []
@@ -426,10 +459,15 @@ def _build_session_state(root: Path) -> dict[str, Any]:
         comp_rows.append(us_row)
         ref_us_dates.append(us_day)
 
-        prev_a_day = dates[i - 1] if i > 0 else None
+        prev_pos = bisect_left(closed_a_days, dates[i]) - 1
+        prev_a_day = closed_a_days[prev_pos] if prev_pos >= 0 else None
         nt_rec = nt_hist.get(prev_a_day) if prev_a_day else None
         hj_hit = int(bool(nt_rec and nt_rec.get("triggered")))
         huijin_buy.append(hj_hit)
+
+        vz = vol_z20_hist.get(prev_a_day) if prev_a_day else None
+        vc = 2 if (vz is not None and vz >= SSEC_VOL_SURGE_Z20) else 1 if (vz is not None and vz >= SSEC_VOL_CONFIRM_Z20) else 0
+        vol_confirm.append(vc)
 
         gv = int(
             i > 0
@@ -442,7 +480,7 @@ def _build_session_state(root: Path) -> dict[str, Any]:
 
         valid_open = np.isfinite(opens[i]) and opens[i] > 0
         us_buy_trigger = bool(us_row.get("composite") or us_row.get("cal_cpi") or us_row.get("cal_nfp"))
-        b_flag = int(valid_open and (us_buy_trigger or bool(hj_hit)) and not gv)
+        b_flag = int(valid_open and ((us_buy_trigger and vc >= 1) or bool(hj_hit)) and not gv)
         s_flag = int(
             valid_open
             and not b_flag
@@ -472,6 +510,7 @@ def _build_session_state(root: Path) -> dict[str, Any]:
         "comp_rows": comp_rows,
         "ref_us_dates": ref_us_dates,
         "huijin_buy": huijin_buy,
+        "vol_confirm": vol_confirm,
         "gap_veto": gap_veto,
         "cny_deprec": cny_deprec,
         "buy_flags": buy_flags,
@@ -545,6 +584,15 @@ def ssec_contexts(first_day: str | None, ref_first_day: str | None = None) -> li
             "default": True,
             "note": "昨日四大宽基 ETF (510300/510050/510500/159919) 占大盘成交比均值 Z20 ≥ +1.5（≥3只齐备）触发护盘买点并屏蔽做空",
             "available_from": "2012-08-16",
+        },
+        {
+            "key": "ssec_vol_confirm",
+            "label": "A-share T-1 volume surge (SSEC Vol Z20 ≥ +1.0, Huijin exempt)",
+            "kind": "buy_confirm",
+            "default": True,
+            "exempt_triggers": ["huijin_etf_buy"],
+            "note": "本土放量共振：隔夜美股买点需叠加昨日上证成交量 Z20 ≥ +1.0 确认，避免缩量一日游（国家队护盘买点直接豁免；2015+ 胜率 67.8%）",
+            "available_from": first_day,
         },
         {
             "key": "ssec_gap_veto",
@@ -692,16 +740,16 @@ def document(root: Path) -> dict:
                 f"Pre-open US cross-asset + National Team ETF flow → is the {TARGET_NAME} close {HORIZON} sessions from open above today's open?"
             ),
             "factors": [
-                "BUY trigger 1 — US pre-open 5-factor composite ≥ 90th percentile (or CPI 0-3d / NFP 3-7d ≥ median)",
-                "BUY trigger 2 — National Team 4 broad-ETF share-of-turnover mean Z20 ≥ +1.5 (510300/510050/510500/159919)",
+                "BUY trigger 1 — US pre-open 5-factor composite ≥ 90th percentile (or CPI 0-3d / NFP 3-7d ≥ median), confirmed by SSEC T-1 Vol Z20 ≥ +1.0",
+                "BUY trigger 2 — National Team 4 broad-ETF share-of-turnover mean Z20 ≥ +1.5 (510300/510050/510500/159919, exempt from index volume gate)",
                 "BUY guard — veto chasing when Shanghai composite opens more than +1.0% above prior close",
                 "SELL confirmation — US composite ≤ 10th percentile confirmed by US short surge (Z20 ≥ +1.0) or RMB depreciation (CNY=X 20d > 0)",
             ],
             "rule": (
-                "Strictly pre-open (`T-1` closed data only): combine the overnight US cross-asset trigger (`D_us < T`) "
-                "with prior-day National Team broad-ETF stabilization surges (`Share Z20 ≥ +1.5`, guarded by `gap ≤ +1.0%`). "
-                "Confirm SELL signals with US inverse-ETF short surges (`Z20 ≥ +1.0`) or RMB depreciation (`CNY=X 20d > 0`), "
-                f"suppressing shorts on Huijin rescue days. Entry and basis equal `Open[T]`, settled at `Close[T+2]` and `Close[T+{HORIZON - 1}]`."
+                "Strictly pre-open (`T-1` closed data only): require prior-day A-share volume expansion (`SSEC Vol Z20 ≥ +1.0`) "
+                "to confirm overnight US cross-asset BUY triggers (`D_us < T`), while exempting National Team broad-ETF stabilization surges "
+                "(`Share Z20 ≥ +1.5`), guarded by `gap ≤ +1.0%`. Confirm SELL signals with US inverse-ETF short surges (`Z20 ≥ +1.0`) "
+                f"or RMB depreciation (`CNY=X 20d > 0`), suppressing shorts on rescue days. Entry and basis equal `Open[T]`, settled at `Close[T+2]` and `Close[T+{HORIZON - 1}]`."
             ),
         },
         "fetched_at": series.fetched_at,
@@ -746,6 +794,7 @@ def document(root: Path) -> dict:
             "cal_cpi": [int(r.get("cal_cpi", 0)) for r in comp_rows],
             "cal_nfp": [int(r.get("cal_nfp", 0)) for r in comp_rows],
             "huijin_etf_buy": st["huijin_buy"],
+            "ssec_vol_confirm": st["vol_confirm"],
             "ssec_gap_veto": st["gap_veto"],
             "short_vol_resonance": [int(r.get("short_vol_resonance", 0)) for r in comp_rows],
             "cny_deprec_confirm": st["cny_deprec"],

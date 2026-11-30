@@ -24,6 +24,8 @@ const SHORT_SQUEEZE_Z20 = 1.5;
 const SPY_GAP_VETO_RET = 0.015;
 const QQQ_GAP_VETO_RET = 0.02;
 const SSEC_GAP_VETO_RET = 0.01;
+const SSEC_VOL_CONFIRM_Z20 = 1.0;
+const SSEC_VOL_SURGE_Z20 = 1.5;
 const HUIJIN_MIN_ACTIVE_ETFS = 3;
 const HUIJIN_SHARE_Z20_THRESHOLD = 1.5;
 
@@ -57,6 +59,7 @@ const DEFAULT_SSEC_CONTEXTS = [
   "cal_cpi",
   "cal_nfp",
   "huijin_etf_buy",
+  "ssec_vol_confirm",
   "ssec_gap_veto",
   "short_vol_resonance",
   "cny_deprec_confirm",
@@ -487,6 +490,37 @@ export function computeCnyDeprecFlags(dates, cnyBars) {
   for (let i = 0; i < dates.length; i += 1) {
     const idx = lowerBound(cDates, dates[i]) - 1;
     out[i] = idx >= 20 && cVals[idx - 20] > 0 && cVals[idx] > cVals[idx - 20] ? 1 : 0;
+  }
+  return out;
+}
+
+export function computeSsecVolZ20Map(ssecBars) {
+  const out = new Map();
+  const closed = (ssecBars || []).filter(
+    (b) => b.is_closed === undefined || Number(b.is_closed) !== 0,
+  );
+  if (closed.length < 20) return out;
+  const bDates = closed.map((b) => b.date);
+  const logs = new Float64Array(closed.length);
+  for (let i = 0; i < closed.length; i += 1) {
+    const nv = normSsecVolume(closed[i].volume);
+    logs[i] = nv !== null && nv > 0 ? Math.log(nv) : NaN;
+  }
+  for (let idx = 19; idx < closed.length; idx += 1) {
+    let sum = 0;
+    let ok = true;
+    for (let k = idx - 19; k <= idx; k += 1) {
+      if (!Number.isFinite(logs[k])) { ok = false; break; }
+      sum += logs[k];
+    }
+    if (!ok) continue;
+    const mu = sum / 20;
+    let sq = 0;
+    for (let k = idx - 19; k <= idx; k += 1) sq += (logs[k] - mu) ** 2;
+    const std = Math.sqrt(sq / 20);
+    if (std > 0) {
+      out.set(bDates[idx], Math.round(((logs[idx] - mu) / std) * 10000) / 10000);
+    }
   }
   return out;
 }
@@ -949,6 +983,10 @@ export function computeSsecMarket({
   const keptDates = kept.map((i) => dates[i]);
 
   const ntHist = computeNationalTeamHistory(ssecBars, factorBarsBySym);
+  const volZ20Map = computeSsecVolZ20Map(ssecBars);
+  const closedADays = (ssecBars || [])
+    .filter((b) => b.is_closed === undefined || Number(b.is_closed) !== 0)
+    .map((b) => b.date);
   const cnyDeprec = computeCnyDeprecFlags(keptDates, factorBarsBySym.get("CNY=X") || []);
 
   const orderedKeys = [...(contextKeys && contextKeys.length ? contextKeys : DEFAULT_SSEC_CONTEXTS)];
@@ -994,21 +1032,25 @@ export function computeSsecMarket({
       refUsDay = closeDays[chosen];
     }
 
-    const prevADay = i > 0 ? dates[i - 1] : null;
+    const prevPos = lowerBound(closedADays, dates[i]) - 1;
+    const prevADay = prevPos >= 0 ? closedADays[prevPos] : null;
     const ntRec = prevADay ? ntHist.get(prevADay) : null;
     const hjHit = ntRec && ntRec.triggered ? 1 : 0;
+    const vz = prevADay && volZ20Map.has(prevADay) ? volZ20Map.get(prevADay) : null;
+    const vc = vz !== null && vz >= SSEC_VOL_SURGE_Z20 ? 2 : vz !== null && vz >= SSEC_VOL_CONFIRM_Z20 ? 1 : 0;
     const gapVeto =
       i > 0 && Number.isFinite(opens[i]) && Number.isFinite(closes[i - 1]) && closes[i - 1] > 0 && opens[i] / closes[i - 1] - 1.0 > SSEC_GAP_VETO_RET
         ? 1
         : 0;
 
     compVals.huijin_etf_buy = hjHit;
+    compVals.ssec_vol_confirm = vc;
     compVals.ssec_gap_veto = gapVeto;
     compVals.cny_deprec_confirm = cnyDeprec[pos] || 0;
 
     const validOpen = Number.isFinite(opens[i]) && opens[i] > 0;
     const usBuyTrigger = Boolean(compVals.composite || compVals.cal_cpi || compVals.cal_nfp);
-    const flagged = validOpen && (usBuyTrigger || Boolean(hjHit)) && !gapVeto ? 1 : 0;
+    const flagged = validOpen && ((usBuyTrigger && vc >= 1) || Boolean(hjHit)) && !gapVeto ? 1 : 0;
     const sellFlagged =
       validOpen && !flagged && Boolean(compVals.sell_composite) && Number(compVals.short_vol_resonance || 0) >= 1
         ? 1

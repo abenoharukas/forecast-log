@@ -23,7 +23,9 @@ import { createDb } from "./db.mjs";
 import {
   NATIONAL_TEAM_ETFS,
   computeNationalTeamHistory,
+  computeSsecVolZ20Map,
   lowerBound,
+  normSsecVolume,
   recomputeAllSignals,
   unpackSlot,
   upperBound,
@@ -2345,6 +2347,36 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
     }
 
     if (market === "ssec") {
+      const ssecClosed = bySym.get("000001.SS") || [];
+      if (ssecClosed.length) {
+        const volZMap = computeSsecVolZ20Map(ssecClosed);
+        const bLast = ssecClosed[ssecClosed.length - 1];
+        const dV = bLast.date;
+        const nv0 = normSsecVolume(bLast.volume);
+        const vz = volZMap.has(dV) ? volZMap.get(dV) : null;
+        const nv20List = ssecClosed
+          .slice(Math.max(0, ssecClosed.length - 20))
+          .map((x) => normSsecVolume(x.volume))
+          .filter((v) => v !== null && v > 0);
+        const vsAvg20 = nv0 && nv20List.length >= 10
+          ? pct(nv0, nv20List.reduce((a, b) => a + b, 0) / nv20List.length)
+          : null;
+        const volConfirmed = vz !== null && vz >= 1.0;
+        crossFactors.push({
+          symbol: "SSEC·VOL",
+          label: "昨日上证量能（T-1）",
+          date: dV,
+          close: vz !== null ? rnd(vz, 2) : 0.0,
+          display: vz !== null ? `Z20 ${vz >= 0 ? "+" : ""}${Number(vz).toFixed(2)}` : "—",
+          z20: vz !== null ? rnd(vz, 2) : null,
+          metric: vsAvg20 !== null ? `较20d均量 ${vsAvg20 >= 0 ? "+" : ""}${vsAvg20.toFixed(1)}%` : (volConfirmed ? "放量确认" : "常规量能"),
+          tone: volConfirmed ? "bull" : "neutral",
+          note: volConfirmed
+            ? "★ 触发本土放量买点共振（SSEC Vol Z20 ≥ +1.0 → 放行美股盘前买点）"
+            : "未达 +1.0 放量门槛（拦截缩量一日游，仅国家队宽基护盘买点豁免）",
+        });
+      }
+
       const ntHist = computeNationalTeamHistory(bySym.get("000001.SS") || [], bySym);
       if (ntHist && ntHist.size) {
         const ntDays = [...ntHist.keys()].sort();

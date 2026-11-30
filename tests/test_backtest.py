@@ -223,10 +223,19 @@ def test_cross_marks_land_five_sessions_later():
     assert checked > 100
     assert len(doc["flag"]) == len(doc["time"]) == len(doc["outcome"])
     assert "tnx_surge_veto" in doc["components"]
-    assert "rate_hike_veto" in doc["components"]
-    assert "rate_cut_boost" in doc["components"]
     assert "oil_surge_veto" in doc["components"]
-    assert "commodity_surge_veto" in doc["components"]
+    assert "skew_tail_veto" in doc["components"]
+    assert "short_vol_resonance" in doc["components"]
+    ctx_keys = {c["key"] for c in doc["contexts"]}
+    assert ctx_keys == {
+        "composite",
+        "cal_cpi",
+        "cal_nfp",
+        "tnx_surge_veto",
+        "oil_surge_veto",
+        "skew_tail_veto",
+        "short_vol_resonance",
+    }
 
 
 def test_aligned_is_strictly_pre_open_and_ignores_unclosed_bars():

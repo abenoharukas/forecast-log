@@ -323,17 +323,9 @@ def document(root: Path) -> dict:
         "components": {
             **{
                 key: [_component_row(signal_doc, dates, kept, i)[key] for i in kept]
-                for key in signal_doc["components"]
-                if key != "tnx_drop_boost"
+                for key in ("composite", "cal_cpi", "cal_nfp", "sell_composite")
+                if key in signal_doc["components"]
             },
-            "ssec_below_ma20": [
-                int(
-                    i >= 19
-                    and np.all(np.isfinite(closes[i - 19 : i + 1]))
-                    and closes[i] < float(np.mean(closes[i - 19 : i + 1]))
-                )
-                for i in kept
-            ],
             "ssec_gap_veto": [
                 int(
                     i > 0
@@ -344,40 +336,17 @@ def document(root: Path) -> dict:
                 )
                 for i in kept
             ],
-            "ssec_oversold_boost": [
-                int(
-                    i >= 5
-                    and np.isfinite(closes[i])
-                    and np.isfinite(closes[i - 5])
-                    and closes[i - 5] > 0
-                    and (closes[i] / closes[i - 5] - 1.0) < -0.030
-                )
-                for i in kept
-            ],
         },
         "contexts": [
             ctx for ctx in signal_doc["contexts"]
-            if ctx["key"] != "tnx_drop_boost"
+            if ctx["key"] in ("composite", "cal_cpi", "cal_nfp")
         ] + [
-            {
-                "key": "ssec_below_ma20",
-                "label": "A-share trend filter — Below 20-day MA",
-                "kind": "veto",
-                "note": "上证综指收盘低于 20 日均线时否决买入（本土趋势过滤）",
-                "available_from": dates[first] if kept else None,
-            },
             {
                 "key": "ssec_gap_veto",
                 "label": "A-share open gap > +1.0%",
                 "kind": "veto",
-                "note": "A 股次日高开超过 +1.0% 时否决追高",
-                "available_from": dates[first] if kept else None,
-            },
-            {
-                "key": "ssec_oversold_boost",
-                "label": "A-share 5-day pullback < -3%",
-                "kind": "boost",
-                "note": "上证综指 5 日跌幅超 3% 时补一个超跌反弹信号",
+                "default": True,
+                "note": "A 股次日高开超过 +1.0% 时否决追高（被砍样本 5 日均值 -0.55%）",
                 "available_from": dates[first] if kept else None,
             },
         ],

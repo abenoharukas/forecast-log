@@ -120,16 +120,15 @@ def _question_meta(market: str, instrument: str) -> dict[str, Any]:
                     "later above the basis close?"
                 ),
                 "factors": [
-                    "The signal is untouched: four US cross-asset factors, 90th percentile of expanding history",
+                    "The signal uses five pre-open US cross-asset factors, 90th percentile of expanding history",
                     "Add: within 3 days before CPI, or 3-7 days before NFP, with the score at or above the median",
-                    "Remove: no point on the FOMC decision day, and no point on days with a strong bearish surprise",
+                    "Guard: veto chasing when Shanghai composite opens more than +1.0% above prior close",
                 ],
                 "rule": (
-                    "Nothing in the signal changes. A US signal dated D is known at 04:00 Beijing the next morning, "
+                    "A US signal dated D is known at 04:00 Beijing the next morning, "
                     "so the first A-share session after D is the one that settles it. That session's close is the "
                     f"basis of the call; the call is a hit if the close {HORIZON} A-share sessions later is above it. "
-                    "The open of that session is recorded as `entry` — the price you could actually pay — but it "
-                    "does not decide the call."
+                    "The open of that session is recorded as `entry` — the price you could actually pay."
                 ),
             },
         }
@@ -150,16 +149,16 @@ def _question_meta(market: str, instrument: str) -> dict[str, Any]:
                 "Factor 3 — dollar index weaker over 20 sessions (pre-open prior close)",
                 "Factor 4 — credit HYG/TLT stronger over 20 sessions (pre-open prior close)",
                 "Factor 5 — VIX above its one-year median (pre-open prior close)",
-                "Add: within 3 days before CPI, or 3-7 days before NFP, with the average at or above the median (calendar pulled by the LLM)",
-                "Remove: no point on the FOMC decision day",
-                "Remove: LLM reads a strong bearish surprise in prior day's news (pre-open news veto)",
+                "Add: within 3 days before CPI, or 3-7 days before NFP, with score ≥ median",
+                "Guard: veto BUY on 10Y yield 5d ≥ +15bp, USO 20d ≥ +12%, ^SKEW ≥ 145, or excessive open gap",
+                "Sell resonance: confirm SELL only when inverse ETF short notional Z20 ≥ +1.0 (keep short-squeeze BUYs un-vetoed)",
             ],
             "rule": (
                 f"Average the five strictly pre-open standardised factors (using only closed sessions strictly before day T); "
                 f"mark a BUY above the {int(QUANTILE * 100)}th percentile of expanding history, or within 3 days before CPI / "
-                "3-7 days before NFP with score ≥ median; no signal on FOMC decision day; and prior-day strong bearish news vetoes BUY. "
-                "Because every factor is known before day T opens, entry and basis equal day T's open, compared against the 3rd-session "
-                f"(T+2) and {HORIZON}th-session (T+4) closes."
+                "3-7 days before NFP with score ≥ median, guarded by 10Y rate-shock, oil-shock, ^SKEW tail-risk, and open-gap vetoes. "
+                "Mark a SELL below the 10th percentile when confirmed by prior-day inverse ETF short-volume surge (Z20 ≥ +1.0). "
+                "Entry and basis equal day T's open, compared against the 3rd-session (T+2) and 5th-session (T+4) closes."
             ),
         },
     }
@@ -172,7 +171,7 @@ def _contexts_for_market(
     dates: list[str],
     signal_dates: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    from forecast_log.cross import CONTEXTS, _news_providers
+    from forecast_log.cross import CONTEXTS
 
     first_day = dates[0] if dates else None
     ref_dates = signal_dates if signal_dates is not None else dates
@@ -183,116 +182,70 @@ def _contexts_for_market(
         else dict(item)
         for item in CONTEXTS
     ]
-    _, news_contexts = _news_providers(root, ref_dates)
-    is_us = market in ("ndx", "spy", "qqq")
-    extra: list[dict[str, Any]] = [
-        {
-            "key": "tnx_surge_veto",
-            "label": "US 10Y Treasury pre-open guard (5d ≥ +15bp)",
-            "kind": "veto",
-            "required": True,
-            "note": "基本必选因子：开盘前 10Y 美债收益率 5 日急升 ≥ +15bp 时否决买入（规避长端国债冲击）",
-            "available_from": first_day,
-        },
-        {
-            "key": "rate_hike_veto",
-            "label": "Fed rate hike pricing (1–3Y SHY 20d ≤ -0.5%)",
-            "kind": "veto",
-            "default": is_us,
-            "note": "开盘前 1–3Y 短债 SHY 20 日下跌 ≥ 0.5%（约 +25bp 加息定价）时否决买入",
-            "available_from": first_day,
-        },
-        {
-            "key": "rate_cut_boost",
-            "label": "Fed rate cut pricing (1–3Y SHY 20d ≥ +0.5%)",
-            "kind": "boost",
-            "default": is_us,
-            "note": "开盘前 1–3Y 短债 SHY 20 日上涨 ≥ 0.5%（约 -25bp 降息定价）且复合分 ≥ 中位时补多",
-            "available_from": first_day,
-        },
-        {
-            "key": "oil_surge_veto",
-            "label": "Crude oil surge (USO 20d ≥ +12%)",
-            "kind": "veto",
-            "default": is_us,
-            "note": "开盘前 WTI 原油 USO 20 日大涨 ≥ +12%（能源通胀冲击）时否决买入",
-            "available_from": "2006-05-10",
-        },
-        {
-            "key": "commodity_surge_veto",
-            "label": "Gold / safe-haven surge (GC=F 20d ≥ +8%)",
-            "kind": "veto",
-            "default": is_us,
-            "note": "开盘前黄金期货 GC=F 20 日大涨 ≥ +8%（贵金属避险/通胀压力，与原油正交）时否决买入",
-            "available_from": first_day,
-        },
-        {
-            "key": "skew_tail_veto",
-            "label": "Options tail-risk guard (^SKEW ≥ 145)",
-            "kind": "veto",
-            "default": is_us,
-            "note": "开盘前 Cboe SKEW ≥ 145（机构重度买远端暴跌 Put 保护）时否决买入",
-            "available_from": first_day,
-        },
-        {
-            "key": "short_vol_resonance",
-            "label": "Inverse ETF short-volume resonance (Short Z20 ≥ +0.5)",
-            "kind": "sell_confirm",
-            "default": is_us,
-            "note": "做空放量共振：昨日反向 ETF 名义成交占比 Z20 ≥ +0.5 确认卖出；保留买入侧逼空信号（Z20 ≥ +1.5）不否决",
-            "available_from": "2006-08-10",
-        },
-    ]
-    if market in ("spy", "qqq"):
+    extra: list[dict[str, Any]] = []
+    if market == "ssec":
+        extra.append(
+            {
+                "key": "ssec_gap_veto",
+                "label": "A-share open gap > +1.0%",
+                "kind": "veto",
+                "default": True,
+                "note": "A 股次日高开超过 +1.0% 时否决追高（被砍样本 5 日均值 -0.55%）",
+                "available_from": first_day,
+            }
+        )
+    else:
         extra.extend(
             [
                 {
-                    "key": f"{market}_below_ma20",
-                    "label": f"{instrument} trend filter — Below 20-day MA (pre-open)",
+                    "key": "tnx_surge_veto",
+                    "label": "US 10Y Treasury pre-open guard (5d ≥ +15bp)",
                     "kind": "veto",
-                    "default": True,
-                    "note": f"veto signal when {instrument} prior close is below its 20-session moving average",
+                    "required": True,
+                    "note": "基本必选因子：开盘前 10Y 美债收益率 5 日急升 ≥ +15bp 时否决买入（被砍样本胜率仅 35.7%）",
                     "available_from": first_day,
                 },
+                {
+                    "key": "oil_surge_veto",
+                    "label": "Crude oil surge (USO 20d ≥ +12%)",
+                    "kind": "veto",
+                    "default": True,
+                    "note": "开盘前 WTI 原油 USO 20 日大涨 ≥ +12%（能源通胀冲击）时否决买入",
+                    "available_from": "2006-05-10",
+                },
+                {
+                    "key": "skew_tail_veto",
+                    "label": "Options tail-risk guard (^SKEW ≥ 145)",
+                    "kind": "veto",
+                    "default": True,
+                    "note": "开盘前 Cboe SKEW ≥ 145（机构重度买远端暴跌 Put 保护）时否决买入",
+                    "available_from": first_day,
+                },
+                {
+                    "key": "short_vol_resonance",
+                    "label": "Inverse ETF short-volume surge (Short Z20 ≥ +1.0)",
+                    "kind": "sell_confirm",
+                    "default": True,
+                    "note": "做空放量共振：昨日反向 ETF 名义成交占比 Z20 ≥ +1.0 确认卖出；保留买入侧逼空信号（Z20 ≥ +1.5）不否决",
+                    "available_from": "2006-08-10",
+                },
+            ]
+        )
+        if market in ("spy", "qqq"):
+            gap_pct_txt = "+2.0%" if market == "qqq" else "+1.5%"
+            extra.append(
                 {
                     "key": f"{market}_gap_veto",
-                    "label": f"{instrument} open gap > +1.5%",
+                    "label": f"{instrument} open gap > {gap_pct_txt}",
                     "kind": "veto",
                     "default": True,
-                    "note": f"veto entry when {instrument} opens more than 1.5% above prior close",
+                    "note": f"开盘跳空防追高：当日开盘较前收盘高开超过 {gap_pct_txt} 时否决买入",
                     "available_from": first_day,
-                },
-            ]
-        )
-    elif market == "ssec":
-        extra.extend(
-            [
-                {
-                    "key": "ssec_below_ma20",
-                    "label": "A-share trend filter — Below 20-day MA",
-                    "kind": "veto",
-                    "note": "上证综指收盘低于 20 日均线时否决买入（本土趋势过滤）",
-                    "available_from": first_day,
-                },
-                {
-                    "key": "ssec_gap_veto",
-                    "label": "A-share open gap > +1.0%",
-                    "kind": "veto",
-                    "note": "A 股次日高开超过 +1.0% 时否决追高",
-                    "available_from": first_day,
-                },
-                {
-                    "key": "ssec_oversold_boost",
-                    "label": "A-share 5-day pullback < -3%",
-                    "kind": "boost",
-                    "note": "上证综指 5 日跌幅超 3% 时补一个超跌反弹信号",
-                    "available_from": first_day,
-                },
-            ]
-        )
+                }
+            )
 
     cleaned: list[dict[str, Any]] = []
-    for item in [*base, *news_contexts, *extra]:
+    for item in [*base, *extra]:
         out: dict[str, Any] = {"key": item["key"]}
         for field in ("label", "kind", "group", "group_label", "note", "available_from"):
             if item.get(field):

@@ -185,30 +185,6 @@ def _cross_factors_as_of(
             )
 
     if market in ("ndx", "spy", "qqq"):
-        shy = get_series(root, "SHY")
-        if shy and shy.bars:
-            idx = _bar_index_lt(shy.bars, sig_day)
-            if idx >= 0:
-                c0 = float(shy.bars[idx].close)
-                p20 = _pct(c0, float(shy.bars[idx - 20].close)) if idx >= 20 else None
-                items.append(
-                    {
-                        "symbol": "SHY",
-                        "label": "1–3Y 短债 · 加息/降息定价（开盘前）",
-                        "date": shy.bars[idx].date.isoformat(),
-                        "close": round(c0, 2),
-                        "metric": f"20d {p20:+.2f}%" if p20 is not None else "—",
-                        "tone": "bear" if (p20 is not None and p20 <= -0.5) else "bull" if (p20 is not None and p20 >= 0.5) else "neutral",
-                        "note": (
-                            "20日跌 ≥ 0.5%（加息/紧缩定价否决）"
-                            if (p20 is not None and p20 <= -0.5)
-                            else "20日涨 ≥ 0.5%（降息/宽松定价催化）"
-                            if (p20 is not None and p20 >= 0.5)
-                            else "政策利率预期平稳"
-                        ),
-                    }
-                )
-
         uso = get_series(root, "USO")
         if uso and uso.bars:
             idx = _bar_index_lt(uso.bars, sig_day)
@@ -224,24 +200,6 @@ def _cross_factors_as_of(
                         "metric": f"20d {p20:+.2f}%" if p20 is not None else "—",
                         "tone": "bear" if (p20 is not None and p20 >= 12.0) else "neutral",
                         "note": "20日大涨 ≥ +12%（油价通胀冲击否决）" if (p20 is not None and p20 >= 12.0) else "油价波动处于常规区间",
-                    }
-                )
-
-        gold = get_series(root, "GC=F")
-        if gold and gold.bars:
-            idx = _bar_index_lt(gold.bars, sig_day)
-            if idx >= 0:
-                c0 = float(gold.bars[idx].close)
-                p20 = _pct(c0, float(gold.bars[idx - 20].close)) if idx >= 20 else None
-                items.append(
-                    {
-                        "symbol": "GC=F",
-                        "label": "黄金期货 · GC=F（开盘前）",
-                        "date": gold.bars[idx].date.isoformat(),
-                        "close": round(c0, 2),
-                        "metric": f"20d {p20:+.2f}%" if p20 is not None else "—",
-                        "tone": "bear" if (p20 is not None and p20 >= 8.0) else "neutral",
-                        "note": "20日大涨 ≥ +8%（避险/通胀压力否决）" if (p20 is not None and p20 >= 8.0) else "贵金属波动温和",
                     }
                 )
 
@@ -274,9 +232,9 @@ def _cross_factors_as_of(
         if ref_z is not None and ref_z >= 1.5:
             short_tone = "bull" if is_buy_signal else "bear"
             short_note = "做空拥挤 Z20 ≥ +1.5：买入侧为逼空燃料（保留不否决），卖出侧为放量激增共振"
-        elif ref_z is not None and ref_z >= 0.5:
+        elif ref_z is not None and ref_z >= 1.0:
             short_tone = "bear"
-            short_note = "昨日反向 ETF 做空放量 Z20 ≥ +0.5 → 触发卖出放量共振确认"
+            short_note = "昨日反向 ETF 做空放量 Z20 ≥ +1.0 → 触发卖出放量共振确认"
         else:
             short_tone = "neutral"
             short_note = "昨日反向 ETF 名义做空成交占比处于常规区间"
@@ -323,45 +281,6 @@ def _cross_factors_as_of(
                 }
             )
 
-    if market in ("spy", "qqq"):
-        etf_sym = "SPY" if market == "spy" else "QQQ"
-        etf = get_series(root, etf_sym)
-        if etf and etf.bars:
-            idx = _bar_index_lt(etf.bars, sig_day)
-            if idx >= 19:
-                c0 = float(etf.bars[idx].close)
-                ma20 = sum(float(b.close) for b in etf.bars[idx - 19 : idx + 1]) / 20.0
-                diff_ma = _pct(c0, ma20)
-                items.append(
-                    {
-                        "symbol": f"{etf_sym}·MA20",
-                        "label": f"{etf_sym} 20日均线位置（开盘前）",
-                        "date": etf.bars[idx].date.isoformat(),
-                        "close": round(ma20, 2),
-                        "metric": f"偏离 {diff_ma:+.2f}%" if diff_ma is not None else "—",
-                        "tone": "bull" if (diff_ma or 0) >= 0 else "bear",
-                        "note": "前收盘站上 20 日均线" if (diff_ma or 0) >= 0 else "前收盘跌破 20 日均线（可选趋势否决）",
-                    }
-                )
-    elif market == "ssec":
-        ssec = get_series(root, "000001.SS")
-        if ssec and ssec.bars:
-            idx = _bar_index_le(ssec.bars, mkt_day)
-            if idx >= 19:
-                c0 = float(ssec.bars[idx].close)
-                ma20 = sum(float(b.close) for b in ssec.bars[idx - 19 : idx + 1]) / 20.0
-                diff_ma = _pct(c0, ma20)
-                items.append(
-                    {
-                        "symbol": "SSEC·MA20",
-                        "label": "上证 20日均线位置",
-                        "date": ssec.bars[idx].date.isoformat(),
-                        "close": round(ma20, 2),
-                        "metric": f"偏离 {diff_ma:+.2f}%" if diff_ma is not None else "—",
-                        "tone": "bull" if (diff_ma or 0) >= 0 else "bear",
-                        "note": "站上 20 日均线" if (diff_ma or 0) >= 0 else "低于 20 日均线（可选趋势否决）",
-                    }
-                )
     return items
 
 
@@ -383,8 +302,8 @@ def _calendar_as_of(root: Path, sig_day: date) -> list[dict[str, Any]]:
             status = "买入触发窗口 (3-7d)"
             active_kind = "trigger"
         elif dist == 0 and key == "fomc":
-            status = "决议日否决窗口"
-            active_kind = "veto"
+            status = "FOMC 决议日（观察）"
+            active_kind = ""
         out.append(
             {
                 "key": key,

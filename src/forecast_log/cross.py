@@ -40,13 +40,12 @@ QUANTILE = 0.90
 SELL_QUANTILE = 0.10
 MIN_HISTORY = 252
 TNX_SURGE_5D_BP = 0.15       # 10Y 美债 5 日急升 >= +15bp（长端国债冲击，必选否决）
-SHY_HIKE_20D_RET = -0.005    # 1-3Y 短债 SHY 20 日跌 <= -0.5%（约 +25bp 加息/紧缩定价，否决）
-SHY_CUT_20D_RET = 0.005      # 1-3Y 短债 SHY 20 日涨 >= +0.5%（约 -25bp 降息/宽松定价，补多）
 OIL_SURGE_20D_RET = 0.12     # 原油 USO 20 日大涨 >= +12%（能源通胀冲击，否决）
-GOLD_SURGE_20D_RET = 0.08    # 黄金 GC=F 20 日大涨 >= +8%（贵金属避险/通胀压力，否决）
 SKEW_TAIL_THRESHOLD = 145.0  # Cboe SKEW >= 145（机构重度买远端暴跌 Put 保护，买入否决）
-SHORT_RESONANCE_Z20 = 0.5    # 反向 ETF 名义做空成交占比 Z20 >= +0.5（卖出放量共振确认）
+SHORT_RESONANCE_Z20 = 1.0    # 反向 ETF 名义做空成交占比 Z20 >= +1.0（卖出放量共振确认）
 SHORT_SQUEEZE_Z20 = 1.5      # 反向 ETF 名义做空成交占比 Z20 >= +1.5（买入逼空燃料，保留不否决）
+SPY_GAP_VETO_RET = 0.015     # SPY 当日高开 > +1.5% 否决追高
+QQQ_GAP_VETO_RET = 0.020     # QQQ 当日高开 > +2.0% 否决追高（匹配纳指更高日波动率）
 
 # fetch 用：这五个因子背后的行情，以及备用（广度、黄金、利率、原油、大宗商品、反向做空 ETF 与期权偏度）
 CROSS_SYMBOLS = (
@@ -384,6 +383,7 @@ CONTEXTS: list[dict] = [
         "key": "cal_cpi",
         "label": "CPI window (3 days before)",
         "kind": "trigger",
+        "default": True,
         "note": "score at or above the median within 3 days of a CPI release",
         "available_from": "2011-01-01",
     },
@@ -391,39 +391,9 @@ CONTEXTS: list[dict] = [
         "key": "cal_nfp",
         "label": "NFP window (3-7 days before)",
         "kind": "trigger",
+        "default": True,
         "note": "score at or above the median 3-7 days before payrolls",
         "available_from": "2011-01-01",
-    },
-    {
-        "key": "fomc_day",
-        "label": "FOMC decision day",
-        "kind": "veto",
-        "note": "no signal on the day the Fed decides",
-        "available_from": "2011-01-01",
-    },
-    {
-        "key": "news_bearish",
-        "label": "News score — DeepSeek",
-        "kind": "veto",
-        "note": "one LLM read per day; a strong bearish surprise removes that day's signal (deepseek-chat)",
-        "available_from": "2002-01-01",
-        "group": "news",
-        "group_label": "News source",
-    },
-    {
-        "key": "news_bullish",
-        "label": "News score — Strong bullish surprise",
-        "kind": "boost",
-        "note": "LLM reads a strong bullish surprise; adds a signal when price triggers did not fire",
-        "available_from": "2002-01-01",
-    },
-    {
-        "key": "riskoff_hits",
-        "label": "Keyword scan — Risk-off headlines (≥ 2)",
-        "kind": "veto",
-        "threshold": 2,
-        "note": "regex scan hits 2 or more risk-off concepts in daily headlines",
-        "available_from": "2002-01-01",
     },
 ]
 
@@ -546,8 +516,15 @@ def calls(root: Path, series: Series, target: Series | None = None) -> list[Call
         offset = int(np.argmax(window))
         peak[i] = window[offset]
         peak_at[i] = dates[i + offset]
-    tnx_pre = _aligned(np.array([np.datetime64(d) for d in dates]), load_series(root, "^TNX"), strict_before=True)
+    dates_np = np.array([np.datetime64(d) for d in dates])
+    tnx_pre = _aligned(dates_np, load_series(root, "^TNX"), strict_before=True)
     tnx_d5 = _leg(tnx_pre, "diff5")
+    short_days, _short_ratios, short_z20_hist = short_positioning_history(root, mode="us")
+    short_z20_pre = (
+        _align_dated_array(dates_np, short_days, short_z20_hist, strict_before=True)
+        if short_days
+        else np.full(n, np.nan)
+    )
     out = []
     for i in range(n):
         if np.isnan(scores[i]) or i < MIN_HISTORY:
@@ -559,7 +536,6 @@ def calls(root: Path, series: Series, target: Series | None = None) -> list[Call
         threshold = float(np.quantile(history, QUANTILE))
         sell_threshold = float(np.quantile(history, SELL_QUANTILE))
         middle = float(np.quantile(history, 0.50))
-        # ---- 逐列标签：新闻严格取前一个交易日（T-1），确保开盘前已知
         news_day = dates[i - 1] if i > 0 else dates[i]
         label = news.get(news_day) or {}
         bearish = int(label.get("surprise") == "strong" and label.get("direction") == "bearish")
@@ -576,11 +552,12 @@ def calls(root: Path, series: Series, target: Series | None = None) -> list[Call
         sell_composite_flag = int(scores[i] <= sell_threshold)
         tnx_surge = int(np.isfinite(tnx_d5[i]) and tnx_d5[i] >= TNX_SURGE_5D_BP)
 
-        price_only = int(bool(composite_flag or cal_cpi or cal_nfp) and not fomc_day and not tnx_surge)
-        # 默认买入组合 = 复合分数(≥90%) + 日历触发 − FOMC 当天 − 10Y美债5日急升(≥+15bp) − 强利空意外
-        flag = int(bool(price_only) and not bearish)
-        # 默认卖出组合 = 复合分数(≤10%) − FOMC 当天 − 强利多意外
-        sell_flag = int(bool(sell_composite_flag) and not fomc_day and not bullish)
+        # 精简核心基线：复合分数(≥90%) + CPI/NFP 窗口 − 10Y美债5日急升(≥+15bp)
+        price_only = int(bool(composite_flag or cal_cpi or cal_nfp) and not tnx_surge)
+        flag = price_only
+        # 默认卖出组合 = 复合分数(≤10%) + 反向 ETF 做空放量共振(Z20 ≥ +1.0)
+        short_ok = (not short_days) or (np.isfinite(short_z20_pre[i]) and short_z20_pre[i] >= SHORT_RESONANCE_Z20)
+        sell_flag = int(bool(sell_composite_flag) and short_ok)
         resolved = np.isfinite(peak[i]) and np.isfinite(entry[i])
         outcome = int(close5[i] > base_close[i]) if resolved else None
         out.append(
@@ -752,16 +729,13 @@ def document(
     sell_summary = tally_sell(resolved)
     _, news_provenance = _news_labels(root)
     news_provenance["vetoed_signals"] = sum(row.news_veto for row in resolved)
-    # 新闻提供商列（如 Qwen）按严格开盘前口径对齐前一日新闻
     row_dates = [row.date for row in rows]
-    prev_row_dates = [row_dates[i - 1] if i > 0 else row_dates[i] for i in range(len(row_dates))]
-    news_columns, news_contexts = _news_providers(root, prev_row_dates)
 
-    # 宏观独立上下文（严格开盘前、彼此正交）：
-    # - 10Y 长端国债冲击必选否决（^TNX 5d）
-    # - 1-3Y 短端利率加息/降息定价（SHY 20d，与 10Y 长端错开）
-    # - 原油能源冲击（USO 20d）
-    # - 黄金贵金属避险/通胀冲击（GC=F 20d，与原油正交）
+    # 经全量因子统计体检保留的正交有效上下文（砍除无效与反向误杀开关）：
+    # - 10Y 长端国债冲击必选否决（^TNX 5d ≥ +15bp，被否决样本胜率仅 35.7%）
+    # - 原油能源通胀冲击否决（USO 20d ≥ +12%）
+    # - Cboe SKEW 尾部期权偏度否决（^SKEW ≥ 145）
+    # - 反向 ETF 做空放量共振（Short Z20 ≥ +1.0 确认卖出，Z20 ≥ +1.5 保留买入逼空不否决）
     extra_columns: dict[str, list[int]] = {}
     extra_contexts: list[dict] = []
     if rows:
@@ -771,33 +745,13 @@ def document(
         row_dates_np = np.array([np.datetime64(d) for d in row_dates])
         tnx_pre = _aligned(row_dates_np, load_series(root, "^TNX"), strict_before=True)
         tnx_d5 = _leg(tnx_pre, "diff5")
-        scores_arr = np.array([row.score for row in rows], dtype=float)
         tnx_surge_veto = [int(np.isfinite(d5) and d5 >= TNX_SURGE_5D_BP) for d5 in tnx_d5]
-
-        rate_hike_veto = [0] * len(rows)
-        rate_cut_boost = [0] * len(rows)
-        if has_series(root, "SHY"):
-            shy_pre = _aligned(row_dates_np, load_series(root, "SHY"), strict_before=True)
-            shy_r20 = _leg(shy_pre, "ret20")
-            for idx in range(len(rows)):
-                r20 = shy_r20[idx]
-                if np.isfinite(r20):
-                    if r20 <= SHY_HIKE_20D_RET:
-                        rate_hike_veto[idx] = 1
-                    if r20 >= SHY_CUT_20D_RET and scores_arr[idx] >= float(np.median(scores_arr[: idx + 1])):
-                        rate_cut_boost[idx] = 1
 
         oil_surge_veto = [0] * len(rows)
         if has_series(root, "USO"):
             uso_pre = _aligned(row_dates_np, load_series(root, "USO"), strict_before=True)
             uso_r20 = _leg(uso_pre, "ret20")
             oil_surge_veto = [int(np.isfinite(v) and v >= OIL_SURGE_20D_RET) for v in uso_r20]
-
-        commodity_surge_veto = [0] * len(rows)
-        if has_series(root, "GC=F"):
-            gc_pre = _aligned(row_dates_np, load_series(root, "GC=F"), strict_before=True)
-            gc_r20 = _leg(gc_pre, "ret20")
-            commodity_surge_veto = [int(np.isfinite(v) and v >= GOLD_SURGE_20D_RET) for v in gc_r20]
 
         skew_tail_veto = [0] * len(rows)
         if has_series(root, "^SKEW"):
@@ -816,10 +770,7 @@ def document(
                         short_vol_resonance[idx] = 1
 
         extra_columns["tnx_surge_veto"] = tnx_surge_veto
-        extra_columns["rate_hike_veto"] = rate_hike_veto
-        extra_columns["rate_cut_boost"] = rate_cut_boost
         extra_columns["oil_surge_veto"] = oil_surge_veto
-        extra_columns["commodity_surge_veto"] = commodity_surge_veto
         extra_columns["skew_tail_veto"] = skew_tail_veto
         extra_columns["short_vol_resonance"] = short_vol_resonance
         extra_contexts.extend(
@@ -829,23 +780,7 @@ def document(
                     "label": "US 10Y Treasury pre-open guard (5d ≥ +15bp)",
                     "kind": "veto",
                     "required": True,
-                    "note": "基本必选因子：开盘前 10Y 美债收益率 5 日急升 ≥ +15bp 时否决买入（规避长端国债冲击）",
-                    "available_from": first_day,
-                },
-                {
-                    "key": "rate_hike_veto",
-                    "label": "Fed rate hike pricing (1–3Y SHY 20d ≤ -0.5%)",
-                    "kind": "veto",
-                    "default": True,
-                    "note": "开盘前 1–3Y 短债 SHY 20 日下跌 ≥ 0.5%（约 +25bp 加息定价）时否决买入",
-                    "available_from": first_day,
-                },
-                {
-                    "key": "rate_cut_boost",
-                    "label": "Fed rate cut pricing (1–3Y SHY 20d ≥ +0.5%)",
-                    "kind": "boost",
-                    "default": True,
-                    "note": "开盘前 1–3Y 短债 SHY 20 日上涨 ≥ 0.5%（约 -25bp 降息定价）且复合分 ≥ 中位时补多",
+                    "note": "基本必选因子：开盘前 10Y 美债收益率 5 日急升 ≥ +15bp 时否决买入（被砍样本胜率仅 35.7%）",
                     "available_from": first_day,
                 },
                 {
@@ -857,14 +792,6 @@ def document(
                     "available_from": "2006-05-10",
                 },
                 {
-                    "key": "commodity_surge_veto",
-                    "label": "Gold / safe-haven surge (GC=F 20d ≥ +8%)",
-                    "kind": "veto",
-                    "default": True,
-                    "note": "开盘前黄金期货 GC=F 20 日大涨 ≥ +8%（贵金属避险/通胀压力，与原油正交）时否决买入",
-                    "available_from": first_day,
-                },
-                {
                     "key": "skew_tail_veto",
                     "label": "Options tail-risk guard (^SKEW ≥ 145)",
                     "kind": "veto",
@@ -874,10 +801,10 @@ def document(
                 },
                 {
                     "key": "short_vol_resonance",
-                    "label": "Inverse ETF short-volume resonance (Short Z20 ≥ +0.5)",
+                    "label": "Inverse ETF short-volume surge (Short Z20 ≥ +1.0)",
                     "kind": "sell_confirm",
                     "default": True,
-                    "note": "做空放量共振：昨日反向 ETF 名义成交占比 Z20 ≥ +0.5 确认卖出；保留买入侧逼空信号（Z20 ≥ +1.5）不否决",
+                    "note": "做空放量共振：昨日反向 ETF 名义成交占比 Z20 ≥ +1.0 确认卖出；保留买入侧逼空信号（Z20 ≥ +1.5）不否决",
                     "available_from": "2006-08-10",
                 },
             ]
@@ -886,43 +813,28 @@ def document(
     if target is not None:
         closes_arr = np.array([row.close for row in rows], dtype=float)
         opens_arr = np.array([np.nan if row.open is None else float(row.open) for row in rows], dtype=float)
-        below_ma20: list[int] = []
+        prefix = label.lower()
+        gap_thr = QQQ_GAP_VETO_RET if prefix == "qqq" else SPY_GAP_VETO_RET
+        gap_pct_txt = "+2.0%" if prefix == "qqq" else "+1.5%"
         gap_veto: list[int] = []
-        for idx, row in enumerate(rows):
-            # 严格开盘前：用截至 T-1 的 20 根收盘判断趋势
-            if idx >= 20 and np.all(np.isfinite(closes_arr[idx - 20 : idx])):
-                ma20 = float(np.mean(closes_arr[idx - 20 : idx]))
-                below_ma20.append(int(closes_arr[idx - 1] < ma20))
-            else:
-                below_ma20.append(0)
-            # 开盘跳空过滤：当日开盘价较前一日收盘高开 > +1.5%
+        for idx in range(len(rows)):
             if idx > 0 and np.isfinite(opens_arr[idx]) and np.isfinite(closes_arr[idx - 1]) and closes_arr[idx - 1] > 0:
-                gap_veto.append(int((opens_arr[idx] / closes_arr[idx - 1] - 1.0) > 0.015))
+                gap_veto.append(int((opens_arr[idx] / closes_arr[idx - 1] - 1.0) > gap_thr))
             else:
                 gap_veto.append(0)
 
-        prefix = label.lower()
-        extra_columns[f"{prefix}_below_ma20"] = below_ma20
         extra_columns[f"{prefix}_gap_veto"] = gap_veto
         first_day = rows[0].date if rows else None
-        extra_contexts.extend([
-            {
-                "key": f"{prefix}_below_ma20",
-                "label": f"{label} trend filter — Below 20-day MA (pre-open)",
-                "kind": "veto",
-                "default": True,
-                "note": f"veto signal when {label} prior close is below its 20-session moving average",
-                "available_from": first_day,
-            },
+        extra_contexts.append(
             {
                 "key": f"{prefix}_gap_veto",
-                "label": f"{label} open gap > +1.5%",
+                "label": f"{label} open gap > {gap_pct_txt}",
                 "kind": "veto",
                 "default": True,
-                "note": f"veto entry when {label} opens more than 1.5% above prior close",
+                "note": f"开盘跳空防追高：当日开盘较前收盘高开超过 {gap_pct_txt} 时否决买入",
                 "available_from": first_day,
-            },
-        ])
+            }
+        )
 
     return {
         "instrument": label,
@@ -938,16 +850,16 @@ def document(
                 "Factor 3 — dollar index weaker over 20 sessions (pre-open prior close)",
                 "Factor 4 — credit HYG/TLT stronger over 20 sessions (pre-open prior close)",
                 "Factor 5 — VIX above its one-year median (pre-open prior close)",
-                "Add: within 3 days before CPI, or 3-7 days before NFP, with the average at or above the median (calendar pulled by the LLM)",
-                "Remove: no point on the FOMC decision day",
-                "Remove: LLM reads a strong bearish surprise in prior day's news (pre-open news veto)",
+                "Add: within 3 days before CPI, or 3-7 days before NFP, with score ≥ median",
+                "Guard: veto BUY on 10Y yield 5d ≥ +15bp, USO 20d ≥ +12%, ^SKEW ≥ 145, or excessive open gap",
+                "Sell resonance: confirm SELL only when inverse ETF short notional Z20 ≥ +1.0 (keep short-squeeze BUYs un-vetoed)",
             ],
             "rule": (
                 f"Average the five strictly pre-open standardised factors (using only closed sessions strictly before day T); "
                 f"mark a BUY above the {int(QUANTILE * 100)}th percentile of expanding history, or within 3 days before CPI / "
-                "3-7 days before NFP with score ≥ median; no signal on FOMC decision day; and prior-day strong bearish news vetoes BUY. "
-                "Because every factor is known before day T opens, entry and basis equal day T's open, compared against the 3rd-session "
-                f"(T+2) and {HORIZON}th-session (T+4) closes."
+                "3-7 days before NFP with score ≥ median, guarded by 10Y rate-shock, oil-shock, ^SKEW tail-risk, and open-gap vetoes. "
+                "Mark a SELL below the 10th percentile when confirmed by prior-day inverse ETF short-volume surge (Z20 ≥ +1.0). "
+                "Entry and basis equal day T's open, compared against the 3rd-session (T+2) and 5th-session (T+4) closes."
             ),
         },
         "fetched_at": series.fetched_at,
@@ -978,11 +890,6 @@ def document(
             "sell_composite": [row.sell_composite for row in rows],
             "cal_cpi": [row.cal_cpi for row in rows],
             "cal_nfp": [row.cal_nfp for row in rows],
-            "fomc_day": [row.fomc_day for row in rows],
-            "news_bearish": [row.news_bearish for row in rows],
-            "news_bullish": [row.news_bullish for row in rows],
-            "riskoff_hits": [row.riskoff_hits for row in rows],
-            **news_columns,
             **extra_columns,
         },
         "contexts": [
@@ -991,7 +898,6 @@ def document(
             else item
             for item in CONTEXTS
         ]
-        + news_contexts
         + extra_contexts,
         "news_veto": [row.news_veto for row in rows],
         "outcome": [row.outcome for row in rows],

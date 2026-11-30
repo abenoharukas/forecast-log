@@ -296,7 +296,7 @@ def _macro_calendar_reference(root: Path, today: date) -> dict:
     specs = (
         ("cpi", "CPI 通胀数据", "CPI 前 0–3 天且复合分 ≥ 中位触发买入增补"),
         ("nfp", "NFP 非农就业", "NFP 前 3–7 天且复合分 ≥ 中位触发买入增补"),
-        ("fomc", "FOMC 联储决议", "FOMC 决议当天否决所有买卖信号"),
+        ("fomc", "FOMC 联储决议", "FOMC 议息观察日（历史偏多漂移，不作硬否决）"),
     )
     items: list[dict] = []
     for key, label, rule_hint in specs:
@@ -313,8 +313,7 @@ def _macro_calendar_reference(root: Path, today: date) -> dict:
                 in_window = True
                 window_status = "触发窗口（NFP 前 3–7 天）"
             elif key == "fomc" and days_away == 0:
-                in_window = True
-                window_status = "否决窗口（FOMC 决议日）"
+                window_status = "FOMC 决议日（观察）"
             elif key == "fomc" and 1 <= days_away <= 3:
                 window_status = "临近决议（观望留意）"
         items.append(
@@ -489,7 +488,7 @@ def _short_positioning_reference(root: Path) -> dict[str, Any]:
         if z_val is not None and z_val >= 1.5:
             status = "做空拥挤（买入逼空燃料 / 卖出共振）"
             tone = "squeeze"
-        elif z_val is not None and z_val >= 0.5:
+        elif z_val is not None and z_val >= 1.0:
             status = "做空放量（确认卖出共振）"
             tone = "bear"
         else:

@@ -5,7 +5,7 @@
 //   sell_confirm → 卖出放量共振确认（仅作用于卖出信号确认；买入侧保留逼空信号不否决）
 // 统一页面共用这一份，按 marketKey 记忆每个市场的勾选与判断规则配置。
 (function () {
-  const DEFAULT_KEYS = ["composite", "cal_cpi", "cal_nfp", "fomc_day", "news_bearish", "tnx_surge_veto"];
+  const DEFAULT_KEYS = ["composite", "cal_cpi", "cal_nfp", "tnx_surge_veto"];
   const marketStates = new Map();
 
   let data = null;
@@ -100,15 +100,11 @@
     if (!baseSell) return sellFlags;
 
     const active = new Set(picked);
-    const useFomc = active.has("fomc_day") && Array.isArray(c.fomc_day);
-    const useBullVeto = active.has("news_bullish") && Array.isArray(c.news_bullish);
     const useShortResonance = active.has("short_vol_resonance") && Array.isArray(c.short_vol_resonance);
 
     for (let i = 0; i < data.time.length; i += 1) {
       if (buyFlags && buyFlags[i]) continue;
       let flag = baseSell[i] ? 1 : 0;
-      if (flag && useFomc && c.fomc_day[i]) flag = 0;
-      if (flag && useBullVeto && c.news_bullish[i]) flag = 0;
       if (flag && useShortResonance && Number(c.short_vol_resonance[i] || 0) < 1) flag = 0;
       sellFlags[i] = flag;
     }
@@ -555,36 +551,16 @@
           key: "short_vol_resonance",
           label: rawShort >= 2
             ? "反向 ETF 做空激增共振 (Short Z20 ≥ +1.5)"
-            : "反向 ETF 做空放量共振 (Short Z20 ≥ +0.5)",
+            : "反向 ETF 做空放量共振 (Short Z20 ≥ +1.0)",
           kind: "trigger",
           hit: hitShort,
           passed: hitShort,
           raw: rawShort,
         });
       }
-      if (active.has("fomc_day") && Array.isArray(c.fomc_day)) {
-        const isFomc = Boolean(c.fomc_day[index]);
-        checks.push({
-          key: "fomc_day",
-          label: "FOMC 决议日否决检查",
-          kind: "veto",
-          hit: isFomc,
-          passed: !isFomc,
-        });
-      }
-      if (active.has("news_bullish") && Array.isArray(c.news_bullish)) {
-        const isBull = Boolean(c.news_bullish[index]);
-        checks.push({
-          key: "news_bullish",
-          label: "强利多意外否决做空检查",
-          kind: "veto",
-          hit: isBull,
-          passed: !isBull,
-        });
-      }
       return {
         direction: "SELL",
-        ruleSummary: "复合因子 ≤ 10% 分位" + (useShortResonance ? " + 做空放量共振" : "") + " + 否决门控通过",
+        ruleSummary: "复合因子 ≤ 10% 分位" + (useShortResonance ? " + 做空放量共振 (Z20 ≥ +1.0)" : ""),
         checks,
       };
     }

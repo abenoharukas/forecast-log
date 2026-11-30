@@ -17,14 +17,12 @@ const CPI_WINDOW = 3;
 const NFP_LOW = 3;
 const NFP_HIGH = 7;
 const TNX_SURGE_5D_BP = 0.15;
-const TNX_DROP_5D_BP = -0.2;
-const SHY_HIKE_20D_RET = -0.005;
-const SHY_CUT_20D_RET = 0.005;
 const OIL_SURGE_20D_RET = 0.12;
-const GOLD_SURGE_20D_RET = 0.08;
 const SKEW_TAIL_THRESHOLD = 145.0;
-const SHORT_RESONANCE_Z20 = 0.5;
+const SHORT_RESONANCE_Z20 = 1.0;
 const SHORT_SQUEEZE_Z20 = 1.5;
+const SPY_GAP_VETO_RET = 0.015;
+const QQQ_GAP_VETO_RET = 0.02;
 
 const FACTORS = [
   ["^TNX", "diff20", -1.0],
@@ -38,10 +36,10 @@ const DEFAULT_US_CONTEXTS = [
   "composite",
   "cal_cpi",
   "cal_nfp",
-  "fomc_day",
-  "news_bearish",
-  "news_bullish",
-  "riskoff_hits",
+  "tnx_surge_veto",
+  "oil_surge_veto",
+  "skew_tail_veto",
+  "short_vol_resonance",
 ];
 
 const SIGNAL_WRITE_COLS = [
@@ -478,34 +476,19 @@ export function computeUsMarket({
   const calDists = calendarDistances(calendar, dates);
   const tnxPre = alignSeries(dates, tnxBars);
   const tnxD5 = factorLeg(tnxPre, "diff5");
-  const shyR20 = shyBars.length ? factorLeg(alignSeries(dates, shyBars), "ret20") : null;
   const usoR20 = usoBars.length ? factorLeg(alignSeries(dates, usoBars), "ret20") : null;
-  const goldR20 = goldBars.length ? factorLeg(alignSeries(dates, goldBars), "ret20") : null;
   const skewPre = skewBars.length ? alignSeries(dates, skewBars) : null;
+  const hasShortHistory = Boolean(shortZ20Pre && shortZ20Pre.some((v) => Number.isFinite(v)));
 
   const orderedKeys = [...(contextKeys && contextKeys.length ? contextKeys : DEFAULT_US_CONTEXTS)];
-  for (const k of [
-    "tnx_surge_veto",
-    "rate_hike_veto",
-    "rate_cut_boost",
-    "oil_surge_veto",
-    "commodity_surge_veto",
-    "skew_tail_veto",
-    "short_vol_resonance",
-  ]) {
+  for (const k of ["tnx_surge_veto", "oil_surge_veto", "skew_tail_veto", "short_vol_resonance"]) {
     if (!orderedKeys.includes(k)) orderedKeys.push(k);
   }
   const targetPrefix = targetBars ? market : null;
-  if (targetBars) {
-    if (!orderedKeys.includes(`${targetPrefix}_below_ma20`)) orderedKeys.push(`${targetPrefix}_below_ma20`);
-    if (!orderedKeys.includes(`${targetPrefix}_gap_veto`)) orderedKeys.push(`${targetPrefix}_gap_veto`);
+  if (targetBars && !orderedKeys.includes(`${targetPrefix}_gap_veto`)) {
+    orderedKeys.push(`${targetPrefix}_gap_veto`);
   }
   if (!orderedKeys.includes("sell_composite")) orderedKeys.push("sell_composite");
-
-  const slotOf = new Map(orderedKeys.map((k, idx) => [k, idx]));
-  const extraNewsKeys = orderedKeys.filter(
-    (k) => k.startsWith("news_") && k !== "news_bearish" && k !== "news_bullish",
-  );
 
   const sortedHistory = [];
   const rawRows = [];
@@ -527,62 +510,25 @@ export function computeUsMarket({
 
     let calCpi = 0;
     let calNfp = 0;
-    let fomcDay = 0;
     if (calDists) {
       const aboveMiddle = sc >= middle;
       calCpi = aboveMiddle && calDists.cpi[i] <= CPI_WINDOW ? 1 : 0;
       calNfp = aboveMiddle && calDists.nfp[i] >= NFP_LOW && calDists.nfp[i] <= NFP_HIGH ? 1 : 0;
-      fomcDay = calDists.fomc[i] === 0 ? 1 : 0;
-    }
-
-    const prev = existingByDate.get(day);
-    const recent = recentNewsLabels.get(newsDay);
-    let bearish = 0;
-    let bullish = 0;
-    if (prev) {
-      if (slotOf.has("news_bearish")) bearish = unpackSlot(prev.factors_packed, slotOf.get("news_bearish"));
-      if (slotOf.has("news_bullish")) bullish = unpackSlot(prev.factors_packed, slotOf.get("news_bullish"));
-    } else if (recent) {
-      bearish = recent.bearish;
-      bullish = recent.bullish;
-    }
-
-    let riskoffHits = 0;
-    if (riskoffByDate.has(newsDay)) {
-      riskoffHits = riskoffByDate.get(newsDay);
-    } else if (prev && slotOf.has("riskoff_hits")) {
-      riskoffHits = unpackSlot(prev.factors_packed, slotOf.get("riskoff_hits"));
-    }
-
-    const extraNewsVals = {};
-    for (const nk of extraNewsKeys) {
-      if (prev) {
-        extraNewsVals[nk] = unpackSlot(prev.factors_packed, slotOf.get(nk));
-      } else if (recent && nk.startsWith("news_qwen")) {
-        extraNewsVals[nk] = recent.qwenVeto;
-      } else {
-        extraNewsVals[nk] = 0;
-      }
     }
 
     const d5 = tnxD5[i];
     const tnxSurgeVeto = Number.isFinite(d5) && d5 >= TNX_SURGE_5D_BP ? 1 : 0;
-    const tnxDropBoost = Number.isFinite(d5) && d5 <= TNX_DROP_5D_BP && sc >= middle ? 1 : 0;
-    const r20Shy = shyR20 ? shyR20[i] : NaN;
-    const rateHikeVeto = Number.isFinite(r20Shy) && r20Shy <= SHY_HIKE_20D_RET ? 1 : 0;
-    const rateCutBoost = Number.isFinite(r20Shy) && r20Shy >= SHY_CUT_20D_RET && sc >= middle ? 1 : 0;
     const oilSurgeVeto = usoR20 && Number.isFinite(usoR20[i]) && usoR20[i] >= OIL_SURGE_20D_RET ? 1 : 0;
-    const commoditySurgeVeto = goldR20 && Number.isFinite(goldR20[i]) && goldR20[i] >= GOLD_SURGE_20D_RET ? 1 : 0;
     const skewTailVeto = skewPre && Number.isFinite(skewPre[i]) && skewPre[i] >= SKEW_TAIL_THRESHOLD ? 1 : 0;
     const sz20 = shortZ20Pre ? shortZ20Pre[i] : NaN;
     const shortVolResonance = Number.isFinite(sz20)
       ? (sz20 >= SHORT_SQUEEZE_Z20 ? 2 : sz20 >= SHORT_RESONANCE_Z20 ? 1 : 0)
       : 0;
 
-    const priceOnly = (compositeFlag || calCpi || calNfp) && !fomcDay && !tnxSurgeVeto ? 1 : 0;
-    const flag = priceOnly && !bearish ? 1 : 0;
-    const sellFlag = sellCompositeFlag && !fomcDay && !bullish ? 1 : 0;
-    const newsVeto = priceOnly && !flag ? 1 : 0;
+    const priceOnly = (compositeFlag || calCpi || calNfp) && !tnxSurgeVeto ? 1 : 0;
+    const flag = priceOnly;
+    const sellFlag = sellCompositeFlag && (!hasShortHistory || shortVolResonance >= 1) ? 1 : 0;
+    const newsVeto = 0;
 
     const resolved = Number.isFinite(peakArr[i]) && Number.isFinite(entryArr[i]);
     const rawEntry = resolved ? entryArr[i] : null;
@@ -617,46 +563,23 @@ export function computeUsMarket({
         sell_composite: sellCompositeFlag,
         cal_cpi: calCpi,
         cal_nfp: calNfp,
-        fomc_day: fomcDay,
-        news_bearish: bearish,
-        news_bullish: bullish,
-        riskoff_hits: riskoffHits,
         tnx_surge_veto: tnxSurgeVeto,
-        tnx_drop_boost: tnxDropBoost,
-        rate_hike_veto: rateHikeVeto,
-        rate_cut_boost: rateCutBoost,
         oil_surge_veto: oilSurgeVeto,
-        commodity_surge_veto: commoditySurgeVeto,
         skew_tail_veto: skewTailVeto,
         short_vol_resonance: shortVolResonance,
-        ...extraNewsVals,
       },
     });
   }
 
-  // ETF extra filters (strictly pre-open, exact match to cross.py)
+  // ETF open-gap anti-chase filter (SPY > +1.5%, QQQ > +2.0%, exact match to cross.py)
   if (targetBars) {
+    const gapThr = targetPrefix === "qqq" ? QQQ_GAP_VETO_RET : SPY_GAP_VETO_RET;
     for (let idx = 0; idx < rawRows.length; idx += 1) {
-      let belowMa20 = 0;
-      if (idx >= 20) {
-        let sum20 = 0;
-        let ok = true;
-        for (let k = idx - 20; k < idx; k += 1) {
-          const c = rawRows[k].rawClose;
-          if (!Number.isFinite(c)) {
-            ok = false;
-            break;
-          }
-          sum20 += c;
-        }
-        if (ok && rawRows[idx - 1].rawClose < sum20 / 20) belowMa20 = 1;
-      }
       let gapVeto = 0;
       const r = rawRows[idx];
       if (idx > 0 && Number.isFinite(r.rawOpen) && Number.isFinite(rawRows[idx - 1].rawClose) && rawRows[idx - 1].rawClose > 0) {
-        if (r.rawOpen / rawRows[idx - 1].rawClose - 1.0 > 0.015) gapVeto = 1;
+        if (r.rawOpen / rawRows[idx - 1].rawClose - 1.0 > gapThr) gapVeto = 1;
       }
-      r.comp[`${targetPrefix}_below_ma20`] = belowMa20;
       r.comp[`${targetPrefix}_gap_veto`] = gapVeto;
     }
   }
@@ -762,16 +685,8 @@ export function computeSsecMarket({ ndxResult, ssecBars, contextKeys, fetchedAt,
   const kept = [];
   for (let i = first; i < n; i += 1) kept.push(i);
 
-  const ndxCompKeys = Object.keys(ndxRaw[0].comp).filter((k) => k !== "tnx_drop_boost");
-  const orderedKeys = [...(contextKeys && contextKeys.length ? contextKeys : [])].filter(
-    (k) => k !== "tnx_drop_boost",
-  );
-  if (!orderedKeys.length) {
-    for (const k of ndxResult.orderedKeys) {
-      if (k !== "sell_composite" && k !== "tnx_drop_boost") orderedKeys.push(k);
-    }
-    orderedKeys.push("ssec_below_ma20", "ssec_gap_veto", "ssec_oversold_boost");
-  }
+  const ndxCompKeys = ["composite", "cal_cpi", "cal_nfp", "sell_composite"];
+  const orderedKeys = [...(contextKeys && contextKeys.length ? contextKeys : ["composite", "cal_cpi", "cal_nfp", "ssec_gap_veto"])];
   if (!orderedKeys.includes("sell_composite")) orderedKeys.push("sell_composite");
 
   const rows = [];
@@ -797,32 +712,11 @@ export function computeSsecMarket({ ndxResult, ssecBars, contextKeys, fetchedAt,
       for (const k of ndxCompKeys) compVals[k] = chosenComp[k] || 0;
     }
 
-    // Local A-share context filters (exact match to china.py lines 328-355)
-    let belowMa20 = 0;
-    if (i >= 19) {
-      let sum20 = 0;
-      let ok = true;
-      for (let k = i - 19; k <= i; k += 1) {
-        if (!Number.isFinite(closes[k])) {
-          ok = false;
-          break;
-        }
-        sum20 += closes[k];
-      }
-      if (ok && closes[i] < sum20 / 20) belowMa20 = 1;
-    }
     const gapVeto =
       i > 0 && Number.isFinite(opens[i]) && Number.isFinite(closes[i - 1]) && closes[i - 1] > 0 && opens[i] / closes[i - 1] - 1.0 > 0.01
         ? 1
         : 0;
-    const oversoldBoost =
-      i >= 5 && Number.isFinite(closes[i]) && Number.isFinite(closes[i - 5]) && closes[i - 5] > 0 && closes[i] / closes[i - 5] - 1.0 < -0.03
-        ? 1
-        : 0;
-
-    compVals.ssec_below_ma20 = belowMa20;
     compVals.ssec_gap_veto = gapVeto;
-    compVals.ssec_oversold_boost = oversoldBoost;
 
     const flagged = allFlagged.has(i) ? 1 : 0;
     const sellFlagged = allSellFlagged.has(i) ? 1 : 0;

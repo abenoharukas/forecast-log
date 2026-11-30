@@ -1619,7 +1619,7 @@ function buildShortPositioningFromMap(bySym) {
     if (zVal != null && zVal >= 1.5) {
       status = "做空拥挤（买入逼空燃料 / 卖出共振）";
       tone = "squeeze";
-    } else if (zVal != null && zVal >= 0.5) {
+    } else if (zVal != null && zVal >= 1.0) {
       status = "做空放量（确认卖出共振）";
       tone = "bear";
     }
@@ -1801,7 +1801,7 @@ async function macroCalendarSnapshot(env, url, todayStr) {
   const specs = [
     ["cpi", "CPI 通胀数据", "CPI 前 0–3 天且复合分 ≥ 中位触发买入增补"],
     ["nfp", "NFP 非农就业", "NFP 前 3–7 天且复合分 ≥ 中位触发买入增补"],
-    ["fomc", "FOMC 联储决议", "FOMC 决议当天否决所有买卖信号"],
+    ["fomc", "FOMC 联储决议", "FOMC 议息观察日（历史偏多漂移，不作硬否决）"],
   ];
   return {
     available: true,
@@ -1814,8 +1814,8 @@ async function macroCalendarSnapshot(env, url, todayStr) {
       if (daysAway != null) {
         if (key === "cpi" && daysAway >= 0 && daysAway <= 3) { inWindow = true; windowStatus = "触发窗口（临近 CPI）"; }
         else if (key === "nfp" && daysAway >= 3 && daysAway <= 7) { inWindow = true; windowStatus = "触发窗口（NFP 前 3–7 天）"; }
-        else if (key === "fomc" && daysAway === 0) { inWindow = true; windowStatus = "否决窗口（FOMC 决议日）"; }
-        else if (key === "fomc" && daysAway >= 1 && daysAway <= 3) { windowStatus = "临近决议（观望留意）"; }
+        else if (key === "fomc" && daysAway === 0) { windowStatus = "FOMC 决议日（观察）"; }
+        else if (key === "fomc" && daysAway >= 1 && daysAway <= 3) { windowStatus = "临近决议（观察）"; }
       }
       return { key, label, next_date: nextDate, days_away: daysAway, in_window: inWindow, window_status: windowStatus, rule_hint: ruleHint };
     }),
@@ -2136,20 +2136,6 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
       });
     }
     if (market === "ndx" || market === "spy" || market === "qqq") {
-      const shy = bySym.get("SHY") || [];
-      if (shy.length) {
-        const c0 = Number(shy[shy.length - 1].close);
-        const p20 = shy.length >= 21 ? pct(c0, Number(shy[shy.length - 21].close)) : null;
-        crossFactors.push({
-          symbol: "SHY",
-          label: "1–3Y 短债 · 加息/降息定价（开盘前）",
-          date: shy[shy.length - 1].date,
-          close: rnd(c0, 2),
-          metric: p20 != null ? `20d ${p20 >= 0 ? "+" : ""}${p20.toFixed(2)}%` : "—",
-          tone: p20 != null && p20 <= -0.5 ? "bear" : p20 != null && p20 >= 0.5 ? "bull" : "neutral",
-          note: p20 != null && p20 <= -0.5 ? "20日跌 ≥ 0.5%（加息/紧缩定价否决）" : p20 != null && p20 >= 0.5 ? "20日涨 ≥ 0.5%（降息/宽松定价催化）" : "政策利率预期平稳",
-        });
-      }
       const uso = bySym.get("USO") || [];
       if (uso.length) {
         const c0 = Number(uso[uso.length - 1].close);
@@ -2162,20 +2148,6 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
           metric: p20 != null ? `20d ${p20 >= 0 ? "+" : ""}${p20.toFixed(2)}%` : "—",
           tone: p20 != null && p20 >= 12.0 ? "bear" : "neutral",
           note: p20 != null && p20 >= 12.0 ? "20日大涨 ≥ +12%（油价通胀冲击否决）" : "油价波动处于常规区间",
-        });
-      }
-      const gold = bySym.get("GC=F") || [];
-      if (gold.length) {
-        const c0 = Number(gold[gold.length - 1].close);
-        const p20 = gold.length >= 21 ? pct(c0, Number(gold[gold.length - 21].close)) : null;
-        crossFactors.push({
-          symbol: "GC=F",
-          label: "黄金期货 · GC=F（开盘前）",
-          date: gold[gold.length - 1].date,
-          close: rnd(c0, 2),
-          metric: p20 != null ? `20d ${p20 >= 0 ? "+" : ""}${p20.toFixed(2)}%` : "—",
-          tone: p20 != null && p20 >= 8.0 ? "bear" : "neutral",
-          note: p20 != null && p20 >= 8.0 ? "20日大涨 ≥ +8%（避险/通胀压力否决）" : "贵金属波动温和",
         });
       }
     }
@@ -2208,9 +2180,9 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
       if (refZ != null && refZ >= 1.5) {
         shortTone = isBuySig ? "bull" : "bear";
         shortNote = "做空拥挤 Z20 ≥ +1.5：买入侧为逼空燃料（保留不否决），卖出侧为放量激增共振";
-      } else if (refZ != null && refZ >= 0.5) {
+      } else if (refZ != null && refZ >= 1.0) {
         shortTone = "bear";
-        shortNote = "昨日反向 ETF 做空放量 Z20 ≥ +0.5 → 触发卖出放量共振确认";
+        shortNote = "昨日反向 ETF 做空放量 Z20 ≥ +1.0 → 触发卖出放量共振确认";
       }
       crossFactors.push({
         symbol: shortSym,

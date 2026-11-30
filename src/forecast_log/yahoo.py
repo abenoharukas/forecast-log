@@ -157,14 +157,20 @@ def _read_chart(
     volumes = quote.get("volume") or [None] * len(stamps)
     rows = {}
     for stamp, close, open_, high, low, volume in zip(stamps, closes, opens, highs, lows, volumes):
-        if close is None:
+        if close is None or close <= 0:
             continue
+        o_val = None if (open_ is None or open_ <= 0) else round(float(open_), 4)
+        h_val = None if (high is None or high <= 0) else round(float(high), 4)
+        l_val = None if (low is None or low <= 0) else round(float(low), 4)
+        if h_val is not None and l_val is not None and l_val > h_val:
+            h_val, l_val = l_val, h_val
+        v_val = None if (volume is None or volume < 0) else int(volume)
         rows[datetime.fromtimestamp(int(stamp), zone).date()] = (
-            None if open_ is None else round(float(open_), 4),
-            None if high is None else round(float(high), 4),
-            None if low is None else round(float(low), 4),
+            o_val,
+            h_val,
+            l_val,
             round(float(close), 4),
-            None if volume is None else int(volume),
+            v_val,
         )
     return tz_name, rows
 

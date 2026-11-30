@@ -1,59 +1,73 @@
-"""同一套信号，换一个市场结算：预测上证综指。
+"""跨资产与本土护盘资金流合成信号：预测 A 股上证综指（`000001.SS`）自开盘起 5 日表现。
 
-信号**一个字都不改**：四个因子（10 年期收益率、美元、HYG/TLT、VIX）、扩张 z 分数、90 分位阈值、
-CPI / NFP / FOMC 三个日历窗口、新闻否决，全部用 `artifacts/cross.json` 里已经算好的那一份。
-换掉的只有两件事：
+严格开盘前 `T-1` 无未来函数口径（所有输入均在 A 股交易日 T 的 09:30 开盘前已正式收盘）：
 
-    入场  美股 D 日收盘 = 北京 D+1 日 04:00，A 股 09:30 开盘前就知道，
-          所以成交价 = D 之后**第一个 A 股交易日**的**开盘价**（不是收盘 —— 收盘那个价还买不到）
-    窗口  入场那天加上之后 4 根收盘，共 5 根，任何一根高于入场价算命中
+    1. 美股跨资产盘前信号（`composite` ≥ 90% 分位，或 `CPI` 0-3d / `NFP` 3-7d 窗口且 ≥ 中位）：
+       还原至真实已收盘美股日 `D_us < T`（北京时间凌晨 04:00/05:00 收盘）。
+    2. 国家队多宽基 ETF 护盘脉冲（`huijin_etf_buy`）：截至前一 A 股收盘日 `T-1`，四大核心宽基 ETF
+       （`510050.SS` 上证50、`510300.SS` 华泰柏瑞沪深300、`159919.SZ` 嘉实沪深300、`510500.SS` 南方中证500）
+       至少 3 只齐备且「单只成交额 ÷ 上证归一化成交额」的 20 日滚动对数 Z 分数均值 `mean(Z20) ≥ +1.5`。
+    3. 本土防追高否决（`ssec_gap_veto`）：T 日 09:30 高开超过 `+1.0%` 时否决买入。
+    4. 做空共振确认（`SELL`）：美股复合分数 ≤ 10% 分位，默认需美股反向 ETF 做空放量共振（`Short Z20 ≥ +1.0`）
+       确认（可选叠加人民币 20 日贬值通道 `CNY=X 20d > 0`），且当日未触发买点（国家队护盘日自动禁空）。
 
-这就是「同一条规则，能不能在中国市场用」，不是「给中国另造一套规则」。所以这里没有国债 ETF、
-没有人民币汇率、没有深证成指——那些是别的信号。
-
-现状（开盘成交口径）：
-
-    A 股      591 个信号，命中 81.2%，基率 80.3%，+0.9 个点
-    2015 起   475 个，命中 84.0%，基率 81.3%，+2.7 个点（标准误 ±2.1，仍在噪声里）
-
-对比同一条信号在纳斯达克 100 上：命中 86.0%、基率 83.4%、+2.6 个点。
-所以「同一套思路搬到 A 股」这件事，方向对但幅度约为三分之一，且不显著。
+    成交与结算：入场与比较基准统一为 `T` 日 09:30 开盘价（`Open[T]`），观察窗口 `T .. T+4` 共 5 个交易日收盘。
 """
 
 from __future__ import annotations
 
-import json
-
+from bisect import bisect_left
 from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
-from forecast_log.bars import Series, load_series
+from forecast_log.bars import Bar, Series, has_series, load_series
 
 HORIZON = 5
 HOLDOUT = "2015-01-01"
 TARGET = "000001.SS"
 TARGET_NAME = "Shanghai composite"
 
-# fetch 用：这个市场只有结算标的需要拉，信号全部来自美股那一份。
-CHINA_SYMBOLS = (TARGET,)
+NATIONAL_TEAM_ETFS: tuple[tuple[str, str], ...] = (
+    ("510300.SS", "沪深300ETF(沪)"),
+    ("510050.SS", "上证50ETF"),
+    ("510500.SS", "中证500ETF"),
+    ("159919.SZ", "沪深300ETF(深)"),
+)
+HUIJIN_MIN_ACTIVE_ETFS = 3
+HUIJIN_SHARE_Z20_THRESHOLD = 1.5
+SSEC_GAP_VETO_RET = 0.010
+
+# fetch / refresh 用：A 股结算指数 + 国家队四大宽基护盘 ETF + 夜盘中国资产与人民币汇率。
+CHINA_SYMBOLS = (
+    TARGET,
+    "510300.SS",
+    "510050.SS",
+    "510500.SS",
+    "159919.SZ",
+    "ASHR",
+    "FXI",
+    "CNY=X",
+)
 
 
 @dataclass(frozen=True)
 class Entry:
-    """一次「照着美股那个信号去买」的记录。"""
+    """一次 A 股 09:30 开盘入场记录（严格依据盘前已收盘的美股跨资产或 T-1 宽基护盘信号）。"""
 
-    date: str            # A 股入场那天（信号之后第一个 A 股交易日）
-    us_date: str         # 信号本身落在哪个美股交易日
-    entry: float         # 入场价 = 那天的开盘价（09:30），不是收盘
-    base_close: float | None  # 信号那天收盘，颜色的比较基准
-    close3: float | None      # 信号后第 3 天收盘
-    close5: float | None      # 信号后第 5 天收盘
-    hit3: int | None          # 第 3 天收盘高于基准（绿）；`outcome` 是第 5 天（绿 + 黄）
-    outcome: int | None  # 之后 5 个 A 股交易日里有没有一根收盘高于入场价
-    target: str | None   # 窗口末尾那天，用来对账
-    peak: float | None
+    date: str                 # A 股入场交易日 T
+    us_date: str              # 当日盘前最新已收盘的美股交易日 D_us（D_us < date）
+    entry: float              # 入场价 = T 日 09:30 开盘价
+    base_close: float | None  # 判定基准价 = T 日 09:30 开盘价
+    close3: float | None      # 入场起第 3 个 A 股交易日收盘（T+2）
+    close5: float | None      # 入场起第 5 个 A 股交易日收盘（T+4）
+    hit3: int | None          # T+2 收盘是否高于入场开盘价
+    outcome: int | None       # T+4 收盘是否高于入场开盘价
+    target: str | None        # 第 5 个交易日日期（T+4）
+    peak: float | None        # 5 日窗口（T..T+4）内最高收盘价
     peak_at: str | None
 
 
@@ -69,149 +83,550 @@ def _sessions(
     return dates, opens, highs, lows, closes, volumes
 
 
-def _mapped_entries(root: Path, flag_key: str) -> list[Entry]:
-    """将数据库里的 NDX 信号（买入 flag 或卖出 sell_flag）映射到次日 A 股交易日。"""
+def _norm_ssec_volume(vol: float | int | None) -> float | None:
+    """归一化 Yahoo 上证综指成交量量级（Yahoo 当日实时行偶发放大 10,000 倍为手/十股，历史行统一为十万股）。"""
+    if vol is None:
+        return None
+    v = float(vol)
+    if not np.isfinite(v) or v <= 0:
+        return None
+    return v / 10000.0 if v > 50_000_000.0 else v
+
+
+def national_team_etf_history(root: Path) -> dict[str, dict[str, Any]]:
+    """按日计算国家队四大宽基 ETF（510300/510050/510500/159919）相对大盘成交占比的 20 日滚动对数 Z 分数。
+
+    仅使用已正式收盘（`is_closed=True`）且 `volume > 0` 的日线：
+    - 单只宽基先各自做 20 日滚动 `log((close_etf * vol_etf) / (close_ssec * norm_vol_ssec))` Z 分数，消除新基金上市扩容跳变；
+    - 汇总当日有效宽基只数 `active_count`、篮子均值 `mean_z20`、最大 `max_z20` 与四大宽基合计成交额 `total_rmb_yi`（亿元）。
+    """
+    from forecast_log.db import get_series
+
+    ssec_series = get_series(root, TARGET)
+    if ssec_series is None or not ssec_series.bars:
+        return {}
+
+    ssec_denom: dict[str, float] = {}
+    for b in ssec_series.bars:
+        if not b.is_closed or b.close <= 0:
+            continue
+        nv = _norm_ssec_volume(b.volume)
+        if nv is not None and nv > 0:
+            ssec_denom[b.date.isoformat()] = float(b.close) * nv
+
+    if not ssec_denom:
+        return {}
+
+    per_etf_z: dict[str, dict[str, float]] = {}
+    per_etf_yi: dict[str, dict[str, float]] = {}
+    for sym, _label in NATIONAL_TEAM_ETFS:
+        ser = get_series(root, sym)
+        if ser is None or not ser.bars:
+            continue
+        pts: list[tuple[str, float]] = []
+        yi_map: dict[str, float] = {}
+        for b in ser.bars:
+            if not b.is_closed or b.close <= 0 or b.volume is None or b.volume <= 0:
+                continue
+            d_iso = b.date.isoformat()
+            dv = float(b.close) * float(b.volume)
+            yi_map[d_iso] = dv / 1e8
+            den = ssec_denom.get(d_iso)
+            if den and den > 0:
+                pts.append((d_iso, float(np.log(dv / den))))
+        per_etf_yi[sym] = yi_map
+        if len(pts) < 20:
+            continue
+        vals = np.array([p[1] for p in pts], dtype=float)
+        z_map: dict[str, float] = {}
+        for idx in range(19, len(pts)):
+            win = vals[idx - 19 : idx + 1]
+            std = float(np.std(win))
+            if std > 0:
+                z_map[pts[idx][0]] = (float(win[-1]) - float(np.mean(win))) / std
+        per_etf_z[sym] = z_map
+
+    out: dict[str, dict[str, Any]] = {}
+    for d_iso in sorted(ssec_denom):
+        z_items: list[tuple[str, float]] = []
+        total_yi = 0.0
+        yi_breakdown: dict[str, float] = {}
+        z_breakdown: dict[str, float] = {}
+        for sym, _label in NATIONAL_TEAM_ETFS:
+            if sym in per_etf_yi and d_iso in per_etf_yi[sym]:
+                yi_val = per_etf_yi[sym][d_iso]
+                total_yi += yi_val
+                yi_breakdown[sym] = round(yi_val, 2)
+            if sym in per_etf_z and d_iso in per_etf_z[sym]:
+                zv = per_etf_z[sym][d_iso]
+                z_items.append((sym, zv))
+                z_breakdown[sym] = round(zv, 2)
+        if not z_items and total_yi <= 0:
+            continue
+        mean_z = float(np.mean([v for _, v in z_items])) if z_items else None
+        max_z = float(np.max([v for _, v in z_items])) if z_items else None
+        top_sym = max(z_items, key=lambda kv: kv[1])[0] if z_items else None
+        active_cnt = len(z_items)
+        triggered = bool(
+            active_cnt >= HUIJIN_MIN_ACTIVE_ETFS
+            and mean_z is not None
+            and mean_z >= HUIJIN_SHARE_Z20_THRESHOLD
+        )
+        out[d_iso] = {
+            "date": d_iso,
+            "active_count": active_cnt,
+            "mean_z20": round(mean_z, 4) if mean_z is not None else None,
+            "max_z20": round(max_z, 4) if max_z is not None else None,
+            "top_symbol": top_sym,
+            "total_rmb_yi": round(total_yi, 2),
+            "etf_yi": yi_breakdown,
+            "etf_z20": z_breakdown,
+            "triggered": triggered,
+        }
+    return out
+
+
+def _cny_deprec_flags(root: Path, dates: list[str]) -> list[int]:
+    """严格盘前口径（`bar.date < A_day`）：判断美元兑人民币 `CNY=X` 20 日变化是否 > 0（人民币贬值通道）。"""
+    from forecast_log.db import get_series
+
+    ser = get_series(root, "CNY=X")
+    if ser is None or not ser.bars:
+        return [0] * len(dates)
+    closed = [b for b in ser.bars if b.is_closed and b.close > 0]
+    if len(closed) < 21:
+        return [0] * len(dates)
+    c_dates = [b.date.isoformat() for b in closed]
+    c_vals = [float(b.close) for b in closed]
+    out: list[int] = []
+    for day in dates:
+        idx = bisect_left(c_dates, day) - 1
+        if idx >= 20 and c_vals[idx - 20] > 0:
+            out.append(int(c_vals[idx] > c_vals[idx - 20]))
+        else:
+            out.append(0)
+    return out
+
+
+def _next_weekday(d: date) -> date:
+    nxt = d + timedelta(days=1)
+    while nxt.weekday() >= 5:
+        nxt += timedelta(days=1)
+    return nxt
+
+
+def _compute_tail_preopen_slot(root: Path, ndx_series: Series, virt_day: date) -> dict | None:
+    """毫秒级补算单个未开盘美股交易日的盘前信号（跳过 12.9 万条历史新闻扫描）。"""
+    from forecast_log import cross as cross_mod, events
+
+    virt_bar = Bar(date=virt_day, close=ndx_series.bars[-1].close, is_closed=False)
+    ext_series = Series(
+        symbol=ndx_series.symbol,
+        timezone=ndx_series.timezone,
+        fetched_at=ndx_series.fetched_at,
+        bars=(*ndx_series.bars, virt_bar),
+    )
+    scores = cross_mod.composite(root, ext_series)
+    last_score = float(scores[-1])
+    if np.isnan(last_score):
+        return None
+    valid_hist = scores[~np.isnan(scores)]
+    if valid_hist.size < cross_mod.MIN_HISTORY:
+        return None
+
+    threshold = float(np.quantile(valid_hist, cross_mod.QUANTILE))
+    sell_threshold = float(np.quantile(valid_hist, cross_mod.SELL_QUANTILE))
+    middle = float(np.quantile(valid_hist, 0.50))
+
+    cal = events.load(root)
+    if cal:
+        above_mid = last_score >= middle
+        lo_w, hi_w = cross_mod.NFP_WINDOW
+        cal_cpi = int(above_mid and events.days_to_next(cal["cpi"], virt_day) <= cross_mod.CPI_WINDOW)
+        cal_nfp = int(above_mid and lo_w <= events.days_to_next(cal["nfp"], virt_day) <= hi_w)
+    else:
+        cal_cpi = cal_nfp = 0
+
+    comp_flag = int(last_score >= threshold)
+    sell_comp_flag = int(last_score <= sell_threshold)
+
+    dates_np = np.array([np.datetime64(b.date) for b in ext_series.bars])
+    tnx_pre = cross_mod._aligned(dates_np, load_series(root, "^TNX"), strict_before=True)
+    tnx_d5 = cross_mod._leg(tnx_pre, "diff5")
+    tnx_surge = int(np.isfinite(tnx_d5[-1]) and tnx_d5[-1] >= cross_mod.TNX_SURGE_5D_BP)
+
+    short_days, _, short_z20_hist = cross_mod.short_positioning_history(root, mode="us")
+    short_res = 0
+    short_ok = True
+    if short_days:
+        z_arr = cross_mod._align_dated_array(dates_np[-1:], short_days, short_z20_hist, strict_before=True)
+        z_val = float(z_arr[0])
+        short_ok = bool(np.isfinite(z_val) and z_val >= cross_mod.SHORT_RESONANCE_Z20)
+        if np.isfinite(z_val):
+            if z_val >= cross_mod.SHORT_SQUEEZE_Z20:
+                short_res = 2
+            elif z_val >= cross_mod.SHORT_RESONANCE_Z20:
+                short_res = 1
+
+    flag = int(bool(comp_flag or cal_cpi or cal_nfp) and not tnx_surge)
+    sell_flag = int(bool(sell_comp_flag) and short_ok)
+    return {
+        "date": virt_day.isoformat(),
+        "score": round(last_score, 4),
+        "flag": flag,
+        "sell_flag": sell_flag,
+        "components": {
+            "composite": comp_flag,
+            "cal_cpi": cal_cpi,
+            "cal_nfp": cal_nfp,
+            "tnx_surge_veto": tnx_surge,
+            "sell_composite": sell_comp_flag,
+            "short_vol_resonance": short_res,
+        },
+    }
+
+
+def _us_close_signal_doc(root: Path) -> tuple[dict, list[str]]:
+    """将数据库里的 `ndx` 盘前信号还原到其真实依赖的美股收盘日 `D_us`。"""
     from forecast_log.artifacts_db import load_cross_market
 
-    signal_doc = load_cross_market(root, "ndx")
-    if signal_doc is None:
+    base_doc = load_cross_market(root, "ndx")
+    if base_doc is None:
         raise FileNotFoundError("数据库中缺少 ndx 信号，请先运行 forecast-log cross")
-    flags = signal_doc.get(flag_key) or []
-    if not flags:
-        return []
-    series = load_series(root, TARGET)
-    dates, opens, _highs, _lows, closes, _volumes = _sessions(series)
-    n = len(dates)
 
+    us_open_days: list[str] = list(base_doc["time"])
+    if not us_open_days:
+        return base_doc, []
+
+    closed_us: list[str] = []
+    ndx_series: Series | None = None
+    if has_series(root, "^NDX"):
+        ndx_series = load_series(root, "^NDX")
+        closed_us = [b.date.isoformat() for b in ndx_series.bars if b.is_closed]
+
+    close_days: list[str] = []
+    for idx, open_day in enumerate(us_open_days):
+        if closed_us:
+            pos = bisect_left(closed_us, open_day) - 1
+            if pos >= 0:
+                close_days.append(closed_us[pos])
+                continue
+        if idx > 0:
+            close_days.append(us_open_days[idx - 1])
+        else:
+            prev_dt = date.fromisoformat(open_day) - timedelta(days=1)
+            close_days.append(prev_dt.isoformat())
+
+    if ndx_series is not None and closed_us and closed_us[-1] > close_days[-1]:
+        try:
+            virt_day = _next_weekday(ndx_series.bars[-1].date)
+            if virt_day.isoformat() > us_open_days[-1]:
+                tail = _compute_tail_preopen_slot(root, ndx_series, virt_day)
+                if tail is not None:
+                    merged_components = {
+                        k: [*base_doc["components"][k], tail["components"].get(k, 0)]
+                        for k in base_doc["components"]
+                    }
+                    merged_doc = {
+                        **base_doc,
+                        "time": [*us_open_days, tail["date"]],
+                        "score": [*base_doc["score"], tail["score"]],
+                        "flag": [*base_doc["flag"], tail["flag"]],
+                        "sell_flag": [*(base_doc.get("sell_flag") or []), tail["sell_flag"]],
+                        "components": merged_components,
+                    }
+                    close_days.append(closed_us[-1])
+                    return merged_doc, close_days
+        except Exception:
+            pass
+
+    return base_doc, close_days
+
+
+def us_close_dates(root: Path) -> list[str]:
+    """返回每条美股盘前信号实际对应的美股已收盘交易日列表。"""
+    _, close_days = _us_close_signal_doc(root)
+    return close_days
+
+
+def _settlement_arrays(
+    opens: np.ndarray, closes: np.ndarray, dates: list[str]
+) -> tuple[np.ndarray, list[str | None], np.ndarray, np.ndarray, np.ndarray]:
+    n = len(dates)
     peak = np.full(n, np.nan)
     peak_at: list[str | None] = [None] * n
     close3 = np.full(n, np.nan)
     close5 = np.full(n, np.nan)
     base_close = np.full(n, np.nan)
-    # 判定基准 = 信号那天（箭头那天）的收盘价；之后第 3 天、第 5 天的收盘拿它比。
-    # 买入价仍然记下（次日开盘），但它不决定颜色。
-    for i in range(n - HORIZON):
-        window = closes[i + 1 : i + 1 + HORIZON]
-        if np.isfinite(opens[i]) and np.all(np.isfinite(window)):
+    for i in range(n - HORIZON + 1):
+        window = closes[i : i + HORIZON]
+        if np.isfinite(opens[i]) and opens[i] > 0 and np.all(np.isfinite(window)):
             offset = int(np.argmax(window))
             peak[i] = window[offset]
-            peak_at[i] = dates[i + 1 + offset]
-            base_close[i] = closes[i]
-            close3[i] = closes[i + 3]
-            close5[i] = closes[i + 5]
+            peak_at[i] = dates[i + offset]
+            base_close[i] = opens[i]
+            close3[i] = closes[i + 2]
+            close5[i] = closes[i + HORIZON - 1]
+    return peak, peak_at, close3, close5, base_close
+
+
+def _component_row(
+    signal_doc: dict, close_days: list[str], dates: list[str], kept: list[int], pos_in_kept: int
+) -> tuple[dict[str, int], str | None]:
+    """返回 A 股交易日 `dates[i]` 开盘前最新产生的美股分量列及其对应的美股收盘日 `D_us`。"""
+    i = kept[pos_in_kept]
+    previous = dates[kept[pos_in_kept - 1]] if pos_in_kept > 0 else None
+    high = int(np.searchsorted(close_days, dates[i], side="left"))
+    ref_us_day = close_days[high - 1] if high > 0 else None
+    low = max(0, high - 1) if previous is None else int(np.searchsorted(close_days, previous, side="left"))
+    components = signal_doc["components"]
+    if high <= low:
+        return {key: 0 for key in components}, ref_us_day
+    chosen = high - 1
+    for j in range(low, high):
+        if signal_doc["flag"][j] or (signal_doc.get("sell_flag") and signal_doc["sell_flag"][j]):
+            chosen = j
+            break
+    else:
+        for j in range(high - 1, low - 1, -1):
+            if components["composite"][j] or components["cal_cpi"][j] or components["cal_nfp"][j]:
+                chosen = j
+                break
+            if "sell_composite" in components and components["sell_composite"][j]:
+                chosen = j
+                break
+    return {key: int(components[key][chosen]) for key in components}, close_days[chosen]
+
+
+def _build_session_state(root: Path) -> dict[str, Any]:
+    """统一计算 A 股逐日信号分量、默认买卖标记与结算结果，确保 entries() 与 document() 完全同源。"""
+    signal_doc, close_days = _us_close_signal_doc(root)
+    series = load_series(root, TARGET)
+    dates, opens, highs, lows, closes, volumes = _sessions(series)
+    n = len(dates)
+    peak, peak_at, close3, close5, base_close = _settlement_arrays(opens, closes, dates)
+
+    first_us_close = close_days[0] if close_days else signal_doc["time"][0]
+    first = int(np.searchsorted(np.array(dates), first_us_close, side="right"))
+    kept = list(range(first, n))
+
+    nt_hist = national_team_etf_history(root)
+    kept_dates = [dates[i] for i in kept]
+    cny_deprec = _cny_deprec_flags(root, kept_dates)
+
+    comp_rows: list[dict[str, int]] = []
+    ref_us_dates: list[str | None] = []
+    huijin_buy: list[int] = []
+    gap_veto: list[int] = []
+    buy_flags: list[int] = []
+    sell_flags: list[int] = []
+
+    for pos, i in enumerate(kept):
+        us_row, us_day = _component_row(signal_doc, close_days, dates, kept, pos)
+        comp_rows.append(us_row)
+        ref_us_dates.append(us_day)
+
+        prev_a_day = dates[i - 1] if i > 0 else None
+        nt_rec = nt_hist.get(prev_a_day) if prev_a_day else None
+        hj_hit = int(bool(nt_rec and nt_rec.get("triggered")))
+        huijin_buy.append(hj_hit)
+
+        gv = int(
+            i > 0
+            and np.isfinite(opens[i])
+            and np.isfinite(closes[i - 1])
+            and closes[i - 1] > 0
+            and (opens[i] / closes[i - 1] - 1.0) > SSEC_GAP_VETO_RET
+        )
+        gap_veto.append(gv)
+
+        valid_open = np.isfinite(opens[i]) and opens[i] > 0
+        us_buy_trigger = bool(us_row.get("composite") or us_row.get("cal_cpi") or us_row.get("cal_nfp"))
+        b_flag = int(valid_open and (us_buy_trigger or bool(hj_hit)) and not gv)
+        s_flag = int(
+            valid_open
+            and not b_flag
+            and bool(us_row.get("sell_composite"))
+            and int(us_row.get("short_vol_resonance", 0)) >= 1
+        )
+        buy_flags.append(b_flag)
+        sell_flags.append(s_flag)
+
+    return {
+        "signal_doc": signal_doc,
+        "close_days": close_days,
+        "series": series,
+        "dates": dates,
+        "opens": opens,
+        "highs": highs,
+        "lows": lows,
+        "closes": closes,
+        "volumes": volumes,
+        "peak": peak,
+        "peak_at": peak_at,
+        "close3": close3,
+        "close5": close5,
+        "base_close": base_close,
+        "first": first,
+        "kept": kept,
+        "comp_rows": comp_rows,
+        "ref_us_dates": ref_us_dates,
+        "huijin_buy": huijin_buy,
+        "gap_veto": gap_veto,
+        "cny_deprec": cny_deprec,
+        "buy_flags": buy_flags,
+        "sell_flags": sell_flags,
+    }
+
+
+def _entries_from_state(st: dict[str, Any], sell: bool = False) -> list[Entry]:
+    flags = st["sell_flags"] if sell else st["buy_flags"]
+    kept = st["kept"]
+    dates = st["dates"]
+    opens = st["opens"]
+    peak = st["peak"]
+    peak_at = st["peak_at"]
+    close3 = st["close3"]
+    close5 = st["close5"]
+    base_close = st["base_close"]
+    ref_us_dates = st["ref_us_dates"]
 
     out: list[Entry] = []
-    last_entry = -1
-    for us_day, flag in zip(signal_doc["time"], flags):
+    for pos, flag in enumerate(flags):
         if not flag:
             continue
-        # 第一个「严格晚于美股信号日」的 A 股交易日：那天开盘前，这个信号已经成立。
-        index = int(np.searchsorted(np.array(dates), us_day, side="right"))
-        if index >= n or index <= last_entry:
-            continue
-        last_entry = index
-        day = dates[index]
-        resolved = index + HORIZON < n and np.isfinite(peak[index])
+        i = kept[pos]
+        us_day = ref_us_dates[pos] or ""
+        resolved = np.isfinite(peak[i]) and np.isfinite(base_close[i])
         out.append(
             Entry(
-                date=day,
+                date=dates[i],
                 us_date=us_day,
-                entry=float(opens[index]),
-                base_close=float(base_close[index]) if resolved else None,
-                close3=float(close3[index]) if resolved else None,
-                close5=float(close5[index]) if resolved else None,
-                hit3=int(close3[index] > base_close[index]) if resolved else None,
-                outcome=int(close5[index] > base_close[index]) if resolved else None,
-                target=dates[index + HORIZON] if resolved else None,
-                peak=float(peak[index]) if resolved else None,
-                peak_at=peak_at[index],
+                entry=float(opens[i]),
+                base_close=float(base_close[i]) if resolved else None,
+                close3=float(close3[i]) if resolved else None,
+                close5=float(close5[i]) if resolved else None,
+                hit3=int(close3[i] > base_close[i]) if resolved else None,
+                outcome=int(close5[i] > base_close[i]) if resolved else None,
+                target=dates[i + HORIZON - 1] if resolved else None,
+                peak=float(peak[i]) if resolved else None,
+                peak_at=peak_at[i],
             )
         )
     return out
 
 
 def entries(root: Path) -> list[Entry]:
-    """信号来自数据库里的 NDX 买入信号（美股日历），只把入场日和窗口换成 A 股的。"""
-    return _mapped_entries(root, "flag")
+    """返回默认规则下的 A 股买入入场序列（美股跨资产盘前触发 OR 国家队宽基护盘脉冲，且未超 +1.0% 高开）。"""
+    return _entries_from_state(_build_session_state(root), sell=False)
 
 
 def sell_entries(root: Path) -> list[Entry]:
-    """信号来自数据库里的 NDX 卖出信号（美股日历），只把入场日和窗口换成 A 股的。"""
-    return _mapped_entries(root, "sell_flag")
+    """返回默认规则下的 A 股卖出入场序列（美股盘前卖出复合 ≤ 10% + 美股做空放量共振，且非买入日）。"""
+    return _entries_from_state(_build_session_state(root), sell=True)
 
 
-def _component_row(signal_doc: dict, dates: list[str], kept: list[int], i: int) -> dict:
-    """这一根 A 股 K 线对应的那几列标签。
+def ssec_contexts(first_day: str | None, ref_first_day: str | None = None) -> list[dict[str, Any]]:
+    """A 股 7 开关上下文定义（由 `china.py` 与 `artifacts_db.py` 共用，保证打包/解包槽位严格一致）。"""
+    from forecast_log.cross import CONTEXTS
 
-    能用的窗口 = 上一根 A 股 K 线之后、这一根之前收盘的那些美股交易日（春节、国庆可能有好几个）。
-    窗口里若有一天打了点，就用**那一天**的全部列（否决列也跟着那一天，不能把整段窗口的
-    FOMC 否决叠加进来）；没有打点就用最后一天。这样前端重算与后端口径一致。
-    """
-    us_days = signal_doc["time"]
-    position = kept.index(i) if i in kept else 0
-    previous = dates[kept[position - 1]] if position > 0 else None
-    high = int(np.searchsorted(us_days, dates[i], side="left"))
-    low = max(0, high - 1) if previous is None else int(np.searchsorted(us_days, previous, side="left"))
-    if high <= low:
-        return {key: 0 for key in signal_doc["components"]}
-    components = signal_doc["components"]
-    chosen = high - 1
-    for j in range(high - 1, low - 1, -1):
-        if components["composite"][j] or components["cal_cpi"][j] or components["cal_nfp"][j]:
-            chosen = j
-            break
-        if "sell_composite" in components and components["sell_composite"][j]:
-            chosen = j
-            break
-    return {key: int(components[key][chosen]) for key in components}
+    us_start = ref_first_day or first_day
+    base = [
+        {**item, "available_from": item.get("available_from") or us_start}
+        if item["key"] == "composite"
+        else dict(item)
+        for item in CONTEXTS
+    ]
+    extra = [
+        {
+            "key": "huijin_etf_buy",
+            "label": "National Team broad-ETF surge (Share Z20 ≥ +1.5)",
+            "kind": "trigger",
+            "default": True,
+            "note": "昨日四大宽基 ETF (510300/510050/510500/159919) 占大盘成交比均值 Z20 ≥ +1.5（≥3只齐备）触发护盘买点并屏蔽做空",
+            "available_from": "2012-08-16",
+        },
+        {
+            "key": "ssec_gap_veto",
+            "label": "A-share open gap > +1.0%",
+            "kind": "veto",
+            "default": True,
+            "note": "A 股当日高开超过 +1.0% 时否决追高（被砍样本 5 日均值 -0.55%）",
+            "available_from": first_day,
+        },
+        {
+            "key": "short_vol_resonance",
+            "label": "US inverse-ETF short surge (Short Z20 ≥ +1.0)",
+            "kind": "sell_confirm",
+            "default": True,
+            "note": "做空放量共振：隔夜美股反向 ETF 名义成交占比 Z20 ≥ +1.0 确认 A 股卖出（OOS 3日命中率 74.3%）",
+            "available_from": first_day,
+        },
+        {
+            "key": "cny_deprec_confirm",
+            "label": "RMB depreciation trend (USD/CNY 20d > 0)",
+            "kind": "sell_confirm",
+            "default": False,
+            "note": "汇率贬值共振：盘前美元兑人民币 (CNY=X) 20 日上行（人民币走弱）时确认 A 股卖出",
+            "available_from": first_day,
+        },
+    ]
+    return [*base, *extra]
 
 
 def document(root: Path) -> dict:
-    """页面用的那一份：信号原封不动，换的只有入场日和窗口。"""
-    from forecast_log.artifacts_db import load_cross_market
+    """生成 A 股信号文档（含美股跨资产 + 国家队宽基护盘脉冲 + 做空共振确认）。"""
+    st = _build_session_state(root)
+    signal_doc = st["signal_doc"]
+    close_days = st["close_days"]
+    series = st["series"]
+    dates = st["dates"]
+    opens = st["opens"]
+    highs = st["highs"]
+    lows = st["lows"]
+    closes = st["closes"]
+    volumes = st["volumes"]
+    peak = st["peak"]
+    peak_at = st["peak_at"]
+    close3 = st["close3"]
+    close5 = st["close5"]
+    base_close = st["base_close"]
+    first = st["first"]
+    kept = st["kept"]
+    comp_rows = st["comp_rows"]
+    ref_us_dates = st["ref_us_dates"]
+    buy_flags = st["buy_flags"]
+    sell_flags = st["sell_flags"]
 
-    signal_doc = load_cross_market(root, "ndx")
-    if signal_doc is None:
-        raise FileNotFoundError("数据库中缺少 ndx 信号，请先运行 forecast-log cross")
-    series = load_series(root, TARGET)
-    dates, opens, highs, lows, closes, volumes = _sessions(series)
-    n = len(dates)
-    rows = entries(root)
-    sell_rows = sell_entries(root)
+    flagged = {kept[pos] for pos, f in enumerate(buy_flags) if f and np.isfinite(peak[kept[pos]]) and np.isfinite(base_close[kept[pos]])}
+    all_flagged = {kept[pos] for pos, f in enumerate(buy_flags) if f}
+    sell_flagged = {kept[pos] for pos, f in enumerate(sell_flags) if f and np.isfinite(peak[kept[pos]]) and np.isfinite(base_close[kept[pos]])}
+    all_sell_flagged = {kept[pos] for pos, f in enumerate(sell_flags) if f}
 
-    peak = np.full(n, np.nan)
-    peak_at: list[str | None] = [None] * n
-    close3 = np.full(n, np.nan)
-    close5 = np.full(n, np.nan)
-    base_close = np.full(n, np.nan)
-    for i in range(n - HORIZON):
-        window = closes[i + 1 : i + 1 + HORIZON]
-        if np.isfinite(opens[i]) and np.all(np.isfinite(window)):
-            offset = int(np.argmax(window))
-            peak[i] = window[offset]
-            peak_at[i] = dates[i + 1 + offset]
-            base_close[i] = closes[i]
-            close3[i] = closes[i + 3]
-            close5[i] = closes[i + 5]
-
-    position = {day: index for index, day in enumerate(dates)}
-    flagged = {position[row.date] for row in rows if row.outcome is not None}
-    all_flagged = {position[row.date] for row in rows}
-    sell_flagged = {position[row.date] for row in sell_rows if row.outcome is not None}
-    all_sell_flagged = {position[row.date] for row in sell_rows}
-    signal_of = {position[row.date]: row.us_date for row in sell_rows}
-    signal_of.update({position[row.date]: row.us_date for row in rows})
-    # 只从美股信号文档覆盖的第一天开始画：那之前这条规则对 A 股没有任何发言权。
-    first = int(np.searchsorted(np.array(dates), signal_doc["time"][0], side="left"))
-    kept = list(range(first, n))
+    any_candidates = [
+        bool(
+            buy_flags[pos]
+            or sell_flags[pos]
+            or comp_rows[pos].get("composite")
+            or comp_rows[pos].get("cal_cpi")
+            or comp_rows[pos].get("cal_nfp")
+            or comp_rows[pos].get("sell_composite")
+            or st["huijin_buy"][pos]
+            or pos == len(kept) - 1
+        )
+        for pos in range(len(kept))
+    ]
+    us_date_col: list[str | None] = [
+        ref_us_dates[pos] if any_candidates[pos] else None
+        for pos in range(len(kept))
+    ]
 
     def rate(pairs) -> float | None:
         pairs = list(pairs)
         return round(float(np.mean([hit for _, hit in pairs])), 4) if pairs else None
 
     def split(indexes, sell: bool = False) -> dict:
-        """命中按天拆开：三天内 / 只有第 4–5 天 / 五天都没做到。互斥，加起来是 1。"""
-        indexes = [i for i in indexes if np.isfinite(peak[i])]
+        indexes = [i for i in indexes if np.isfinite(peak[i]) and np.isfinite(base_close[i])]
         if not indexes:
             return {"hit3": None, "hit45": None, "miss": None}
         if sell:
@@ -224,14 +639,14 @@ def document(root: Path) -> dict:
 
     def summary(low: str, high: str, picks, sell: bool = False) -> dict:
         window = [i for i in kept if low <= dates[i] < high]
-        usable = [i for i in window if np.isfinite(peak[i])]
+        usable = [i for i in window if np.isfinite(peak[i]) and np.isfinite(base_close[i])]
         if sell:
             base = rate((dates[i], int(close5[i] < base_close[i])) for i in usable)
-            chosen = [i for i in window if i in picks and np.isfinite(peak[i])]
+            chosen = [i for i in window if i in picks and np.isfinite(peak[i]) and np.isfinite(base_close[i])]
             hit = rate((dates[i], int(close5[i] < base_close[i])) for i in chosen)
         else:
             base = rate((dates[i], int(close5[i] > base_close[i])) for i in usable)
-            chosen = [i for i in window if i in picks and np.isfinite(peak[i])]
+            chosen = [i for i in window if i in picks and np.isfinite(peak[i]) and np.isfinite(base_close[i])]
             hit = rate((dates[i], int(close5[i] > base_close[i])) for i in chosen)
         return {
             "sessions": len(usable),
@@ -246,16 +661,16 @@ def document(root: Path) -> dict:
             "base45": split(usable, sell=sell)["hit45"],
         }
 
-    # 分档：复合分数照旧是美股那一份，看它在 A 股上有没有单调性
     bands = []
-    signal_days, signal_scores = signal_doc["time"], signal_doc["score"]
+    signal_scores = signal_doc["score"]
     scored = []
     pointer = 0
     for i in sorted(flagged):
         day = dates[i]
-        while pointer + 1 < len(signal_days) and signal_days[pointer + 1] < day:
+        while pointer + 1 < len(close_days) and close_days[pointer + 1] < day:
             pointer += 1
-        scored.append((signal_scores[pointer], int(close5[i] > base_close[i])))
+        if pointer < len(signal_scores) and signal_scores[pointer] is not None:
+            scored.append((float(signal_scores[pointer]), int(close5[i] > base_close[i])))
     if scored:
         ordered = sorted(scored)
         size = len(ordered) // 10
@@ -264,30 +679,33 @@ def document(root: Path) -> dict:
             bands.append({"band": band + 1, "hit": round(float(np.mean([hit for _, hit in chunk])), 4)})
 
     ndx = signal_doc["summary"]
+    first_day = dates[first] if kept else None
+    ref_first = signal_doc["time"][0] if signal_doc.get("time") else first_day
+    contexts = ssec_contexts(first_day, ref_first)
+
     return {
         "instrument": TARGET,
         "name": TARGET_NAME,
         "question": {
             "horizon": HORIZON,
             "text": (
-                f"Same cross-asset buy/sell composite → 5-session {TARGET_NAME} close vs basis close"
+                f"Pre-open US cross-asset + National Team ETF flow → is the {TARGET_NAME} close {HORIZON} sessions from open above today's open?"
             ),
             "factors": [
-                "BUY signal: four US cross-asset factors ≥ 90th percentile of expanding history",
-                "SELL signal: four US cross-asset factors ≤ 10th percentile of expanding history",
-                "Add (BUY): within 3 days before CPI, or 3-7 days before NFP, with the score at or above the median",
-                "Remove: no point on the FOMC decision day; bearish news vetoes BUY, bullish news vetoes SELL",
+                "BUY trigger 1 — US pre-open 5-factor composite ≥ 90th percentile (or CPI 0-3d / NFP 3-7d ≥ median)",
+                "BUY trigger 2 — National Team 4 broad-ETF share-of-turnover mean Z20 ≥ +1.5 (510300/510050/510500/159919)",
+                "BUY guard — veto chasing when Shanghai composite opens more than +1.0% above prior close",
+                "SELL confirmation — US composite ≤ 10th percentile confirmed by US short surge (Z20 ≥ +1.0) or RMB depreciation (CNY=X 20d > 0)",
             ],
             "rule": (
-                "Nothing in the signal changes. A US signal dated D is known at 04:00 Beijing the next morning, "
-                "so the first A-share session after D is the one that settles it. That session's close is the "
-                f"basis of the call; a BUY hits if the close {HORIZON} A-share sessions later is above it, and a SELL "
-                "hits if below it. The open of that session is recorded as `entry` — the price you could actually pay — "
-                "but it does not decide the call."
+                "Strictly pre-open (`T-1` closed data only): combine the overnight US cross-asset trigger (`D_us < T`) "
+                "with prior-day National Team broad-ETF stabilization surges (`Share Z20 ≥ +1.5`, guarded by `gap ≤ +1.0%`). "
+                "Confirm SELL signals with US inverse-ETF short surges (`Z20 ≥ +1.0`) or RMB depreciation (`CNY=X 20d > 0`), "
+                f"suppressing shorts on Huijin rescue days. Entry and basis equal `Open[T]`, settled at `Close[T+2]` and `Close[T+{HORIZON - 1}]`."
             ),
         },
         "fetched_at": series.fetched_at,
-        "first_session": dates[first] if kept else None,
+        "first_session": first_day,
         "last_session": dates[-1],
         "time": [dates[i] for i in kept],
         "open": [round(float(opens[i]), 2) if np.isfinite(opens[i]) else None for i in kept],
@@ -295,15 +713,21 @@ def document(root: Path) -> dict:
         "low": [round(float(lows[i]), 2) if np.isfinite(lows[i]) else None for i in kept],
         "close": [round(float(closes[i]), 2) for i in kept],
         "volume": [volumes[i] for i in kept],
-        "entry": [round(float(opens[i]), 2) if (i in all_flagged or i in all_sell_flagged) else None for i in kept],
+        "entry": [
+            round(float(opens[kept[pos]]), 2)
+            if any_candidates[pos] and np.isfinite(opens[kept[pos]])
+            else None
+            for pos in range(len(kept))
+        ],
         "base_close": [round(float(base_close[i]), 2) if np.isfinite(base_close[i]) else None for i in kept],
         "close3": [round(float(close3[i]), 2) if np.isfinite(close3[i]) else None for i in kept],
         "close5": [round(float(close5[i]), 2) if np.isfinite(close5[i]) else None for i in kept],
         "hit3": [int(close3[i] > base_close[i]) if np.isfinite(close3[i]) and np.isfinite(base_close[i]) else None for i in kept],
-        "flag": [1 if i in all_flagged else 0 for i in kept],
-        "sell_flag": [1 if i in all_sell_flagged else 0 for i in kept],
-        "us_date": [signal_of.get(i) for i in kept],
-        "outcome": [int(close5[i] > base_close[i]) if np.isfinite(peak[i]) else None for i in kept],
+        "flag": buy_flags,
+        "sell_flag": sell_flags,
+        "us_date": us_date_col,
+        "outcome": [int(close5[i] > base_close[i]) if np.isfinite(peak[i]) and np.isfinite(base_close[i]) else None for i in kept],
+        "target": [dates[i + HORIZON - 1] if np.isfinite(peak[i]) and np.isfinite(base_close[i]) else None for i in kept],
         "peak": [round(float(peak[i]), 2) if np.isfinite(peak[i]) else None for i in kept],
         "peak_at": [peak_at[i] for i in kept],
         "is_closed": [1 if series.bars[i].is_closed else 0 for i in kept],
@@ -317,39 +741,17 @@ def document(root: Path) -> dict:
             "holdout": summary(HOLDOUT, "2100", sell_flagged, sell=True),
             "holdout_from": HOLDOUT,
         },
-        # 上下文勾选框要用的列。对齐规则：这一根 A 股 K 线所对应的美股收盘，
-        # 必须是「上一根 A 股 K 线之后新产生的」——美股休市那天没有新信号，
-        # 同一份美股收盘不能在连续两个 A 股交易日各下一次单。否则前端重算会多数出几笔。
         "components": {
-            **{
-                key: [_component_row(signal_doc, dates, kept, i)[key] for i in kept]
-                for key in ("composite", "cal_cpi", "cal_nfp", "sell_composite")
-                if key in signal_doc["components"]
-            },
-            "ssec_gap_veto": [
-                int(
-                    i > 0
-                    and np.isfinite(opens[i])
-                    and np.isfinite(closes[i - 1])
-                    and closes[i - 1] > 0
-                    and (opens[i] / closes[i - 1] - 1.0) > 0.010
-                )
-                for i in kept
-            ],
+            "composite": [int(r.get("composite", 0)) for r in comp_rows],
+            "cal_cpi": [int(r.get("cal_cpi", 0)) for r in comp_rows],
+            "cal_nfp": [int(r.get("cal_nfp", 0)) for r in comp_rows],
+            "huijin_etf_buy": st["huijin_buy"],
+            "ssec_gap_veto": st["gap_veto"],
+            "short_vol_resonance": [int(r.get("short_vol_resonance", 0)) for r in comp_rows],
+            "cny_deprec_confirm": st["cny_deprec"],
+            "sell_composite": [int(r.get("sell_composite", 0)) for r in comp_rows],
         },
-        "contexts": [
-            ctx for ctx in signal_doc["contexts"]
-            if ctx["key"] in ("composite", "cal_cpi", "cal_nfp")
-        ] + [
-            {
-                "key": "ssec_gap_veto",
-                "label": "A-share open gap > +1.0%",
-                "kind": "veto",
-                "default": True,
-                "note": "A 股次日高开超过 +1.0% 时否决追高（被砍样本 5 日均值 -0.55%）",
-                "available_from": dates[first] if kept else None,
-            },
-        ],
+        "contexts": contexts,
         "bands": bands,
         "reference": {
             "instrument": "^NDX",
@@ -369,12 +771,10 @@ def document(root: Path) -> dict:
             "low": round(float(lows[-1]), 2) if np.isfinite(lows[-1]) else None,
             "close": round(float(closes[-1]), 2),
             "volume": volumes[-1],
-            "us_date": signal_doc["time"][int(np.searchsorted(signal_doc["time"], dates[-1], side="left")) - 1]
-            if signal_doc["time"] and int(np.searchsorted(signal_doc["time"], dates[-1], side="left")) > 0
-            else None,
-            "flag": int(kept[-1] in all_flagged) if kept else 0,
-            "sell_flag": int(kept[-1] in all_sell_flagged) if kept else 0,
+            "us_date": ref_us_dates[-1] if ref_us_dates else None,
+            "flag": buy_flags[-1] if buy_flags else 0,
+            "sell_flag": sell_flags[-1] if sell_flags else 0,
             "is_closed": bool(series.bars[kept[-1]].is_closed) if kept else True,
         },
-        "signals_seen": len(rows),
+        "signals_seen": sum(buy_flags),
     }

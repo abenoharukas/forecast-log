@@ -20,7 +20,14 @@
  */
 
 import { createDb } from "./db.mjs";
-import { recomputeAllSignals, unpackSlot } from "./signals.mjs";
+import {
+  NATIONAL_TEAM_ETFS,
+  computeNationalTeamHistory,
+  lowerBound,
+  recomputeAllSignals,
+  unpackSlot,
+  upperBound,
+} from "./signals.mjs";
 
 const MARKET_BY_SLUG = { ndx: "ndx", spy: "spy", qqq: "qqq", ssec: "ssec", "a-shares": "ssec" };
 const INSTRUMENT = { ndx: "^NDX", spy: "SPY", qqq: "QQQ", ssec: "000001.SS" };
@@ -353,7 +360,11 @@ async function loadMarket(db, env, url, market) {
     );
   }
   if (market === "ssec") {
-    doc.components.sell_composite = rows.map((row) => Number(row.sell_flag || 0));
+    const sellSlot = contexts.length;
+    const unpackedSell = rows.map((row) => unpackSlot(row.factors_packed, sellSlot));
+    doc.components.sell_composite = unpackedSell.some((v) => v > 0)
+      ? unpackedSell
+      : rows.map((row) => Number(row.sell_flag || 0));
   } else {
     doc.components.sell_composite = rows.map((row) =>
       row.score !== null && row.score !== undefined && row.sell_threshold !== null && row.sell_threshold !== undefined && Number(row.score) <= Number(row.sell_threshold) ? 1 : 0,
@@ -644,13 +655,13 @@ function ssecSummary(rows, ndxDoc) {
     const usDays = ndxDoc.time;
     const usScores = ndxDoc.score;
     const scored = [];
-    let pointer = 0;
     for (const row of rows) {
       if (!Number(row.flag || 0) || row.outcome === null || row.outcome === undefined) continue;
-      const day = row.date;
-      while (pointer + 1 < usDays.length && usDays[pointer + 1] < day) pointer += 1;
-      if (usScores[pointer] !== null && usScores[pointer] !== undefined) {
-        scored.push([Number(usScores[pointer]), Number(row.outcome)]);
+      const pos = row.us_date
+        ? Math.min(upperBound(usDays, String(row.us_date)), usDays.length - 1)
+        : Math.max(0, lowerBound(usDays, String(row.date)) - 1);
+      if (pos >= 0 && pos < usScores.length && usScores[pos] !== null && usScores[pos] !== undefined) {
+        scored.push([Number(usScores[pos]), Number(row.outcome)]);
       }
     }
     if (scored.length) {
@@ -1130,6 +1141,7 @@ async function ingest(request, db, env) {
 // ------------------------------------------------------------------ /api/refresh
 
 function tzForSymbol(symbol) {
+  if (symbol === "CNY=X") return "Europe/London";
   return symbol.endsWith(".SS") || symbol.endsWith(".SZ") ? "Asia/Shanghai" : "America/New_York";
 }
 
@@ -1162,8 +1174,9 @@ function beijingDateStr(date = new Date()) {
 
 function isSessionClosed(sessionDate, tzName = "America/New_York", now = new Date()) {
   const isChina = tzName === "Asia/Shanghai";
-  const targetTz = isChina ? "Asia/Shanghai" : "America/New_York";
-  const closeHm = isChina ? 15 * 60 + 5 : 16 * 60 + 15;
+  const isLondon = tzName === "Europe/London";
+  const targetTz = isChina ? "Asia/Shanghai" : isLondon ? "Europe/London" : "America/New_York";
+  const closeHm = isChina ? 15 * 60 + 5 : isLondon ? 23 * 60 + 55 : 16 * 60 + 15;
   const { dateStr: localDate, mins } = localDateTimeParts(now, targetTz);
   if (sessionDate < localDate) return 1;
   if (sessionDate > localDate) return 0;
@@ -1673,8 +1686,107 @@ function buildShortPositioningFromMap(bySym) {
   };
 }
 
+function buildChinaPositioningFromMap(bySym) {
+  const closedPositive = (symbol) =>
+    (bySym.get(symbol) || []).filter((r) => Number(r.is_closed) !== 0 && Number(r.close) > 0);
+  const pct = (a, b) => (b ? rnd((a / b - 1) * 100, 2) : null);
+
+  let huijinItem = null;
+  const ntHist = computeNationalTeamHistory(bySym.get("000001.SS") || [], bySym);
+  if (ntHist && ntHist.size) {
+    const keys = [...ntHist.keys()].sort();
+    const rec = ntHist.get(keys[keys.length - 1]);
+    if (rec) {
+      const zVal = rec.mean_z20 != null ? rnd(rec.mean_z20, 2) : null;
+      const trig = Boolean(rec.triggered);
+      const zMap = rec.etf_z20 || {};
+      const breakdown = NATIONAL_TEAM_ETFS
+        .filter(([sym]) => zMap[sym] !== undefined)
+        .map(([sym, tag]) => `${tag} ${zMap[sym] >= 0 ? "+" : ""}${Number(zMap[sym]).toFixed(2)}`)
+        .join(" · ");
+      const status = trig
+        ? "触发国家队宽基护盘买点 (≥+1.5)"
+        : zVal != null && zVal >= 1.0
+          ? "宽基放量偏高"
+          : "常规成交区间";
+      huijinItem = {
+        date: rec.date,
+        total_rmb_yi: rec.total_rmb_yi,
+        active_count: rec.active_count,
+        mean_z20: zVal,
+        max_z20: rec.max_z20 != null ? rnd(rec.max_z20, 2) : null,
+        triggered: trig,
+        status,
+        breakdown,
+        etf_yi: rec.etf_yi || {},
+        etf_z20: zMap,
+      };
+    }
+  }
+
+  const buildOffshore = (symbol, label) => {
+    const bars = closedPositive(symbol);
+    if (!bars.length) return null;
+    const n = bars.length;
+    const c0 = Number(bars[n - 1].close);
+    const c1 = n >= 2 ? Number(bars[n - 2].close) : null;
+    const c5 = n >= 6 ? Number(bars[n - 6].close) : null;
+    const c20 = n >= 21 ? Number(bars[n - 21].close) : null;
+    return {
+      symbol,
+      label,
+      date: bars[n - 1].date,
+      close: rnd(c0, 2),
+      chg_1d: c1 != null ? pct(c0, c1) : null,
+      chg_5d: c5 != null ? pct(c0, c5) : null,
+      chg_20d: c20 != null ? pct(c0, c20) : null,
+    };
+  };
+
+  const ashrItem = buildOffshore("ASHR", "夜盘沪深300 (ASHR)");
+  const fxiItem = buildOffshore("FXI", "夜盘中国大盘 (FXI)");
+
+  let cnyItem = null;
+  const cnyBars = closedPositive("CNY=X");
+  if (cnyBars.length) {
+    const n = cnyBars.length;
+    const c0 = Number(cnyBars[n - 1].close);
+    const c1 = n >= 2 ? Number(cnyBars[n - 2].close) : null;
+    const c5 = n >= 6 ? Number(cnyBars[n - 6].close) : null;
+    const c20 = n >= 21 ? Number(cnyBars[n - 21].close) : null;
+    const p5 = c5 != null ? pct(c0, c5) : null;
+    const p20 = c20 != null ? pct(c0, c20) : null;
+    const deprec = Boolean(p20 != null && p20 > 0);
+    cnyItem = {
+      symbol: "CNY=X",
+      label: "美元兑人民币 (USD/CNY)",
+      date: cnyBars[n - 1].date,
+      close: rnd(c0, 4),
+      chg_1d: c1 != null ? pct(c0, c1) : null,
+      chg_5d: p5,
+      chg_20d: p20,
+      deprec_20d: deprec,
+      status: deprec ? "20日贬值通道（做空共振项）" : "20日升值/企稳（偏多环境）",
+    };
+  }
+
+  const asOf = huijinItem?.date || ashrItem?.date || fxiItem?.date || cnyItem?.date || null;
+  return {
+    available: Boolean(huijinItem || ashrItem || fxiItem || cnyItem),
+    as_of: asOf,
+    huijin: huijinItem,
+    ashr: ashrItem,
+    fxi: fxiItem,
+    cny: cnyItem,
+  };
+}
+
 async function crossAssetsAndShortSnapshot(db) {
-  const syms = ["^TNX", "DX-Y.NYB", "HYG", "TLT", "^VIX", "^VXN", "GC=F", "^SKEW", "SPY", "QQQ", "SH", "SDS", "PSQ", "QID"];
+  const syms = [
+    "^TNX", "DX-Y.NYB", "HYG", "TLT", "^VIX", "^VXN", "GC=F", "^SKEW",
+    "SPY", "QQQ", "SH", "SDS", "PSQ", "QID",
+    "000001.SS", "510300.SS", "510050.SS", "510500.SS", "159919.SZ", "ASHR", "FXI", "CNY=X",
+  ];
   const placeholders = syms.map(() => "?").join(",");
   const cutoff = daysAgoStr(400);
   const rows = await db.all(
@@ -1785,7 +1897,8 @@ async function crossAssetsAndShortSnapshot(db) {
       hint: sk.hint,
     });
   }
-  return { crossAssets: out, shortPositioning };
+  const chinaPositioning = buildChinaPositioningFromMap(bySym);
+  return { crossAssets: out, shortPositioning, chinaPositioning };
 }
 
 async function crossAssetsSnapshot(db) {
@@ -1884,6 +1997,7 @@ async function loadNewsBundle(db, env, url, { market = "ndx", limit = 50, cached
     macro_calendar: macroCalendar,
     cross_assets: crossSnap.crossAssets,
     short_positioning: crossSnap.shortPositioning,
+    china_positioning: crossSnap.chinaPositioning,
     daily_llm: ndxMeta?.context || null,
   });
 }
@@ -1998,7 +2112,9 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
     let threshold = sigRow?.threshold ?? null;
     let sellThreshold = sigRow?.sell_threshold ?? null;
     if (market === "ssec" && sigIso !== dateStr) {
-      const usRow = await db.first("SELECT score, threshold, sell_threshold FROM signals WHERE market = 'ndx' AND date = ?", [sigIso]);
+      const usRow =
+        (await db.first("SELECT score, threshold, sell_threshold FROM signals WHERE market = 'ndx' AND date > ? ORDER BY date ASC LIMIT 1", [sigIso])) ||
+        (await db.first("SELECT score, threshold, sell_threshold FROM signals WHERE market = 'ndx' AND date = ?", [sigIso]));
       if (usRow) {
         score = usRow.score;
         threshold = usRow.threshold;
@@ -2007,7 +2123,11 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
     }
 
     const startCutoff = new Date(new Date(`${sigIso}T00:00:00Z`).getTime() - 400 * 86400000).toISOString().slice(0, 10);
-    const syms = ["^TNX", "DX-Y.NYB", "HYG", "TLT", "^VIX", "SHY", "USO", "GC=F", "^SKEW", "SPY", "QQQ", "SH", "SDS", "PSQ", "QID", "000001.SS"];
+    const syms = [
+      "^TNX", "DX-Y.NYB", "HYG", "TLT", "^VIX", "SHY", "USO", "GC=F", "^SKEW",
+      "SPY", "QQQ", "SH", "SDS", "PSQ", "QID",
+      "000001.SS", "510300.SS", "510050.SS", "510500.SS", "159919.SZ", "ASHR", "FXI", "CNY=X",
+    ];
     const maxDay = dateStr > sigIso ? dateStr : sigIso;
     const newsDays = market === "ssec" && dateStr !== sigIso ? [sigIso, dateStr] : [sigIso];
     const newsPlaceholders = newsDays.map(() => "?").join(",");
@@ -2030,10 +2150,17 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
       assetJson(env, url, "/_meta/polymarket.json"),
     ]);
 
+    const sigPlus1Iso = new Date(Date.parse(`${sigIso}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    const usCutoffIso = market === "ssec" ? (dateStr < sigPlus1Iso ? dateStr : sigPlus1Iso) : sigIso;
+    const chinaSyms = new Set(["000001.SS", "510300.SS", "510050.SS", "510500.SS", "159919.SZ", "ASHR", "FXI", "CNY=X"]);
     const bySym = new Map();
     for (const r of barRows) {
-      // 严格开盘前口径：美股与跨资产因子只取 date < sigIso 且已收盘的前值
-      if (r.symbol !== "000001.SS" && (r.date >= sigIso || Number(r.is_closed) === 0)) continue;
+      if (Number(r.is_closed) === 0) continue;
+      if (chinaSyms.has(r.symbol)) {
+        if (r.date >= dateStr) continue;
+      } else if (r.date >= usCutoffIso) {
+        continue;
+      }
       if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
       bySym.get(r.symbol).push(r);
     }
@@ -2215,6 +2342,83 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
         tone: vetoed ? "bear" : "neutral",
         note: vetoed ? "^SKEW ≥ 145：机构重度买远端暴跌 Put 保护（触发买入尾部否决）" : "低于 145 尾部期权警戒线（未触发买入否决）",
       });
+    }
+
+    if (market === "ssec") {
+      const ntHist = computeNationalTeamHistory(bySym.get("000001.SS") || [], bySym);
+      if (ntHist && ntHist.size) {
+        const ntDays = [...ntHist.keys()].sort();
+        const ntPos = lowerBound(ntDays, dateStr) - 1;
+        if (ntPos >= 0) {
+          const rec = ntHist.get(ntDays[ntPos]);
+          const mz = rec.mean_z20;
+          const cnt = Number(rec.active_count || 0);
+          const yi = Number(rec.total_rmb_yi || 0);
+          const trig = Boolean(rec.triggered);
+          const zMap = rec.etf_z20 || {};
+          const subParts = NATIONAL_TEAM_ETFS
+            .filter(([sym]) => zMap[sym] !== undefined)
+            .map(([sym, tag]) => `${tag} ${zMap[sym] >= 0 ? "+" : ""}${Number(zMap[sym]).toFixed(2)}`);
+          crossFactors.push({
+            symbol: "HUIJIN·ETF",
+            label: "昨日四大宽基护盘（T-1）",
+            date: rec.date,
+            close: rnd(yi, 2),
+            display: `${yi.toFixed(1)}亿`,
+            z20: mz != null ? rnd(mz, 2) : null,
+            metric: mz != null ? `均值 Z20 ${mz >= 0 ? "+" : ""}${Number(mz).toFixed(2)} (${cnt}只)` : `${cnt}只有效`,
+            tone: trig ? "bull" : "neutral",
+            note:
+              (trig ? "★ 触发国家队宽基护盘买点（均值 Z20 ≥ +1.5）· " : "未达 +1.5 护盘阈值 · ") +
+              subParts.join(" / "),
+          });
+        }
+      }
+
+      for (const [sym, lbl] of [["ASHR", "夜盘沪深300 · ASHR"], ["FXI", "夜盘中国大盘 · FXI"]]) {
+        const arr = (bySym.get(sym) || []).filter((r) => Number(r.close) > 0);
+        if (arr.length) {
+          const n = arr.length;
+          const c0 = Number(arr[n - 1].close);
+          const p1 = n >= 2 ? pct(c0, Number(arr[n - 2].close)) : null;
+          const p5 = n >= 6 ? pct(c0, Number(arr[n - 6].close)) : null;
+          const p20 = n >= 21 ? pct(c0, Number(arr[n - 21].close)) : null;
+          const mParts = [];
+          if (p1 != null) mParts.push(`1d ${p1 >= 0 ? "+" : ""}${p1.toFixed(2)}%`);
+          if (p5 != null) mParts.push(`5d ${p5 >= 0 ? "+" : ""}${p5.toFixed(2)}%`);
+          crossFactors.push({
+            symbol: sym,
+            label: lbl,
+            date: arr[n - 1].date,
+            close: rnd(c0, 2),
+            metric: mParts.length ? mParts.join(" · ") : "—",
+            tone: p1 != null && p1 > 0 ? "bull" : p1 != null && p1 < 0 ? "bear" : "neutral",
+            note: p20 != null ? `20d ${p20 >= 0 ? "+" : ""}${p20.toFixed(2)}% · 隔夜海外中国资产风向标（观察参考）` : "隔夜海外中国资产风向标（观察参考）",
+          });
+        }
+      }
+
+      const cnyArr = (bySym.get("CNY=X") || []).filter((r) => Number(r.close) > 0);
+      if (cnyArr.length) {
+        const n = cnyArr.length;
+        const c0 = Number(cnyArr[n - 1].close);
+        const p5 = n >= 6 ? pct(c0, Number(cnyArr[n - 6].close)) : null;
+        const p20 = n >= 21 ? pct(c0, Number(cnyArr[n - 21].close)) : null;
+        const deprec = p20 != null && p20 > 0;
+        const mParts = [];
+        if (p5 != null) mParts.push(`5d ${p5 >= 0 ? "+" : ""}${p5.toFixed(2)}%`);
+        if (p20 != null) mParts.push(`20d ${p20 >= 0 ? "+" : ""}${p20.toFixed(2)}%`);
+        crossFactors.push({
+          symbol: "CNY=X",
+          label: "美元兑人民币 · USD/CNY",
+          date: cnyArr[n - 1].date,
+          close: rnd(c0, 4),
+          display: c0.toFixed(4),
+          metric: mParts.length ? mParts.join(" · ") : "—",
+          tone: deprec ? "bear" : p20 != null && p20 < 0 ? "bull" : "neutral",
+          note: deprec ? "20日上行（人民币贬值通道 → 触发卖出汇率共振项）" : "20日下行（人民币升值 → 外资汇率环境偏多）",
+        });
+      }
     }
 
     const cal = evDoc?.calendar || {};

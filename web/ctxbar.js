@@ -100,12 +100,22 @@
     if (!baseSell) return sellFlags;
 
     const active = new Set(picked);
-    const useShortResonance = active.has("short_vol_resonance") && Array.isArray(c.short_vol_resonance);
+    requiredKeys(data).forEach((key) => active.add(key));
+    const sellConfirms = data.contexts.filter(
+      (item) => item.kind === "sell_confirm" && active.has(item.key) && Array.isArray(c[item.key])
+    );
 
     for (let i = 0; i < data.time.length; i += 1) {
       if (buyFlags && buyFlags[i]) continue;
       let flag = baseSell[i] ? 1 : 0;
-      if (flag && useShortResonance && Number(c.short_vol_resonance[i] || 0) < 1) flag = 0;
+      if (flag && sellConfirms.length > 0) {
+        for (const item of sellConfirms) {
+          if (!isHit(item, c[item.key][i])) {
+            flag = 0;
+            break;
+          }
+        }
+      }
       sellFlags[i] = flag;
     }
     return sellFlags;
@@ -543,24 +553,37 @@
           passed: baseSell,
         },
       ];
-      const useShortResonance = active.has("short_vol_resonance") && Array.isArray(c.short_vol_resonance);
-      if (useShortResonance) {
-        const rawShort = Number(c.short_vol_resonance[index] || 0);
-        const hitShort = rawShort >= 1;
-        checks.push({
-          key: "short_vol_resonance",
-          label: rawShort >= 2
+      const sellConfirms = data.contexts.filter(
+        (item) => item.kind === "sell_confirm" && active.has(item.key) && Array.isArray(c[item.key])
+      );
+      const confirmLabels = [];
+      sellConfirms.forEach((item) => {
+        const rawVal = Number(c[item.key][index] || 0);
+        const hitVal = isHit(item, rawVal);
+        let lbl = item.label;
+        if (item.key === "short_vol_resonance") {
+          lbl = rawVal >= 2
             ? "反向 ETF 做空激增共振 (Short Z20 ≥ +1.5)"
-            : "反向 ETF 做空放量共振 (Short Z20 ≥ +1.0)",
+            : "反向 ETF 做空放量共振 (Short Z20 ≥ +1.0)";
+          confirmLabels.push("做空放量共振");
+        } else if (item.key === "cny_deprec_confirm") {
+          lbl = "人民币贬值通道确认 (USD/CNY 20d > 0)";
+          confirmLabels.push("汇率贬值共振");
+        } else {
+          confirmLabels.push(item.label);
+        }
+        checks.push({
+          key: item.key,
+          label: lbl,
           kind: "trigger",
-          hit: hitShort,
-          passed: hitShort,
-          raw: rawShort,
+          hit: hitVal,
+          passed: hitVal,
+          raw: rawVal,
         });
-      }
+      });
       return {
         direction: "SELL",
-        ruleSummary: "复合因子 ≤ 10% 分位" + (useShortResonance ? " + 做空放量共振 (Z20 ≥ +1.0)" : ""),
+        ruleSummary: "复合因子 ≤ 10% 分位" + (confirmLabels.length ? " + " + confirmLabels.join(" + ") : ""),
         checks,
       };
     }

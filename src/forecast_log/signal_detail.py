@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
-from datetime import date
+from datetime import date, timedelta
 import math
 from pathlib import Path
 from typing import Any
@@ -281,6 +281,107 @@ def _cross_factors_as_of(
                 }
             )
 
+    if market == "ssec":
+        from forecast_log.china import NATIONAL_TEAM_ETFS, national_team_etf_history
+
+        nt_hist = national_team_etf_history(root)
+        if nt_hist:
+            nt_days = sorted(nt_hist.keys())
+            nt_pos = bisect_left(nt_days, mkt_day.isoformat()) - 1
+            if nt_pos >= 0:
+                rec = nt_hist[nt_days[nt_pos]]
+                mz = rec.get("mean_z20")
+                cnt = int(rec.get("active_count") or 0)
+                yi = float(rec.get("total_rmb_yi") or 0.0)
+                trig = bool(rec.get("triggered"))
+                z_map = rec.get("etf_z20") or {}
+                short_tags = {"510300.SS": "沪300", "510050.SS": "上证50", "510500.SS": "中证500", "159919.SZ": "深300"}
+                sub_parts = [
+                    f"{short_tags.get(sym, sym)} {z_map[sym]:+.2f}"
+                    for sym, _ in NATIONAL_TEAM_ETFS
+                    if sym in z_map
+                ]
+                items.append(
+                    {
+                        "symbol": "HUIJIN·ETF",
+                        "label": "昨日四大宽基护盘（T-1）",
+                        "date": rec["date"],
+                        "close": round(yi, 2),
+                        "display": f"{yi:.1f}亿",
+                        "z20": round(float(mz), 2) if mz is not None else None,
+                        "metric": (
+                            f"均值 Z20 {float(mz):+.2f} ({cnt}只)"
+                            if mz is not None
+                            else f"{cnt}只有效"
+                        ),
+                        "tone": "bull" if trig else "neutral",
+                        "note": (
+                            ("★ 触发国家队宽基护盘买点（均值 Z20 ≥ +1.5）· " if trig else "未达 +1.5 护盘阈值 · ")
+                            + (" / ".join(sub_parts) if sub_parts else "")
+                        ),
+                    }
+                )
+
+        for sym, lbl in (("ASHR", "夜盘沪深300 · ASHR"), ("FXI", "夜盘中国大盘 · FXI")):
+            ser = get_series(root, sym)
+            if ser and ser.bars:
+                idx = _bar_index_lt(ser.bars, mkt_day)
+                if idx >= 0:
+                    c0 = float(ser.bars[idx].close)
+                    p1 = _pct(c0, float(ser.bars[idx - 1].close)) if idx >= 1 else None
+                    p5 = _pct(c0, float(ser.bars[idx - 5].close)) if idx >= 5 else None
+                    p20 = _pct(c0, float(ser.bars[idx - 20].close)) if idx >= 20 else None
+                    m_parts = []
+                    if p1 is not None:
+                        m_parts.append(f"1d {p1:+.2f}%")
+                    if p5 is not None:
+                        m_parts.append(f"5d {p5:+.2f}%")
+                    items.append(
+                        {
+                            "symbol": sym,
+                            "label": lbl,
+                            "date": ser.bars[idx].date.isoformat(),
+                            "close": round(c0, 2),
+                            "metric": " · ".join(m_parts) if m_parts else "—",
+                            "tone": "bull" if (p1 is not None and p1 > 0) else "bear" if (p1 is not None and p1 < 0) else "neutral",
+                            "note": (
+                                f"20d {p20:+.2f}% · 隔夜海外中国资产风向标（观察参考）"
+                                if p20 is not None
+                                else "隔夜海外中国资产风向标（观察参考）"
+                            ),
+                        }
+                    )
+
+        cny = get_series(root, "CNY=X")
+        if cny and cny.bars:
+            idx = _bar_index_lt(cny.bars, mkt_day)
+            if idx >= 0:
+                c0 = float(cny.bars[idx].close)
+                p5 = _pct(c0, float(cny.bars[idx - 5].close)) if idx >= 5 else None
+                p20 = _pct(c0, float(cny.bars[idx - 20].close)) if idx >= 20 else None
+                deprec = p20 is not None and p20 > 0
+                m_parts = []
+                if p5 is not None:
+                    m_parts.append(f"5d {p5:+.2f}%")
+                if p20 is not None:
+                    m_parts.append(f"20d {p20:+.2f}%")
+                items.append(
+                    {
+                        "symbol": "CNY=X",
+                        "label": "美元兑人民币 · USD/CNY",
+                        "date": cny.bars[idx].date.isoformat(),
+                        "close": round(c0, 4),
+                        "display": f"{c0:.4f}",
+                        "metric": " · ".join(m_parts) if m_parts else "—",
+                        "tone": "bear" if deprec else "bull" if (p20 is not None and p20 < 0) else "neutral",
+                        "note": (
+                            "20日上行（人民币贬值通道 → 触发卖出汇率共振项）"
+                            if deprec
+                            else "20日下行（人民币升值 → 外资汇率环境偏多）"
+                        ),
+                    }
+                )
+
     return items
 
 
@@ -456,6 +557,9 @@ def load_signal_detail(
                     sig_iso = str(us_date_str or row["us_date"])[:10]
             if mkt == "ssec" and sig_iso != mkt_day.isoformat():
                 us_row = conn.execute(
+                    "SELECT score, threshold, sell_threshold FROM signals WHERE market = 'ndx' AND date > ? ORDER BY date ASC LIMIT 1",
+                    (sig_iso,),
+                ).fetchone() or conn.execute(
                     "SELECT score, threshold, sell_threshold FROM signals WHERE market = 'ndx' AND date = ?",
                     (sig_iso,),
                 ).fetchone()
@@ -473,6 +577,9 @@ def load_signal_detail(
         sig_day = date.fromisoformat(sig_iso)
     except ValueError:
         sig_day = mkt_day
+
+    # ssec 的 sig_day 是已收盘的美股日期 D_us（严格 < mkt_day），读取 <= D_us 的收盘等价于 < D_us + 1d
+    factor_cutoff_day = min(mkt_day, sig_day + timedelta(days=1)) if mkt == "ssec" else sig_day
 
     return {
         "ok": True,
@@ -493,7 +600,7 @@ def load_signal_detail(
         },
         "cross_factors": _cross_factors_as_of(
             root,
-            sig_day,
+            factor_cutoff_day,
             mkt,
             mkt_day,
             is_buy_signal=bool(sig_row and sig_row.get("flag")),

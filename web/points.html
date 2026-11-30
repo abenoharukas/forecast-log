@@ -651,7 +651,7 @@
           file: "/api/cross/ssec",
           title: "Shanghai composite — A股跨市场买卖信号检验",
           docTitle: "Shanghai composite — A-shares buy & sell signals",
-          paneName: "Same US composite → 5-day A-share BUY & SELL signals",
+          paneName: "Pre-open US + National Team ETF flow → 5-day A-share BUY & SELL signals",
           panelTitle: "A股 · 上证综指 (000001.SS) — Factors & Decision Rule",
           markerOnEntryAt: false,
         },
@@ -1093,7 +1093,7 @@
 
         if (popTitleEl) {
           if (mkt === "ssec") {
-            popTitleEl.textContent = "美股信号 " + arrow.sigDay + " → A股入场 " + arrow.marketDay;
+            popTitleEl.textContent = "盘前信号（美股 " + arrow.sigDay + " · 宽基T-1）→ A股 " + arrow.marketDay;
           } else if (arrow.markerDay !== arrow.marketDay) {
             popTitleEl.textContent = "信号日 " + arrow.marketDay + " → 次日开盘 " + arrow.markerDay;
           } else {
@@ -1423,8 +1423,12 @@
           return v.toFixed(2) + " (" + (pctMove >= 0 ? "+" : "−") + Math.abs(pctMove).toFixed(2) + "%)";
         };
         const subParts = [];
-        if (base != null) subParts.push("基准收 " + Number(base).toFixed(2));
-        if (entry != null) subParts.push("入场开 " + Number(entry).toFixed(2));
+        if (base != null && entry != null && Math.abs(Number(base) - Number(entry)) < 1e-6) {
+          subParts.push("入场基准开 " + Number(entry).toFixed(2));
+        } else {
+          if (base != null) subParts.push("基准价 " + Number(base).toFixed(2));
+          if (entry != null) subParts.push("入场开 " + Number(entry).toFixed(2));
+        }
         if (c3 != null) subParts.push("d3 " + fmtRel(c3));
         if (c5 != null) subParts.push("d5 " + fmtRel(c5));
         vsub.textContent = subParts.join(" · ");
@@ -2173,12 +2177,12 @@
         ], ["", d.instrument, r.instrument]));
         const n2 = document.createElement("div");
         n2.className = "note";
-        n2.textContent = "Same flag on the same US session in both columns; only the market the bet settles in changes.";
+        n2.textContent = "Combines the strictly pre-open US composite trigger (D_us < T) with prior-day National Team broad-ETF stabilization surges (Share Z20 ≥ +1.5).";
         b2.appendChild(n2);
 
         if (d.summary_sell && d.summary_sell.all && d.summary_sell.all.signals != null) {
           const sa = d.summary_sell.all, sh = d.summary_sell.holdout;
-          const bsell = addBlock(aside, "SELL signal (≤ 10th pct, 5d down)");
+          const bsell = addBlock(aside, "SELL signal (≤ 10th pct + resonance, 5d down)");
           bsell.appendChild(makeTable([
             ["Signals", String(sa.signals), String(sh.signals)],
             ["1-3d hit vs actual", percent(sa.hit3) + " / " + percent(sa.base3), percent(sh.hit3) + " / " + percent(sh.base3)],
@@ -2205,8 +2209,8 @@
         const n4 = document.createElement("div");
         n4.className = "note";
         n4.textContent =
-          "A US signal dated D is known at 04:00 Beijing the next morning and filled at the 09:30 A-share open. " +
-          "In the Factors panel, you can toggle A-share specific filters (20-day MA trend, >1% open gap veto, 5-day pullback boost).";
+          "Overnight US signals (closed at 04:00/05:00 Beijing) and T-1 National Team broad-ETF surges (510300/510050/510500/159919 Share Z20 ≥ +1.5) enter immediately at the 09:30 A-share open (Open[T] → Close[T+4]). " +
+          "SELL signals require US short-volume resonance (Z20 ≥ +1.0, plus optional USD/CNY 20d depreciation) and are suppressed on Huijin rescue days.";
         b4.appendChild(n4);
       }
 
@@ -2545,10 +2549,114 @@
           container.appendChild(secCal);
         }
 
-        // 3a. 昨日反向 ETF 做空成交占比、Z20 与尾部期权偏度 ^SKEW（开盘前 T-1 口径）
+        const fmtSignedZ = (z) => (z == null || !Number.isFinite(Number(z)) ? "—" : "Z20 " + (Number(z) >= 0 ? "+" : "−") + Math.abs(Number(z)).toFixed(2));
+        const fmtSignedPct = (v) => (v == null || !Number.isFinite(Number(v)) ? "—" : (Number(v) >= 0 ? "+" : "−") + Math.abs(Number(v)).toFixed(2) + "%");
+        const appendMetricCard = (gridEl, titleText, subDate, valMain, pillText, pillTone, footNote) => {
+          const card = document.createElement("div");
+          card.className = "llm-ind-card";
+          const head = document.createElement("div");
+          head.className = "llm-ind-head";
+          const nm = document.createElement("span");
+          nm.className = "llm-ind-name";
+          nm.textContent = titleText;
+          const dt = document.createElement("span");
+          dt.className = "llm-ind-date";
+          dt.textContent = subDate || "";
+          head.appendChild(nm);
+          head.appendChild(dt);
+          card.appendChild(head);
+
+          const valRow = document.createElement("div");
+          valRow.className = "llm-ind-val";
+          const mainSpan = document.createElement("span");
+          mainSpan.style.fontWeight = "500";
+          mainSpan.textContent = valMain;
+          valRow.appendChild(mainSpan);
+          if (pillText) {
+            const pill = document.createElement("span");
+            pill.className = "kw-pill" + (pillTone ? " " + pillTone : "");
+            pill.textContent = pillText;
+            valRow.appendChild(pill);
+          }
+          card.appendChild(valRow);
+          if (footNote) {
+            const note = document.createElement("div");
+            note.className = "llm-ind-note";
+            note.textContent = footNote;
+            card.appendChild(note);
+          }
+          gridEl.appendChild(card);
+        };
+
+        // 3a-CN. A股国家队宽基护盘占比 Z20、夜盘 ASHR/FXI 与人民币汇率（开盘前 T-1 口径）
+        const chinaPos = bundle.china_positioning || {};
+        let secChina = null;
+        if (chinaPos.available) {
+          secChina = document.createElement("section");
+          secChina.className = "news-section";
+          const h2Cn = document.createElement("h2");
+          h2Cn.textContent = "A股国家队宽基护盘与夜盘中概汇率（开盘前 T-1 · " + (chinaPos.as_of || "最新收盘") + "）";
+          secChina.appendChild(h2Cn);
+
+          const cnGrid = document.createElement("div");
+          cnGrid.className = "llm-ind-grid";
+
+          if (chinaPos.huijin) {
+            const hj = chinaPos.huijin;
+            const z = hj.mean_z20;
+            const pTone = hj.triggered ? "risk-on" : z != null && z >= 1.0 ? "watch" : "";
+            appendMetricCard(
+              cnGrid,
+              "四大宽基护盘占比 (T-1)",
+              hj.date ? hj.date.slice(5) : "",
+              Number(hj.total_rmb_yi || 0).toFixed(1) + "亿",
+              fmtSignedZ(z),
+              pTone,
+              (hj.status || "") + (hj.breakdown ? " · " + hj.breakdown : "")
+            );
+          }
+          [chinaPos.ashr && ["夜盘沪深300 · ASHR", chinaPos.ashr], chinaPos.fxi && ["夜盘中国大盘 · FXI", chinaPos.fxi]]
+            .filter(Boolean)
+            .forEach(([cardTitle, it]) => {
+              const c1 = it.chg_1d;
+              const pTone = c1 != null && c1 > 0.3 ? "risk-on" : c1 != null && c1 < -0.3 ? "risk-off" : "";
+              const subParts = [];
+              if (it.chg_5d != null) subParts.push("5d " + fmtSignedPct(it.chg_5d));
+              if (it.chg_20d != null) subParts.push("20d " + fmtSignedPct(it.chg_20d));
+              appendMetricCard(
+                cnGrid,
+                cardTitle,
+                it.date ? it.date.slice(5) : "",
+                Number(it.close).toFixed(2),
+                c1 != null ? "1d " + fmtSignedPct(c1) : "已收盘",
+                pTone,
+                subParts.length ? subParts.join(" · ") + "（观察参考）" : "隔夜海外中国资产风向标"
+              );
+            });
+          if (chinaPos.cny) {
+            const cx = chinaPos.cny;
+            const dep = Boolean(cx.deprec_20d);
+            const subParts = [];
+            if (cx.chg_5d != null) subParts.push("5d " + fmtSignedPct(cx.chg_5d));
+            if (cx.status) subParts.push(cx.status);
+            appendMetricCard(
+              cnGrid,
+              "美元兑人民币 USD/CNY",
+              cx.date ? cx.date.slice(5) : "",
+              Number(cx.close).toFixed(4),
+              cx.chg_20d != null ? "20d " + fmtSignedPct(cx.chg_20d) : (dep ? "贬值通道" : "企稳升值"),
+              dep ? "risk-off" : "risk-on",
+              subParts.join(" · ")
+            );
+          }
+          secChina.appendChild(cnGrid);
+        }
+
+        // 3a-US. 昨日反向 ETF 做空成交占比、Z20 与尾部期权偏度 ^SKEW（开盘前 T-1 口径）
         const shortPos = bundle.short_positioning || {};
+        let secShort = null;
         if (shortPos.available) {
-          const secShort = document.createElement("section");
+          secShort = document.createElement("section");
           secShort.className = "news-section";
           const h2Short = document.createElement("h2");
           h2Short.textContent = "昨日做空成交占比与尾部期权（开盘前 T-1 · " + (shortPos.as_of || "最新收盘") + "）";
@@ -2557,50 +2665,13 @@
           const posGrid = document.createElement("div");
           posGrid.className = "llm-ind-grid";
 
-          const fmtSignedZ = (z) => (z == null || !Number.isFinite(Number(z)) ? "—" : "Z20 " + (Number(z) >= 0 ? "+" : "−") + Math.abs(Number(z)).toFixed(2));
-          const addShortCard = (titleText, subDate, valMain, pillText, pillTone, footNote) => {
-            const card = document.createElement("div");
-            card.className = "llm-ind-card";
-            const head = document.createElement("div");
-            head.className = "llm-ind-head";
-            const nm = document.createElement("span");
-            nm.className = "llm-ind-name";
-            nm.textContent = titleText;
-            const dt = document.createElement("span");
-            dt.className = "llm-ind-date";
-            dt.textContent = subDate || "";
-            head.appendChild(nm);
-            head.appendChild(dt);
-            card.appendChild(head);
-
-            const valRow = document.createElement("div");
-            valRow.className = "llm-ind-val";
-            const mainSpan = document.createElement("span");
-            mainSpan.style.fontWeight = "500";
-            mainSpan.textContent = valMain;
-            valRow.appendChild(mainSpan);
-            if (pillText) {
-              const pill = document.createElement("span");
-              pill.className = "kw-pill" + (pillTone ? " " + pillTone : "");
-              pill.textContent = pillText;
-              valRow.appendChild(pill);
-            }
-            card.appendChild(valRow);
-            if (footNote) {
-              const note = document.createElement("div");
-              note.className = "llm-ind-note";
-              note.textContent = footNote;
-              card.appendChild(note);
-            }
-            posGrid.appendChild(card);
-          };
-
           [shortPos.spy && ["标普做空比 (SH+2×SDS)", shortPos.spy], shortPos.qqq && ["纳指做空比 (PSQ+2×QID)", shortPos.qqq], shortPos.us && ["全美反向ETF合计做空比", shortPos.us]]
             .filter(Boolean)
             .forEach(([cardTitle, it]) => {
               const z = it.z20;
-              const pTone = z != null && z >= 1.5 ? "watch" : z != null && z >= 0.5 ? "risk-off" : "";
-              addShortCard(
+              const pTone = z != null && z >= 1.5 ? "watch" : z != null && z >= 1.0 ? "risk-off" : "";
+              appendMetricCard(
+                posGrid,
                 cardTitle,
                 it.date ? it.date.slice(5) : "",
                 Number(it.ratio_pct).toFixed(2) + "%",
@@ -2613,7 +2684,8 @@
           if (shortPos.skew) {
             const sk = shortPos.skew;
             const d20Str = sk.chg_20d != null ? "20d " + (sk.chg_20d >= 0 ? "+" : "−") + Math.abs(sk.chg_20d).toFixed(1) : "";
-            addShortCard(
+            appendMetricCard(
+              posGrid,
               "尾部期权偏度 ^SKEW",
               sk.date ? sk.date.slice(5) : "",
               Number(sk.close).toFixed(2),
@@ -2624,7 +2696,14 @@
           }
 
           secShort.appendChild(posGrid);
-          container.appendChild(secShort);
+        }
+
+        if (activeMarket === "ssec") {
+          if (secChina) container.appendChild(secChina);
+          if (secShort) container.appendChild(secShort);
+        } else {
+          if (secShort) container.appendChild(secShort);
+          if (secChina) container.appendChild(secChina);
         }
 
         // 3b. 跨资产参考指标快照
@@ -3429,6 +3508,7 @@
           });
 
           renderAside(cfg.key, data);
+          if (newsBundle) renderNewsPanel(newsBundle);
           loadMarketChat(cfg.key);
           loadMajorEvents(cfg.key);
           initCtxbar(

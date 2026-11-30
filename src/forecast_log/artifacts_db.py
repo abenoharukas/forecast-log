@@ -116,19 +116,20 @@ def _question_meta(market: str, instrument: str) -> dict[str, Any]:
             "question": {
                 "horizon": HORIZON,
                 "text": (
-                    f"Same cross-asset risk appetite long → is the {TARGET_NAME} close {HORIZON} A-share sessions "
-                    "later above the basis close?"
+                    f"Pre-open US cross-asset + National Team ETF flow → is the {TARGET_NAME} close {HORIZON} sessions "
+                    "from open above today's open?"
                 ),
                 "factors": [
-                    "The signal uses five pre-open US cross-asset factors, 90th percentile of expanding history",
-                    "Add: within 3 days before CPI, or 3-7 days before NFP, with the score at or above the median",
-                    "Guard: veto chasing when Shanghai composite opens more than +1.0% above prior close",
+                    "BUY trigger 1 — US pre-open 5-factor composite ≥ 90th percentile (or CPI 0-3d / NFP 3-7d ≥ median)",
+                    "BUY trigger 2 — National Team 4 broad-ETF share-of-turnover mean Z20 ≥ +1.5 (510300/510050/510500/159919)",
+                    "BUY guard — veto chasing when Shanghai composite opens more than +1.0% above prior close",
+                    "SELL confirmation — US composite ≤ 10th percentile confirmed by US short surge (Z20 ≥ +1.0) or RMB depreciation (CNY=X 20d > 0)",
                 ],
                 "rule": (
-                    "A US signal dated D is known at 04:00 Beijing the next morning, "
-                    "so the first A-share session after D is the one that settles it. That session's close is the "
-                    f"basis of the call; the call is a hit if the close {HORIZON} A-share sessions later is above it. "
-                    "The open of that session is recorded as `entry` — the price you could actually pay."
+                    "Strictly pre-open (`T-1` closed data only): combine the overnight US cross-asset trigger (`D_us < T`) "
+                    "with prior-day National Team broad-ETF stabilization surges (`Share Z20 ≥ +1.5`, guarded by `gap ≤ +1.0%`). "
+                    "Confirm SELL signals with US inverse-ETF short surges (`Z20 ≥ +1.0`) or RMB depreciation (`CNY=X 20d > 0`), "
+                    f"suppressing shorts on Huijin rescue days. Entry and basis equal `Open[T]`, settled at `Close[T+2]` and `Close[T+{HORIZON - 1}]`."
                 ),
             },
         }
@@ -176,61 +177,51 @@ def _contexts_for_market(
     first_day = dates[0] if dates else None
     ref_dates = signal_dates if signal_dates is not None else dates
     ref_first_day = ref_dates[0] if ref_dates else first_day
-    base = [
-        {**item, "available_from": item.get("available_from") or ref_first_day}
-        if item["key"] == "composite"
-        else dict(item)
-        for item in CONTEXTS
-    ]
-    extra: list[dict[str, Any]] = []
     if market == "ssec":
-        extra.append(
+        from forecast_log.china import ssec_contexts
+
+        raw_items = ssec_contexts(first_day, ref_first_day)
+    else:
+        base = [
+            {**item, "available_from": item.get("available_from") or ref_first_day}
+            if item["key"] == "composite"
+            else dict(item)
+            for item in CONTEXTS
+        ]
+        extra: list[dict[str, Any]] = [
             {
-                "key": "ssec_gap_veto",
-                "label": "A-share open gap > +1.0%",
+                "key": "tnx_surge_veto",
+                "label": "US 10Y Treasury pre-open guard (5d ≥ +15bp)",
+                "kind": "veto",
+                "required": True,
+                "note": "基本必选因子：开盘前 10Y 美债收益率 5 日急升 ≥ +15bp 时否决买入（被砍样本胜率仅 35.7%）",
+                "available_from": first_day,
+            },
+            {
+                "key": "oil_surge_veto",
+                "label": "Crude oil surge (USO 20d ≥ +12%)",
                 "kind": "veto",
                 "default": True,
-                "note": "A 股次日高开超过 +1.0% 时否决追高（被砍样本 5 日均值 -0.55%）",
+                "note": "开盘前 WTI 原油 USO 20 日大涨 ≥ +12%（能源通胀冲击）时否决买入",
+                "available_from": "2006-05-10",
+            },
+            {
+                "key": "skew_tail_veto",
+                "label": "Options tail-risk guard (^SKEW ≥ 145)",
+                "kind": "veto",
+                "default": True,
+                "note": "开盘前 Cboe SKEW ≥ 145（机构重度买远端暴跌 Put 保护）时否决买入",
                 "available_from": first_day,
-            }
-        )
-    else:
-        extra.extend(
-            [
-                {
-                    "key": "tnx_surge_veto",
-                    "label": "US 10Y Treasury pre-open guard (5d ≥ +15bp)",
-                    "kind": "veto",
-                    "required": True,
-                    "note": "基本必选因子：开盘前 10Y 美债收益率 5 日急升 ≥ +15bp 时否决买入（被砍样本胜率仅 35.7%）",
-                    "available_from": first_day,
-                },
-                {
-                    "key": "oil_surge_veto",
-                    "label": "Crude oil surge (USO 20d ≥ +12%)",
-                    "kind": "veto",
-                    "default": True,
-                    "note": "开盘前 WTI 原油 USO 20 日大涨 ≥ +12%（能源通胀冲击）时否决买入",
-                    "available_from": "2006-05-10",
-                },
-                {
-                    "key": "skew_tail_veto",
-                    "label": "Options tail-risk guard (^SKEW ≥ 145)",
-                    "kind": "veto",
-                    "default": True,
-                    "note": "开盘前 Cboe SKEW ≥ 145（机构重度买远端暴跌 Put 保护）时否决买入",
-                    "available_from": first_day,
-                },
-                {
-                    "key": "short_vol_resonance",
-                    "label": "Inverse ETF short-volume surge (Short Z20 ≥ +1.0)",
-                    "kind": "sell_confirm",
-                    "default": True,
-                    "note": "做空放量共振：昨日反向 ETF 名义成交占比 Z20 ≥ +1.0 确认卖出；保留买入侧逼空信号（Z20 ≥ +1.5）不否决",
-                    "available_from": "2006-08-10",
-                },
-            ]
-        )
+            },
+            {
+                "key": "short_vol_resonance",
+                "label": "Inverse ETF short-volume surge (Short Z20 ≥ +1.0)",
+                "kind": "sell_confirm",
+                "default": True,
+                "note": "做空放量共振：昨日反向 ETF 名义成交占比 Z20 ≥ +1.0 确认卖出；保留买入侧逼空信号（Z20 ≥ +1.5）不否决",
+                "available_from": "2006-08-10",
+            },
+        ]
         if market in ("spy", "qqq"):
             gap_pct_txt = "+2.0%" if market == "qqq" else "+1.5%"
             extra.append(
@@ -243,9 +234,10 @@ def _contexts_for_market(
                     "available_from": first_day,
                 }
             )
+        raw_items = [*base, *extra]
 
     cleaned: list[dict[str, Any]] = []
-    for item in [*base, *extra]:
+    for item in raw_items:
         out: dict[str, Any] = {"key": item["key"]}
         for field in ("label", "kind", "group", "group_label", "note", "available_from"):
             if item.get(field):
@@ -456,18 +448,21 @@ def _compute_ssec_summary_and_bands(rows: list[Any], ndx_doc: dict | None, holdo
     bands: list[dict[str, Any]] = []
     reference: dict[str, Any] | None = None
     if ndx_doc is not None and ndx_doc.get("time") and ndx_doc.get("score"):
+        from bisect import bisect_right
+
         us_days = ndx_doc["time"]
         us_scores = ndx_doc["score"]
         scored = []
-        pointer = 0
         for r in rows:
             if not r["flag"] or r["outcome"] is None:
                 continue
-            day = r["date"]
-            while pointer + 1 < len(us_days) and us_days[pointer + 1] < day:
-                pointer += 1
-            if us_scores[pointer] is not None:
-                scored.append((float(us_scores[pointer]), int(r["outcome"])))
+            us_ref = r["us_date"]
+            if us_ref:
+                pos = min(bisect_right(us_days, str(us_ref)), len(us_days) - 1)
+            else:
+                pos = max(0, bisect_left(us_days, str(r["date"])) - 1)
+            if 0 <= pos < len(us_scores) and us_scores[pos] is not None:
+                scored.append((float(us_scores[pos]), int(r["outcome"])))
         if scored:
             ordered = sorted(scored)
             size = len(ordered) // 10
@@ -520,6 +515,8 @@ def build_cross_bundle(doc: dict, market: str) -> dict:
     for k in components:
         if k != "sell_composite" and k not in ordered_keys:
             ordered_keys.append(k)
+    if market == "ssec" and "sell_composite" in components and "sell_composite" not in ordered_keys:
+        ordered_keys.append("sell_composite")
     positions = {key: i for i, key in enumerate(ordered_keys)}
 
     instrument = str(doc.get("instrument") or DEFAULT_INSTRUMENTS.get(market, market))
@@ -604,12 +601,12 @@ def save_cross_market(root: Path, market: str, doc: dict) -> int:
     fetched_at = str(bundle["row"]["fetched_at"] or datetime.now(timezone.utc).isoformat(timespec="seconds"))
     conn = connect(db_path(root))
     try:
+        select_cols = ", ".join(f"s.{c}" for c in ("date", *SIGNAL_COLUMNS, "factors_packed", "fetched_at"))
         existing = {
             row["date"]: row
             for row in conn.execute(
-                """
-                SELECT s.date, s.flag, s.sell_flag, s.sell_threshold, s.score, s.outcome, s.factors_packed, s.fetched_at,
-                       COALESCE(b.is_closed, 1) AS is_closed
+                f"""
+                SELECT {select_cols}, COALESCE(b.is_closed, 1) AS is_closed
                 FROM signals s
                 LEFT JOIN bars b ON b.symbol = ? AND b.date = s.date
                 WHERE s.market = ?
@@ -625,14 +622,8 @@ def save_cross_market(root: Path, market: str, doc: dict) -> int:
                 prev is None
                 or prev["is_closed"] == 0
                 or not s.get("is_closed", 1)
-                or (prev["outcome"] is None and s.get("outcome") is not None)
-                or (prev["sell_flag"] is None and s.get("sell_flag") is not None)
-                or (prev["sell_threshold"] is None and s.get("sell_threshold") is not None)
-                or prev["flag"] != s.get("flag")
-                or prev["sell_flag"] != s.get("sell_flag")
-                or prev["score"] != s.get("score")
-                or prev["outcome"] != s.get("outcome")
                 or prev["factors_packed"] != s.get("factors_packed")
+                or any(prev[col] != s.get(col) for col in SIGNAL_COLUMNS)
             ):
                 dirty_indices.add(idx)
                 if prev is None or prev["is_closed"] == 0 or not s.get("is_closed", 1):
@@ -644,13 +635,9 @@ def save_cross_market(root: Path, market: str, doc: dict) -> int:
             prev = existing.get(s["date"])
             if (
                 prev is None
-                or prev["flag"] != s.get("flag")
-                or prev["sell_flag"] != s.get("sell_flag")
-                or prev["sell_threshold"] != s.get("sell_threshold")
-                or prev["score"] != s.get("score")
-                or prev["outcome"] != s.get("outcome")
                 or prev["factors_packed"] != s.get("factors_packed")
                 or prev["fetched_at"] != fetched_at
+                or any(prev[col] != s.get(col) for col in SIGNAL_COLUMNS)
             ):
                 dirty_indices.add(idx)
 
@@ -658,23 +645,28 @@ def save_cross_market(root: Path, market: str, doc: dict) -> int:
             # 至少刷新最后一行上的 fetched_at 水位线，确保 _needs_refresh 能读到最新重算时刻
             dirty_indices.add(len(all_sessions) - 1)
 
+        first_date = all_sessions[0]["date"] if all_sessions else None
+        has_stale_head = bool(first_date and any(d < first_date for d in existing))
         sessions_to_write = [all_sessions[i] for i in sorted(dirty_indices)]
-        if sessions_to_write:
+        if sessions_to_write or has_stale_head:
             cols = ("market", "date", *SIGNAL_COLUMNS, "factors_packed", "fetched_at")
             placeholders = ",".join("?" for _ in cols)
             updates = ", ".join(f"{c} = excluded.{c}" for c in (*SIGNAL_COLUMNS, "factors_packed", "fetched_at"))
             with conn:
-                conn.executemany(
-                    f"""
-                    INSERT INTO signals ({",".join(cols)})
-                    VALUES ({placeholders})
-                    ON CONFLICT(market, date) DO UPDATE SET {updates}
-                    """,
-                    [
-                        tuple([market, s["date"], *[s.get(c) for c in SIGNAL_COLUMNS], s["factors_packed"], fetched_at])
-                        for s in sessions_to_write
-                    ],
-                )
+                if has_stale_head and first_date:
+                    conn.execute("DELETE FROM signals WHERE market = ? AND date < ?", (market, first_date))
+                if sessions_to_write:
+                    conn.executemany(
+                        f"""
+                        INSERT INTO signals ({",".join(cols)})
+                        VALUES ({placeholders})
+                        ON CONFLICT(market, date) DO UPDATE SET {updates}
+                        """,
+                        [
+                            tuple([market, s["date"], *[s.get(c) for c in SIGNAL_COLUMNS], s["factors_packed"], fetched_at])
+                            for s in sessions_to_write
+                        ],
+                    )
         return len(sessions_to_write)
     finally:
         conn.close()
@@ -749,21 +741,10 @@ def load_cross_market(root: Path, market: str, _include_cross_ref: bool = True) 
         for pos, ctx in enumerate(contexts)
     }
     if market == "ssec":
-        if ndx_doc and ndx_doc.get("time") and (ndx_doc.get("components") or {}).get("sell_composite"):
-            us_days = ndx_doc["time"]
-            us_sell_comp = ndx_doc["components"]["sell_composite"]
-            ssec_sell_comp: list[int] = []
-            for idx, day in enumerate(dates):
-                prev_day = dates[idx - 1] if idx > 0 else None
-                high = bisect_left(us_days, day)
-                low = max(0, high - 1) if prev_day is None else bisect_left(us_days, prev_day)
-                hit = 0
-                for j in range(high - 1, low - 1, -1):
-                    if us_sell_comp[j]:
-                        hit = 1
-                        break
-                ssec_sell_comp.append(hit)
-            doc["components"]["sell_composite"] = ssec_sell_comp
+        sell_slot = len(contexts)
+        unpacked_sell = [_unpack_factor_slot(int(r["factors_packed"]), sell_slot) for r in rows]
+        if any(unpacked_sell):
+            doc["components"]["sell_composite"] = unpacked_sell
         else:
             doc["components"]["sell_composite"] = [int(r["sell_flag"] or 0) for r in rows]
     else:

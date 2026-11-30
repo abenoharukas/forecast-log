@@ -23,6 +23,16 @@ const SHORT_RESONANCE_Z20 = 1.0;
 const SHORT_SQUEEZE_Z20 = 1.5;
 const SPY_GAP_VETO_RET = 0.015;
 const QQQ_GAP_VETO_RET = 0.02;
+const SSEC_GAP_VETO_RET = 0.01;
+const HUIJIN_MIN_ACTIVE_ETFS = 3;
+const HUIJIN_SHARE_Z20_THRESHOLD = 1.5;
+
+export const NATIONAL_TEAM_ETFS = [
+  ["510300.SS", "沪300"],
+  ["510050.SS", "上证50"],
+  ["510500.SS", "中证500"],
+  ["159919.SZ", "深300"],
+];
 
 const FACTORS = [
   ["^TNX", "diff20", -1.0],
@@ -40,6 +50,16 @@ const DEFAULT_US_CONTEXTS = [
   "oil_surge_veto",
   "skew_tail_veto",
   "short_vol_resonance",
+];
+
+const DEFAULT_SSEC_CONTEXTS = [
+  "composite",
+  "cal_cpi",
+  "cal_nfp",
+  "huijin_etf_buy",
+  "ssec_gap_veto",
+  "short_vol_resonance",
+  "cny_deprec_confirm",
 ];
 
 const SIGNAL_WRITE_COLS = [
@@ -89,7 +109,7 @@ const COMPARE_COLS = [
   "factors_packed",
 ];
 
-function lowerBound(arr, target) {
+export function lowerBound(arr, target) {
   let lo = 0;
   let hi = arr.length;
   while (lo < hi) {
@@ -100,7 +120,7 @@ function lowerBound(arr, target) {
   return lo;
 }
 
-function upperBound(arr, target) {
+export function upperBound(arr, target) {
   let lo = 0;
   let hi = arr.length;
   while (lo < hi) {
@@ -298,6 +318,19 @@ function isoToEpochDay(iso) {
   return Math.floor(Date.parse(`${iso}T00:00:00Z`) / 86400000);
 }
 
+function addDaysIso(iso, deltaDays) {
+  return new Date(Date.parse(`${iso}T00:00:00Z`) + deltaDays * 86400000).toISOString().slice(0, 10);
+}
+
+function nextWeekdayIso(iso) {
+  let ms = Date.parse(`${iso}T00:00:00Z`) + 86400000;
+  while (true) {
+    const wd = new Date(ms).getUTCDay();
+    if (wd !== 0 && wd !== 6) return new Date(ms).toISOString().slice(0, 10);
+    ms += 86400000;
+  }
+}
+
 function calendarDistances(calendar, dates) {
   if (!calendar || typeof calendar !== "object") return null;
   const dayEpochs = dates.map(isoToEpochDay);
@@ -329,6 +362,133 @@ function buildRecentNewsLabelMap(newsIndicators) {
     });
   }
   return map;
+}
+
+export function normSsecVolume(vol) {
+  if (vol === null || vol === undefined) return null;
+  const v = Number(vol);
+  if (!Number.isFinite(v) || v <= 0) return null;
+  return v > 50_000_000 ? v / 10000.0 : v;
+}
+
+/**
+ * Mirrors Python `china.py::national_team_etf_history`.
+ * Computes per-ETF 20-day rolling log(turnover_share) Z-scores across
+ * 510300.SS, 510050.SS, 510500.SS, and 159919.SZ on closed bars only.
+ */
+export function computeNationalTeamHistory(ssecBars, factorBarsBySym) {
+  const ssecDenom = new Map();
+  for (const b of ssecBars || []) {
+    if (b.is_closed !== undefined && Number(b.is_closed) === 0) continue;
+    const c = Number(b.close);
+    const nv = normSsecVolume(b.volume);
+    if (Number.isFinite(c) && c > 0 && nv !== null && nv > 0) {
+      ssecDenom.set(b.date, c * nv);
+    }
+  }
+  const out = new Map();
+  if (!ssecDenom.size) return out;
+
+  const perEtfZ = new Map();
+  const perEtfYi = new Map();
+  for (const [sym] of NATIONAL_TEAM_ETFS) {
+    const bars = factorBarsBySym.get(sym) || [];
+    if (!bars.length) continue;
+    const pts = [];
+    const yiMap = new Map();
+    for (const b of bars) {
+      if (b.is_closed !== undefined && Number(b.is_closed) === 0) continue;
+      const c = Number(b.close);
+      const v = Number(b.volume);
+      if (!Number.isFinite(c) || c <= 0 || !Number.isFinite(v) || v <= 0) continue;
+      const dv = c * v;
+      yiMap.set(b.date, dv / 1e8);
+      const den = ssecDenom.get(b.date);
+      if (den && den > 0) pts.push([b.date, Math.log(dv / den)]);
+    }
+    perEtfYi.set(sym, yiMap);
+    if (pts.length < 20) continue;
+    const zMap = new Map();
+    for (let idx = 19; idx < pts.length; idx += 1) {
+      let sum = 0;
+      for (let k = idx - 19; k <= idx; k += 1) sum += pts[k][1];
+      const mu = sum / 20;
+      let sq = 0;
+      for (let k = idx - 19; k <= idx; k += 1) sq += (pts[k][1] - mu) ** 2;
+      const std = Math.sqrt(sq / 20);
+      if (std > 0) zMap.set(pts[idx][0], (pts[idx][1] - mu) / std);
+    }
+    perEtfZ.set(sym, zMap);
+  }
+
+  const sortedDays = [...ssecDenom.keys()].sort();
+  for (const dIso of sortedDays) {
+    const zItems = [];
+    let totalYi = 0;
+    const yiBreakdown = {};
+    const zBreakdown = {};
+    for (const [sym] of NATIONAL_TEAM_ETFS) {
+      const ym = perEtfYi.get(sym);
+      if (ym && ym.has(dIso)) {
+        const yiVal = ym.get(dIso);
+        totalYi += yiVal;
+        yiBreakdown[sym] = Math.round(yiVal * 100) / 100;
+      }
+      const zm = perEtfZ.get(sym);
+      if (zm && zm.has(dIso)) {
+        const zv = zm.get(dIso);
+        zItems.push([sym, zv]);
+        zBreakdown[sym] = Math.round(zv * 100) / 100;
+      }
+    }
+    if (!zItems.length && totalYi <= 0) continue;
+    let meanZ = null;
+    let maxZ = null;
+    let topSym = null;
+    if (zItems.length) {
+      let zSum = 0;
+      maxZ = -Infinity;
+      for (const [sym, zv] of zItems) {
+        zSum += zv;
+        if (zv > maxZ) {
+          maxZ = zv;
+          topSym = sym;
+        }
+      }
+      meanZ = zSum / zItems.length;
+    }
+    const activeCnt = zItems.length;
+    const triggered = Boolean(
+      activeCnt >= HUIJIN_MIN_ACTIVE_ETFS && meanZ !== null && meanZ >= HUIJIN_SHARE_Z20_THRESHOLD,
+    );
+    out.set(dIso, {
+      date: dIso,
+      active_count: activeCnt,
+      mean_z20: meanZ !== null ? Math.round(meanZ * 10000) / 10000 : null,
+      max_z20: maxZ !== null ? Math.round(maxZ * 10000) / 10000 : null,
+      top_symbol: topSym,
+      total_rmb_yi: Math.round(totalYi * 100) / 100,
+      etf_yi: yiBreakdown,
+      etf_z20: zBreakdown,
+      triggered,
+    });
+  }
+  return out;
+}
+
+export function computeCnyDeprecFlags(dates, cnyBars) {
+  const closed = (cnyBars || []).filter(
+    (b) => (b.is_closed === undefined || Number(b.is_closed) !== 0) && Number(b.close) > 0,
+  );
+  if (closed.length < 21) return new Array(dates.length).fill(0);
+  const cDates = closed.map((b) => b.date);
+  const cVals = closed.map((b) => Number(b.close));
+  const out = new Array(dates.length);
+  for (let i = 0; i < dates.length; i += 1) {
+    const idx = lowerBound(cDates, dates[i]) - 1;
+    out[i] = idx >= 20 && cVals[idx - 20] > 0 && cVals[idx] > cVals[idx - 20] ? 1 : 0;
+  }
+  return out;
 }
 
 export function computeShortZ20Pre(dates, factorBars, spyBars, qqqBars) {
@@ -500,7 +660,6 @@ export function computeUsMarket({
     if (i < MIN_HISTORY || sortedHistory.length < MIN_HISTORY) continue;
 
     const day = dates[i];
-    const newsDay = i > 0 ? dates[i - 1] : day;
     const threshold = quantileSorted(sortedHistory, QUANTILE);
     const sellThreshold = quantileSorted(sortedHistory, SELL_QUANTILE);
     const middle = quantileSorted(sortedHistory, 0.5);
@@ -612,14 +771,137 @@ export function computeUsMarket({
   return { rows, rawRows, orderedKeys };
 }
 
-/**
- * Pure computation of A-share (`ssec`) signals mapped from `ndx` (mirrors `china.py::document`).
- */
-export function computeSsecMarket({ ndxResult, ssecBars, contextKeys, fetchedAt, rnd }) {
-  const ndxRaw = ndxResult.rawRows;
-  if (!ndxRaw.length || !ssecBars.length) return { rows: [] };
+function buildTailPreopenRow({
+  ndxBars,
+  factorBarsBySym,
+  spyBars,
+  qqqBars,
+  calendar,
+  virtDay,
+  rnd,
+}) {
+  if (!ndxBars || !ndxBars.length || !factorBarsBySym) return null;
+  const extDates = [...ndxBars.map((b) => b.date), virtDay];
+  const extScores = computeComposite(extDates, factorBarsBySym);
+  const lastScore = extScores[extScores.length - 1];
+  if (!Number.isFinite(lastScore)) return null;
 
-  const ndxDates = ndxRaw.map((r) => r.date);
+  const sortedValid = [];
+  for (let i = 0; i < extScores.length; i += 1) {
+    if (Number.isFinite(extScores[i])) insertSorted(sortedValid, extScores[i]);
+  }
+  if (sortedValid.length < MIN_HISTORY) return null;
+
+  const threshold = quantileSorted(sortedValid, QUANTILE);
+  const sellThreshold = quantileSorted(sortedValid, SELL_QUANTILE);
+  const middle = quantileSorted(sortedValid, 0.5);
+
+  let calCpi = 0;
+  let calNfp = 0;
+  const calDists = calendarDistances(calendar, [virtDay]);
+  if (calDists) {
+    const aboveMid = lastScore >= middle;
+    calCpi = aboveMid && calDists.cpi[0] <= CPI_WINDOW ? 1 : 0;
+    calNfp = aboveMid && calDists.nfp[0] >= NFP_LOW && calDists.nfp[0] <= NFP_HIGH ? 1 : 0;
+  }
+
+  const compFlag = lastScore >= threshold ? 1 : 0;
+  const sellCompFlag = lastScore <= sellThreshold ? 1 : 0;
+
+  const tnxPre = alignSeries(extDates, factorBarsBySym.get("^TNX") || []);
+  const tnxD5 = factorLeg(tnxPre, "diff5");
+  const d5Last = tnxD5[tnxD5.length - 1];
+  const tnxSurge = Number.isFinite(d5Last) && d5Last >= TNX_SURGE_5D_BP ? 1 : 0;
+
+  const szArr = computeShortZ20Pre([virtDay], factorBarsBySym, spyBars, qqqBars);
+  const szVal = szArr[0];
+  let shortRes = 0;
+  let shortOk = true;
+  if (Number.isFinite(szVal)) {
+    shortOk = szVal >= SHORT_RESONANCE_Z20;
+    if (szVal >= SHORT_SQUEEZE_Z20) shortRes = 2;
+    else if (szVal >= SHORT_RESONANCE_Z20) shortRes = 1;
+  }
+
+  const flag = (compFlag || calCpi || calNfp) && !tnxSurge ? 1 : 0;
+  const sellFlag = sellCompFlag && shortOk ? 1 : 0;
+  return {
+    date: virtDay,
+    score: rnd(lastScore, 4),
+    flag,
+    sell_flag: sellFlag,
+    comp: {
+      composite: compFlag,
+      cal_cpi: calCpi,
+      cal_nfp: calNfp,
+      tnx_surge_veto: tnxSurge,
+      sell_composite: sellCompFlag,
+      short_vol_resonance: shortRes,
+    },
+  };
+}
+
+/**
+ * Pure computation of A-share (`ssec`) signals (mirrors `china.py::_build_session_state` + `document`).
+ *
+ * Strictly pre-open (`T-1`):
+ *   - Maps `ndx` pre-open rows back to their closed US session `D_us < T`
+ *   - Adds National Team broad-ETF stabilization surges (`huijin_etf_buy`, `Share Z20 >= +1.5`)
+ *   - Settles at `Open[T] -> Close[T+2] / Close[T+4]`
+ *   - Confirms `SELL` with `short_vol_resonance` (`Z20 >= +1.0`) and packs `cny_deprec_confirm` + `sell_composite`
+ */
+export function computeSsecMarket({
+  ndxResult,
+  ndxBars = [],
+  ssecBars,
+  factorBarsBySym = new Map(),
+  spyBars = [],
+  qqqBars = [],
+  calendar = null,
+  contextKeys,
+  fetchedAt,
+  rnd,
+}) {
+  const baseNdxRaw = ndxResult.rawRows || [];
+  if (!baseNdxRaw.length || !ssecBars.length) return { rows: [] };
+
+  const closedUs = (ndxBars || [])
+    .filter((b) => b.is_closed === undefined || Number(b.is_closed) !== 0)
+    .map((b) => b.date);
+
+  const effNdxRaw = [...baseNdxRaw];
+  const closeDays = [];
+  for (let u = 0; u < baseNdxRaw.length; u += 1) {
+    const openDay = baseNdxRaw[u].date;
+    if (closedUs.length) {
+      const pos = lowerBound(closedUs, openDay) - 1;
+      if (pos >= 0) {
+        closeDays.push(closedUs[pos]);
+        continue;
+      }
+    }
+    closeDays.push(u > 0 ? baseNdxRaw[u - 1].date : addDaysIso(openDay, -1));
+  }
+
+  if (ndxBars.length && closedUs.length && closeDays.length && closedUs[closedUs.length - 1] > closeDays[closeDays.length - 1]) {
+    const virtDay = nextWeekdayIso(ndxBars[ndxBars.length - 1].date);
+    if (virtDay > baseNdxRaw[baseNdxRaw.length - 1].date) {
+      const tail = buildTailPreopenRow({
+        ndxBars,
+        factorBarsBySym,
+        spyBars,
+        qqqBars,
+        calendar,
+        virtDay,
+        rnd,
+      });
+      if (tail) {
+        effNdxRaw.push(tail);
+        closeDays.push(closedUs[closedUs.length - 1]);
+      }
+    }
+  }
+
   const dates = ssecBars.map((b) => b.date);
   const n = dates.length;
   const opens = new Float64Array(n);
@@ -629,19 +911,20 @@ export function computeSsecMarket({ ndxResult, ssecBars, contextKeys, fetchedAt,
     closes[i] = Number(ssecBars[i].close);
   }
 
+  // Exact match to china.py::_settlement_arrays (Open[T] -> Close[T+2] / Close[T+4])
   const peakArr = new Float64Array(n).fill(NaN);
   const peakAtArr = new Array(n).fill(null);
   const baseCloseArr = new Float64Array(n).fill(NaN);
   const close3Arr = new Float64Array(n).fill(NaN);
   const close5Arr = new Float64Array(n).fill(NaN);
 
-  for (let i = 0; i < n - HORIZON; i += 1) {
-    if (!Number.isFinite(opens[i])) continue;
+  for (let i = 0; i <= n - HORIZON; i += 1) {
+    if (!Number.isFinite(opens[i]) || opens[i] <= 0) continue;
     let allFinite = true;
     let maxVal = -Infinity;
     let maxOffset = 0;
     for (let k = 0; k < HORIZON; k += 1) {
-      const c = closes[i + 1 + k];
+      const c = closes[i + k];
       if (!Number.isFinite(c)) {
         allFinite = false;
         break;
@@ -653,84 +936,93 @@ export function computeSsecMarket({ ndxResult, ssecBars, contextKeys, fetchedAt,
     }
     if (!allFinite) continue;
     peakArr[i] = maxVal;
-    peakAtArr[i] = dates[i + 1 + maxOffset];
-    baseCloseArr[i] = closes[i];
-    close3Arr[i] = closes[i + 3];
-    close5Arr[i] = closes[i + 5];
+    peakAtArr[i] = dates[i + maxOffset];
+    baseCloseArr[i] = opens[i];
+    close3Arr[i] = closes[i + 2];
+    close5Arr[i] = closes[i + HORIZON - 1];
   }
 
-  function mapEntries(flagProp) {
-    const entries = [];
-    let lastEntry = -1;
-    for (let u = 0; u < ndxRaw.length; u += 1) {
-      if (!ndxRaw[u][flagProp]) continue;
-      const usDay = ndxDates[u];
-      const idx = upperBound(dates, usDay);
-      if (idx >= n || idx <= lastEntry) continue;
-      lastEntry = idx;
-      entries.push({ idx, us_date: usDay });
-    }
-    return entries;
-  }
-
-  const buyEntries = mapEntries("flag");
-  const sellEntries = mapEntries("sell_flag");
-  const allFlagged = new Set(buyEntries.map((e) => e.idx));
-  const allSellFlagged = new Set(sellEntries.map((e) => e.idx));
-  const signalOf = new Map();
-  for (const e of sellEntries) signalOf.set(e.idx, e.us_date);
-  for (const e of buyEntries) signalOf.set(e.idx, e.us_date);
-
-  const first = lowerBound(dates, ndxDates[0]);
+  const firstUsClose = closeDays.length ? closeDays[0] : effNdxRaw[0].date;
+  const first = upperBound(dates, firstUsClose);
   const kept = [];
   for (let i = first; i < n; i += 1) kept.push(i);
+  const keptDates = kept.map((i) => dates[i]);
 
-  const ndxCompKeys = ["composite", "cal_cpi", "cal_nfp", "sell_composite"];
-  const orderedKeys = [...(contextKeys && contextKeys.length ? contextKeys : ["composite", "cal_cpi", "cal_nfp", "ssec_gap_veto"])];
+  const ntHist = computeNationalTeamHistory(ssecBars, factorBarsBySym);
+  const cnyDeprec = computeCnyDeprecFlags(keptDates, factorBarsBySym.get("CNY=X") || []);
+
+  const orderedKeys = [...(contextKeys && contextKeys.length ? contextKeys : DEFAULT_SSEC_CONTEXTS)];
+  for (const k of DEFAULT_SSEC_CONTEXTS) {
+    if (!orderedKeys.includes(k)) orderedKeys.push(k);
+  }
   if (!orderedKeys.includes("sell_composite")) orderedKeys.push("sell_composite");
 
+  const usCompKeys = ["composite", "cal_cpi", "cal_nfp", "short_vol_resonance", "sell_composite"];
   const rows = [];
+
   for (let pos = 0; pos < kept.length; pos += 1) {
     const i = kept[pos];
     const prevDate = pos > 0 ? dates[kept[pos - 1]] : null;
-    const high = lowerBound(ndxDates, dates[i]);
-    const low = prevDate === null ? Math.max(0, high - 1) : lowerBound(ndxDates, prevDate);
+    const high = lowerBound(closeDays, dates[i]);
+    let refUsDay = high > 0 ? closeDays[high - 1] : null;
+    const low = prevDate === null ? Math.max(0, high - 1) : lowerBound(closeDays, prevDate);
 
     const compVals = {};
     if (high <= low) {
-      for (const k of ndxCompKeys) compVals[k] = 0;
+      for (const k of usCompKeys) compVals[k] = 0;
     } else {
       let chosen = high - 1;
-      for (let j = high - 1; j >= low; j -= 1) {
-        const c = ndxRaw[j].comp;
-        if (c.composite || c.cal_cpi || c.cal_nfp || c.sell_composite) {
+      let foundFlag = false;
+      for (let j = low; j < high; j += 1) {
+        if (effNdxRaw[j].flag || effNdxRaw[j].sell_flag) {
           chosen = j;
+          foundFlag = true;
           break;
         }
       }
-      const chosenComp = ndxRaw[chosen].comp;
-      for (const k of ndxCompKeys) compVals[k] = chosenComp[k] || 0;
+      if (!foundFlag) {
+        for (let j = high - 1; j >= low; j -= 1) {
+          const c = effNdxRaw[j].comp || {};
+          if (c.composite || c.cal_cpi || c.cal_nfp || c.sell_composite) {
+            chosen = j;
+            break;
+          }
+        }
+      }
+      const chosenComp = effNdxRaw[chosen].comp || {};
+      for (const k of usCompKeys) compVals[k] = Number(chosenComp[k] || 0);
+      refUsDay = closeDays[chosen];
     }
 
+    const prevADay = i > 0 ? dates[i - 1] : null;
+    const ntRec = prevADay ? ntHist.get(prevADay) : null;
+    const hjHit = ntRec && ntRec.triggered ? 1 : 0;
     const gapVeto =
-      i > 0 && Number.isFinite(opens[i]) && Number.isFinite(closes[i - 1]) && closes[i - 1] > 0 && opens[i] / closes[i - 1] - 1.0 > 0.01
+      i > 0 && Number.isFinite(opens[i]) && Number.isFinite(closes[i - 1]) && closes[i - 1] > 0 && opens[i] / closes[i - 1] - 1.0 > SSEC_GAP_VETO_RET
         ? 1
         : 0;
-    compVals.ssec_gap_veto = gapVeto;
 
-    const flagged = allFlagged.has(i) ? 1 : 0;
-    const sellFlagged = allSellFlagged.has(i) ? 1 : 0;
-    const resolved = Number.isFinite(peakArr[i]);
-    let usDate = signalOf.has(i) ? signalOf.get(i) : null;
-    // Matches china.py `latest.us_date` + artifacts_db.py `build_cross_bundle` fallback on latest row
-    if (usDate === null && pos === kept.length - 1 && high > 0) {
-      usDate = ndxDates[high - 1];
-    }
+    compVals.huijin_etf_buy = hjHit;
+    compVals.ssec_gap_veto = gapVeto;
+    compVals.cny_deprec_confirm = cnyDeprec[pos] || 0;
+
+    const validOpen = Number.isFinite(opens[i]) && opens[i] > 0;
+    const usBuyTrigger = Boolean(compVals.composite || compVals.cal_cpi || compVals.cal_nfp);
+    const flagged = validOpen && (usBuyTrigger || Boolean(hjHit)) && !gapVeto ? 1 : 0;
+    const sellFlagged =
+      validOpen && !flagged && Boolean(compVals.sell_composite) && Number(compVals.short_vol_resonance || 0) >= 1
+        ? 1
+        : 0;
+
+    const anyCandidate = Boolean(
+      flagged || sellFlagged || usBuyTrigger || compVals.sell_composite || hjHit || pos === kept.length - 1,
+    );
+    const resolved = Number.isFinite(peakArr[i]) && Number.isFinite(baseCloseArr[i]);
 
     rows.push({
       market: "ssec",
       date: dates[i],
-      entry: (flagged || sellFlagged) && Number.isFinite(opens[i]) ? rnd(opens[i], 2) : null,
+      entry: anyCandidate && validOpen ? rnd(opens[i], 2) : null,
       entry_at: null,
       base_close: resolved ? rnd(baseCloseArr[i], 2) : null,
       close3: resolved ? rnd(close3Arr[i], 2) : null,
@@ -744,10 +1036,10 @@ export function computeSsecMarket({ ndxResult, ssecBars, contextKeys, fetchedAt,
       score: null,
       threshold: null,
       outcome: resolved ? (close5Arr[i] > baseCloseArr[i] ? 1 : 0) : null,
-      target: null,
+      target: resolved ? dates[i + HORIZON - 1] : null,
       peak: resolved ? rnd(peakArr[i], 2) : null,
       peak_at: peakAtArr[i],
-      us_date: usDate,
+      us_date: anyCandidate ? refUsDay : null,
       factors_packed: packFactors(orderedKeys, compVals),
       fetched_at: fetchedAt,
     });
@@ -798,7 +1090,7 @@ async function upsertSignalRows(db, rows) {
 }
 
 /**
- * Recompute `ndx`, `qqq`, and `ssec` signals from `bars` + `_meta/events.json` + `news`
+ * Recompute `ndx`, `spy`, `qqq`, and `ssec` signals from `bars` + `_meta/events.json` + `news`
  * and incrementally upsert all new or changed rows (plus the latest watermark row).
  */
 export async function recomputeAllSignals(
@@ -810,7 +1102,7 @@ export async function recomputeAllSignals(
       sql: "SELECT symbol, date, open, close, volume, is_closed FROM bars WHERE symbol IN ('^NDX', 'SPY', 'QQQ', '000001.SS') ORDER BY symbol ASC, date ASC",
     },
     {
-      sql: "SELECT symbol, date, close, volume, is_closed FROM bars WHERE symbol IN ('^TNX', 'DX-Y.NYB', 'HYG', 'TLT', '^VIX', 'SHY', 'USO', 'GC=F', '^SKEW', 'SH', 'SDS', 'PSQ', 'QID') ORDER BY symbol ASC, date ASC",
+      sql: "SELECT symbol, date, close, volume, is_closed FROM bars WHERE symbol IN ('^TNX', 'DX-Y.NYB', 'HYG', 'TLT', '^VIX', 'SHY', 'USO', 'GC=F', '^SKEW', 'SH', 'SDS', 'PSQ', 'QID', '510300.SS', '510050.SS', '510500.SS', '159919.SZ', 'ASHR', 'FXI', 'CNY=X') ORDER BY symbol ASC, date ASC",
     },
     {
       sql: `SELECT market, date, entry, entry_at, base_close, close3, close5, hit3,
@@ -919,7 +1211,12 @@ export async function recomputeAllSignals(
 
   const ssecRes = computeSsecMarket({
     ndxResult: ndxRes,
+    ndxBars,
     ssecBars,
+    factorBarsBySym,
+    spyBars,
+    qqqBars,
+    calendar,
     contextKeys: contextsByMarket.ssec || [],
     fetchedAt,
     rnd,

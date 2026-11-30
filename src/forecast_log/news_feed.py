@@ -549,6 +549,104 @@ def _short_positioning_reference(root: Path) -> dict[str, Any]:
     }
 
 
+def _china_positioning_reference(root: Path) -> dict[str, Any]:
+    """汇总 A 股开盘前（最新已收盘 T-1 口径）国家队四大宽基护盘成交占比 Z20、夜盘 ASHR/FXI 与美元兑人民币汇率。"""
+    from forecast_log.china import NATIONAL_TEAM_ETFS, national_team_etf_history
+
+    def _closed_bars(symbol: str):
+        ser = get_series(root, symbol)
+        if ser is None or not ser.bars:
+            return None
+        closed = [b for b in ser.bars if b.is_closed and b.close > 0]
+        return closed if closed else None
+
+    huijin_item: dict[str, Any] | None = None
+    nt_hist = national_team_etf_history(root)
+    if nt_hist:
+        last_day = max(nt_hist.keys())
+        rec = nt_hist[last_day]
+        mz = rec.get("mean_z20")
+        z_val = round(float(mz), 2) if mz is not None else None
+        trig = bool(rec.get("triggered"))
+        z_map = rec.get("etf_z20") or {}
+        short_tags = {"510300.SS": "沪300", "510050.SS": "上证50", "510500.SS": "中证500", "159919.SZ": "深300"}
+        breakdown = " · ".join(
+            f"{short_tags.get(sym, sym)} {z_map[sym]:+.2f}"
+            for sym, _ in NATIONAL_TEAM_ETFS
+            if sym in z_map
+        )
+        status = "触发国家队宽基护盘买点 (≥+1.5)" if trig else ("宽基放量偏高" if (z_val is not None and z_val >= 1.0) else "常规成交区间")
+        huijin_item = {
+            "date": rec["date"],
+            "total_rmb_yi": rec["total_rmb_yi"],
+            "active_count": rec["active_count"],
+            "mean_z20": z_val,
+            "max_z20": round(float(rec["max_z20"]), 2) if rec.get("max_z20") is not None else None,
+            "triggered": trig,
+            "status": status,
+            "breakdown": breakdown,
+            "etf_yi": rec.get("etf_yi") or {},
+            "etf_z20": z_map,
+        }
+
+    def _offshore_etf(symbol: str, label: str) -> dict[str, Any] | None:
+        bars = _closed_bars(symbol)
+        if not bars:
+            return None
+        c0 = float(bars[-1].close)
+        c1 = float(bars[-2].close) if len(bars) >= 2 else None
+        c5 = float(bars[-6].close) if len(bars) >= 6 else None
+        c20 = float(bars[-21].close) if len(bars) >= 21 else None
+        return {
+            "symbol": symbol,
+            "label": label,
+            "date": bars[-1].date.isoformat(),
+            "close": round(c0, 2),
+            "chg_1d": _pct_change(c0, c1) if c1 is not None else None,
+            "chg_5d": _pct_change(c0, c5) if c5 is not None else None,
+            "chg_20d": _pct_change(c0, c20) if c20 is not None else None,
+        }
+
+    ashr_item = _offshore_etf("ASHR", "夜盘沪深300 (ASHR)")
+    fxi_item = _offshore_etf("FXI", "夜盘中国大盘 (FXI)")
+
+    cny_item: dict[str, Any] | None = None
+    cny_bars = _closed_bars("CNY=X")
+    if cny_bars:
+        c0 = float(cny_bars[-1].close)
+        c1 = float(cny_bars[-2].close) if len(cny_bars) >= 2 else None
+        c5 = float(cny_bars[-6].close) if len(cny_bars) >= 6 else None
+        c20 = float(cny_bars[-21].close) if len(cny_bars) >= 21 else None
+        p5 = _pct_change(c0, c5) if c5 is not None else None
+        p20 = _pct_change(c0, c20) if c20 is not None else None
+        deprec = bool(p20 is not None and p20 > 0)
+        cny_item = {
+            "symbol": "CNY=X",
+            "label": "美元兑人民币 (USD/CNY)",
+            "date": cny_bars[-1].date.isoformat(),
+            "close": round(c0, 4),
+            "chg_1d": _pct_change(c0, c1) if c1 is not None else None,
+            "chg_5d": p5,
+            "chg_20d": p20,
+            "deprec_20d": deprec,
+            "status": "20日贬值通道（做空共振项）" if deprec else "20日升值/企稳（偏多环境）",
+        }
+
+    as_of = (
+        (huijin_item or {}).get("date")
+        or (ashr_item or fxi_item or {}).get("date")
+        or (cny_item or {}).get("date")
+    )
+    return {
+        "available": bool(huijin_item or ashr_item or fxi_item or cny_item),
+        "as_of": as_of,
+        "huijin": huijin_item,
+        "ashr": ashr_item,
+        "fxi": fxi_item,
+        "cny": cny_item,
+    }
+
+
 def _daily_llm_summary(root: Path) -> dict | None:
     record = daily.load(root)
     if not record:
@@ -906,6 +1004,7 @@ def load_news_bundle(
         "macro_calendar": _macro_calendar_reference(root, today_bj),
         "cross_assets": _cross_assets_reference(root),
         "short_positioning": _short_positioning_reference(root),
+        "china_positioning": _china_positioning_reference(root),
         "polymarket": polymarket.load_cached_polymarket(root),
         "daily_llm": _daily_llm_summary(root),
     }

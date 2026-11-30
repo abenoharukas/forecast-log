@@ -55,6 +55,9 @@ def is_session_closed(
     if tz_name == "Asia/Shanghai":
         market_tz = SHANGHAI
         close_hm = (15, 5)
+    elif tz_name == "Europe/London":
+        market_tz = ZoneInfo("Europe/London")
+        close_hm = (23, 55)
     else:
         market_tz = NY
         close_hm = (16, 15)

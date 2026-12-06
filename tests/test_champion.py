@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
-from forecast_log import champion
+from forecast_log import champion, sniper
 from forecast_log.artifacts_db import load_cross_market
 from forecast_log.bars import has_series
 from forecast_log.signal_detail import load_signal_detail
@@ -73,6 +73,28 @@ def test_champion_cross_market_enrichment_and_oos_precision():
         assert len(oos_outcomes) >= 250
         oos_hit = sum(oos_outcomes) / len(oos_outcomes)
         assert oos_hit >= 0.67, f"{mkt} OOS hit rate {oos_hit:.4f} below 0.67"
+
+        # Verify V4 Ultra-Low-Frequency Sniper OOS precision & d3/d5 take-profit win rate
+        sw = sniper.load_sniper_weights()
+        assert sw is not None
+        assert len(ch["sniper_buy_flag"]) == n
+        assert len(ch["sniper_sell_flag"]) == n
+        assert all(not (b and s) for b, s in zip(ch["sniper_buy_flag"], ch["sniper_sell_flag"]))
+
+        sniper_hits5 = [
+            int(doc["outcome"][i])
+            for i in range(n)
+            if doc["time"][i] >= "2015-01-01" and doc["outcome"][i] is not None and ch["sniper_buy_flag"][i] == 1
+        ]
+        sniper_hits35 = [
+            1 if (doc["outcome"][i] == 1 or doc["hit3"][i] == 1) else 0
+            for i in range(n)
+            if doc["time"][i] >= "2015-01-01" and doc["outcome"][i] is not None and ch["sniper_buy_flag"][i] == 1
+        ]
+        assert 20 <= len(sniper_hits5) <= 60
+        min_5d = 0.71 if mkt == "ssec" else 0.80
+        assert sum(sniper_hits5) / len(sniper_hits5) >= min_5d
+        assert sum(sniper_hits35) / len(sniper_hits35) >= 0.82
 
 
 def test_signal_detail_includes_champion_popover_row():

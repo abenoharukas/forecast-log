@@ -597,8 +597,9 @@
           <span class="sub" id="readout">hover a candle: open / high / low / close, plus day-3 and day-5 outcomes</span>
           <div class="pane-toggles">
             <span class="group" id="engine-mode" role="group" aria-label="Prediction engine" style="display:inline-flex;gap:4px;">
-              <button class="toggle active" type="button" data-engine="champion" aria-pressed="true" title="A100 GPU 训练的 ChampionFiLMNet + LightGBM + XGBoost 深度集成（本地纯 NumPy 实时推理）">AI 冠军模型</button>
-              <button class="toggle" type="button" data-engine="resonance" aria-pressed="false" title="AI 高置信共振精选（过滤边际弱信号，提升单笔命中率与均值收益）">AI 强置信</button>
+              <button class="toggle active" type="button" data-engine="sniper" aria-pressed="true" title="A100 V4 极低频狙击手集成（3.2x 假阳性重罚损失，年均仅出手 2~3 次极端错杀共振点，样本外胜率 71%~82% / 止盈率 83%~96%）">🎯 AI 狙击手</button>
+              <button class="toggle" type="button" data-engine="champion" aria-pressed="false" title="A100 V3 常规高频冠军模型（年均出手 ~30 次，样本外 5d 胜率 ~68%）">AI 冠军模型</button>
+              <button class="toggle" type="button" data-engine="resonance" aria-pressed="false" title="AI 高置信共振精选（过滤边际弱信号）">AI 强置信</button>
               <button class="toggle" type="button" data-engine="rules" aria-pressed="false" title="经典跨资产量化因子规则（支持 factors ▾ 自由组合）">经典规则</button>
             </span>
             <span class="group" id="sig-filter" role="group" aria-label="Signal direction" style="display:inline-flex;gap:4px;">
@@ -756,7 +757,7 @@
       let currentData = null;
       let span = 365;
       let signalFilter = "both";
-      let engineMode = "champion";
+      let engineMode = "sniper";
       let latestRuleFlags = { flags: [], sellFlags: [] };
       let initializingCtxbar = false;
       let autoRefreshed = false;
@@ -1005,7 +1006,10 @@
         const volStr = data.volume ? formatVol(data.volume[index]) : null;
         if (volStr) ohlcParts.push("Vol " + volStr);
         if (data.champion && Array.isArray(data.champion.p_up_5d) && data.champion.p_up_5d[index] != null) {
-          ohlcParts.push("AI 5d↑ " + (Number(data.champion.p_up_5d[index]) * 100).toFixed(1) + "%");
+          const tpPart = Array.isArray(data.champion.p_tp_5d) && data.champion.p_tp_5d[index] != null
+            ? " (5d止盈 " + (Number(data.champion.p_tp_5d[index]) * 100).toFixed(1) + "%)"
+            : "";
+          ohlcParts.push("AI 5d↑ " + (Number(data.champion.p_up_5d[index]) * 100).toFixed(1) + "%" + tpPart);
         }
 
         const sig = entryOf[day];
@@ -3435,10 +3439,16 @@
           ? " (依据美股 " + data.latest.us_date + ")"
           : "";
         const chLatest = data.champion && data.champion.latest ? data.champion.latest : null;
-        const aiTag = chLatest && chLatest.p_up_5d != null
-          ? " · A100 AI 5d看涨 " + (Number(chLatest.p_up_5d) * 100).toFixed(1) + "% (3d " + (Number(chLatest.p_up_3d || 0) * 100).toFixed(1) + "%)"
+        const tpTag = chLatest && chLatest.p_tp_5d != null
+          ? " · 5d止盈概率 " + (Number(chLatest.p_tp_5d) * 100).toFixed(1) + "%"
           : "";
-        const modePrefix = (chLatest && engineMode !== "rules") ? "[AI] " : "";
+        const aiTag = chLatest && chLatest.p_up_5d != null
+          ? " · A100 AI 5d看涨 " + (Number(chLatest.p_up_5d) * 100).toFixed(1) + "%" + tpTag
+          : "";
+        const modePrefix = (chLatest && engineMode === "sniper")
+          ? "[🎯狙击手] "
+          : (chLatest && engineMode !== "rules") ? "[AI] " : "";
+        const waitWord = engineMode === "sniper" ? "潜伏待机 (未达极端狙击线)" : "观望 (HOLD)";
         if (buySig) {
           el.style.color = "var(--green-text)";
           el.textContent = modePrefix + day + statusTag + usRef + " → ▲ 今日信号: 买入 (BUY)" + aiTag;
@@ -3447,7 +3457,7 @@
           el.textContent = modePrefix + day + statusTag + usRef + " → ▼ 今日信号: 卖出 (SELL)" + aiTag;
         } else {
           el.style.color = "var(--muted)";
-          el.textContent = modePrefix + day + statusTag + usRef + " → 今日信号: 观望 (HOLD)" + aiTag;
+          el.textContent = modePrefix + day + statusTag + usRef + " → 今日信号: " + waitWord + aiTag;
         }
       }
 
@@ -3465,50 +3475,68 @@
         const ruleEl = document.querySelector("#rule");
         if (!ruleEl || !data || !Array.isArray(data.time)) return;
         const holdout = (data.summary && data.summary.holdout_from) || "2015-01-01";
-        let bAll = 0, bHit = 0, b3 = 0, bHeld = 0, bHeldHit = 0, upTot = 0, upHit = 0;
-        let sAll = 0, sHit = 0, sHeld = 0, sHeldHit = 0, dnTot = 0, dnHit = 0;
+        let bHeld = 0, bHeldHit5 = 0, bHeldHit35 = 0, bRetSum = 0, bRetN = 0, upTot = 0, upHit = 0;
+        let sHeld = 0, sHeldHit5 = 0, sHeldHit35 = 0, dnTot = 0, dnHit = 0;
         for (let i = 0; i < data.time.length; i += 1) {
           const day = data.time[i];
+          if (day < holdout) continue;
           const out = data.outcome ? data.outcome[i] : null;
+          const h3 = data.hit3 ? data.hit3[i] === 1 : false;
+          const base = data.base_close ? data.base_close[i] : null;
+          const c3 = data.close3 ? data.close3[i] : null;
+          const c5 = data.close5 ? data.close5[i] : null;
           if (out !== null && out !== undefined) {
-            if (day >= holdout) { upTot += 1; upHit += out; }
+            upTot += 1;
+            upHit += out;
             if (flags && flags[i]) {
-              bAll += 1; bHit += out;
-              if (data.hit3 && data.hit3[i] === 1) b3 += 1;
-              if (day >= holdout) { bHeld += 1; bHeldHit += out; }
+              bHeld += 1;
+              bHeldHit5 += out;
+              if (out === 1 || h3) bHeldHit35 += 1;
+              if (base && c5) { bRetSum += (c5 / base - 1) * 100; bRetN += 1; }
             }
           }
-          const base = data.base_close ? data.base_close[i] : null;
-          const c5 = data.close5 ? data.close5[i] : null;
           if (base !== null && base !== undefined && c5 !== null && c5 !== undefined) {
             const d5 = c5 < base ? 1 : 0;
-            if (day >= holdout) { dnTot += 1; dnHit += d5; }
+            const d3 = c3 !== null && c3 !== undefined && c3 < base;
+            dnTot += 1;
+            dnHit += d5;
             if (sellFlags && sellFlags[i]) {
-              sAll += 1; sHit += d5;
-              if (day >= holdout) { sHeld += 1; sHeldHit += d5; }
+              sHeld += 1;
+              sHeldHit5 += d5;
+              if (d5 === 1 || d3) sHeldHit35 += 1;
             }
           }
         }
         const fmtPct = (num, den) => (den > 0 ? ((num / den) * 100).toFixed(1) + "%" : "—");
+        const avgRetTxt = bRetN > 0 ? ((bRetSum / bRetN >= 0 ? "+" : "−") + Math.abs(bRetSum / bRetN).toFixed(2) + "%") : "—";
         const totHeld = bHeld + sHeld;
-        const totHeldHits = bHeldHit + sHeldHit;
+        const totHeldHits = bHeldHit5 + sHeldHit5;
+        const totHeld35 = bHeldHit35 + sHeldHit35;
         const oosMeta = (data.champion && data.champion.oos_metrics) || {};
-        const aucTxt = oosMeta.auc_2020 ? " · 2020+ AUC " + Number(oosMeta.auc_2020).toFixed(3) : "";
-        const modeTag = mode === "resonance" ? "AI 强置信共振" : "A100 Champion (FiLM+LGB+XGB)";
+        const tpExtra = (mode === "sniper" && oosMeta.sniper_buy_tp_hit)
+          ? " · 5d盘中止盈率 " + (Number(oosMeta.sniper_buy_tp_hit) * 100).toFixed(1) + "%"
+          : "";
+        const freqTxt = mode === "sniper" ? " (" + (bHeld / 12).toFixed(1) + "次/年)" : "";
+        const modeTag = mode === "sniper"
+          ? "🎯 V4 极低频狙击手 (纯样本外盲测)"
+          : mode === "resonance" ? "AI 强置信共振" : "V3 Champion 常规高频";
 
         ruleEl.textContent = "";
         const buyLine = document.createElement("span");
         buyLine.className = "rule-line";
         buyLine.textContent =
-          "▲ AI 预测上涨 " + bHeld + " (全期 " + bAll + ")" +
-          " · 2015+ 样本外 5d " + fmtPct(bHeldHit, bHeld) + " vs 基率 " + fmtPct(upHit, upTot) +
-          " · 1-3d " + fmtPct(b3, bAll) + aucTxt;
+          "▲ 2015+ 样本外看涨 " + bHeld + "次" + freqTxt +
+          " · 5d收盘胜率 " + fmtPct(bHeldHit5, bHeld) +
+          " · d3/d5止盈胜率 " + fmtPct(bHeldHit35, bHeld) +
+          tpExtra +
+          " · 5d均收益 " + avgRetTxt + " (基率 " + fmtPct(upHit, upTot) + ")";
         const sellLine = document.createElement("span");
         sellLine.className = "rule-line";
         sellLine.textContent =
-          "▼ AI 预测下跌 " + sHeld + " (全期 " + sAll + ")" +
-          " · 2015+ 样本外 5d " + fmtPct(sHeldHit, sHeld) + " vs 基率 " + fmtPct(dnHit, dnTot) +
-          " · 买卖总准确率 " + fmtPct(totHeldHits, totHeld) + " · " + modeTag;
+          "▼ 2015+ 样本外看跌 " + sHeld + "次" +
+          " · 5d收盘胜率 " + fmtPct(sHeldHit5, sHeld) +
+          " · d3/d5止盈胜率 " + fmtPct(sHeldHit35, sHeld) +
+          " · 买卖总胜率 " + fmtPct(totHeldHits, totHeld) + " (d3/d5 " + fmtPct(totHeld35, totHeld) + ") · " + modeTag;
         ruleEl.appendChild(buyLine);
         ruleEl.appendChild(sellLine);
       }
@@ -3522,10 +3550,14 @@
           updateLiveCall(latestRuleFlags.flags, latestRuleFlags.sellFlags, data, marketKey);
           return;
         }
-        const flags = engineMode === "resonance"
-          ? data.champion.resonance_buy_flag
-          : data.champion.buy_flag;
-        const sellFlags = data.champion.sell_flag || [];
+        const flags = engineMode === "sniper"
+          ? (data.champion.sniper_buy_flag || data.champion.buy_flag)
+          : engineMode === "resonance"
+            ? data.champion.resonance_buy_flag
+            : data.champion.buy_flag;
+        const sellFlags = engineMode === "sniper"
+          ? (data.champion.sniper_sell_flag || [])
+          : (data.champion.sell_flag || []);
         applyMarkers(flags, sellFlags, data, marketKey);
         updateLiveCall(flags, sellFlags, data, marketKey);
         renderChampionRuleSummary(flags, sellFlags, data, engineMode);

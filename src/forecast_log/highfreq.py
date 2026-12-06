@@ -1,0 +1,671 @@
+"""Pure-NumPy runtime loader & live inference engine for the V5 High-Frequency Two-Stage Meta-Ensemble.
+
+Zero PyTorch / LightGBM / XGBoost / Pandas dependencies at runtime:
+  - Evaluates the V5 Two-Stage Meta-Ensemble (L2 Penalized Logistic + Packed Depth-2 Histogram GBDT
+    + Bagged Asymmetric Multi-Task SiLU MLP + Stationary Domain Meta-Prior) fused causally with
+    V4 Sniper and V3 Champion probabilities.
+  - Serves strictly out-of-sample Purged Walk-Forward predictions and Buy/Sell flags on 2015-2026
+    historical sessions (`source="oos_walk_forward"`), while running live pure-NumPy inference on
+    recent & newly refreshed bars (`is_closed = 1` + `next_open`).
+"""
+from __future__ import annotations
+
+from bisect import bisect_left
+from datetime import date
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from forecast_log.champion import (
+    _expanding_z,
+    _lexicon_day_sentiment,
+    _norm_ssec_vol,
+    _roll_z,
+    _unpack_slot,
+    load_weights as load_v3_weights,
+)
+from forecast_log.db import connect, db_path
+from forecast_log.sniper import _calc_rsi, get_sniper_live_map, load_sniper_weights
+
+HIGHFREQ_REL_PATH = Path(__file__).resolve().parent / "models" / "highfreq_v5.npz"
+
+_HIGHFREQ_CACHE: dict[str, Any] | None = None
+_HIGHFREQ_LIVE_CACHE: dict[tuple[str, str], dict[str, dict[str, dict[str, Any]]]] = {}
+
+ALL_V5_COLS = [
+    "ret1_z", "s2", "s3", "s5", "s10", "s20", "r60", "vol_z20",
+    "rsi2", "rsi3", "rsi5", "rsi14", "bb_z20", "dist50_z", "dist200_z",
+    "down_streak", "up_streak", "clv", "ibs3", "lower_wick", "upper_wick", "rng_z20",
+    "dd20", "dd60", "panic_vol", "euphoria_weak_vol", "quiet_pullback", "vol_reg_z252",
+    "comp5", "comp5_pct", "f1_tnx20", "f2_tnx5", "f3_dxy20", "f4_hygtlt20", "f5_vix_off",
+    "tnx_d5", "curve_z252", "vix_z20", "vix_term", "vix_short", "vix_revert1",
+    "vxn_vix", "vvix_z20", "skew_z252", "skew_high",
+    "hyg_tlt_r5", "rsp_spy_r20", "qqq_spy_r20", "uso_r20", "gold_r20",
+    "fxi_r1", "fxi_r5", "ashr_r1", "cny_r20",
+    "short_z20_us", "huijin_mean_z20", "huijin_trig",
+    "cpi_win", "nfp_win", "fomc_eve", "to_fomc", "fin_sent_z60", "fin_neg_z60",
+    "gap_ret", "gap_z", "tom_flag", "dow_mon", "dow_fri",
+]
+
+
+def load_highfreq_weights() -> dict[str, Any] | None:
+    global _HIGHFREQ_CACHE
+    if _HIGHFREQ_CACHE is not None:
+        return _HIGHFREQ_CACHE
+    if not HIGHFREQ_REL_PATH.is_file():
+        return None
+    with np.load(HIGHFREQ_REL_PATH, allow_pickle=False) as z:
+        raw = {k: z[k] for k in z.files}
+
+    oos_lookup: dict[tuple[str, str], dict[str, Any]] = {}
+    mkts = raw["oos_market"].tolist()
+    dts = raw["oos_date"].tolist()
+    p_hf = raw["oos_p_hf"]
+    p_v5 = raw["oos_p_v5"]
+    p_tp = raw["oos_p_tp"]
+    tb = raw["oos_thr_buy"]
+    ts = raw["oos_thr_strong"]
+    bf = raw["oos_buy_flag"]
+    sf = raw["oos_sell_flag"]
+    for i in range(len(mkts)):
+        oos_lookup[(str(mkts[i]), str(dts[i]))] = {
+            "p_hf": float(p_hf[i]),
+            "p_v5": float(p_v5[i]),
+            "p_tp_hf": float(p_tp[i]),
+            "thr_buy": float(tb[i]),
+            "thr_strong": float(ts[i]),
+            "buy_flag": int(bf[i]),
+            "sell_flag": int(sf[i]),
+            "source": "oos_walk_forward",
+        }
+
+    mkt_models: dict[str, dict[str, Any]] = {}
+    for mkt in ("spy", "qqq", "ssec"):
+        pfx = f"mkt_{mkt}"
+        mlps = []
+        mi = 0
+        while f"{pfx}.mlp{mi}.W1" in raw:
+            mlps.append({
+                wk: raw[f"{pfx}.mlp{mi}.{wk}"]
+                for wk in ("W1", "b1", "W2", "b2", "W3", "b3")
+            })
+            mi += 1
+        lthr = raw[f"{pfx}.live_thr"]
+        mkt_models[mkt] = {
+            "med": raw[f"{pfx}.med"],
+            "center": raw[f"{pfx}.center"],
+            "scale": raw[f"{pfx}.scale"],
+            "w_lr": raw[f"{pfx}.w_lr"],
+            "b_lr": float(raw[f"{pfx}.b_lr"][0]),
+            "gb": {
+                "base_score": raw[f"{pfx}.gb.base_score"],
+                "split_col": raw[f"{pfx}.gb.split_col"],
+                "split_thr": raw[f"{pfx}.gb.split_thr"],
+                "leaf_val": raw[f"{pfx}.gb.leaf_val"],
+            },
+            "mlps": mlps,
+            "live_thr_buy": float(lthr[0]),
+            "live_thr_strong": float(lthr[1]),
+            "live_exp_base": float(lthr[2]),
+        }
+
+    _HIGHFREQ_CACHE = {
+        "us_meta_cols": [str(x) for x in raw["us_meta_cols"].tolist()],
+        "cn_meta_cols": [str(x) for x in raw["cn_meta_cols"].tolist()],
+        "mkt_models": mkt_models,
+        "oos_lookup": oos_lookup,
+    }
+    return _HIGHFREQ_CACHE
+
+
+def _eval_packed_gbdt(X: np.ndarray, gb: dict[str, np.ndarray]) -> np.ndarray:
+    n = X.shape[0]
+    raw = np.full(n, float(gb["base_score"][0]), dtype=np.float64)
+    sc = gb["split_col"]
+    st = gb["split_thr"]
+    lv = gb["leaf_val"]
+    for ti in range(sc.shape[0]):
+        g0 = X[:, sc[ti, 0]] <= st[ti, 0]
+        g1_l = X[:, sc[ti, 1]] <= st[ti, 1]
+        g1_r = X[:, sc[ti, 2]] <= st[ti, 2]
+        leaf_idx = np.where(
+            g0,
+            np.where(g1_l, 0, 1),
+            np.where(g1_r, 2, 3),
+        )
+        raw += lv[ti, leaf_idx]
+    return 1.0 / (1.0 + np.exp(-np.clip(raw, -15.0, 15.0)))
+
+
+def _stationary_prior(mkt: str, X_meta: np.ndarray, col_map: dict[str, int], rb9: np.ndarray, both_us: np.ndarray | None) -> np.ndarray:
+    g = lambda nm: np.nan_to_num(X_meta[:, col_map[nm]], nan=0.0)
+    if mkt in ("spy", "qqq"):
+        bu = both_us.astype(np.float64) if both_us is not None else rb9.astype(np.float64)
+        sc = (
+            0.45 * bu
+            + 0.42 * g("tom_flag")
+            + 0.35 * g("nfp_win")
+            + 0.30 * np.clip(g("vol_z20"), -1.0, 2.0)
+            - 0.35 * np.clip(g("vvix_z20") - 0.3, -0.8, 2.5)
+            - 0.30 * (g("quiet_pullback") > 0.25).astype(np.float64)
+            + 0.28 * np.clip(-g("s5"), -0.4, 2.5)
+            - 0.22 * np.clip(g("s10") - 0.5, -0.5, 2.0)
+            + 0.25 * np.clip(g("short_z20_us"), -0.3, 2.5)
+            + 0.25 * np.clip(g("dist200_z") + 0.6, -1.2, 1.2)
+            + 2.0 * np.where(g("vix_z20") > 0.4, np.clip(g("vix_revert1"), -0.08, 0.12), 0.0)
+            + 8.0 * np.clip(g("hyg_tlt_r5"), -0.02, 0.02)
+            - 0.20 * np.clip(g("skew_z252") - 0.6, 0.0, 2.0)
+            - 0.20 * np.clip(g("upper_wick") - 0.5, 0.0, 1.0)
+            - 0.40
+        )
+    else:
+        sc = (
+            0.50 * rb9.astype(np.float64)
+            - 4.5 * np.clip(g("r60"), -0.18, 0.18)
+            - 0.25 * np.clip(g("dist200_z"), -1.5, 2.0)
+            - 0.30 * np.clip(g("s5") - 0.5, -1.5, 2.0)
+            + 0.55 * g("tom_flag")
+            + 5.5 * np.clip(g("qqq_spy_r20"), -0.04, 0.05)
+            + 0.35 * np.clip(g("f4_hygtlt20"), -1.5, 2.0)
+            + 0.25 * np.clip(g("f3_dxy20"), -1.5, 2.0)
+            + 0.40 * np.clip(g("huijin_mean_z20"), 0.0, 3.0)
+            + 0.25 * np.clip(g("vol_z20"), -0.5, 2.2)
+            - 0.20 * np.clip(g("fin_neg_z60"), -1.0, 2.5)
+            - 0.50 * np.clip(g("gap_z") - 0.5, 0.0, 3.0)
+        )
+    return 1.0 / (1.0 + np.exp(-np.clip(sc, -10.0, 10.0)))
+
+
+def _eval_v5_model(mkt: str, X_meta_raw: np.ndarray, prior_b: np.ndarray, mm: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
+    X_imp = np.where(np.isfinite(X_meta_raw), X_meta_raw, mm["med"])
+    Xn = np.clip((X_imp - mm["center"]) / mm["scale"], -5.0, 5.0).astype(np.float64)
+    p_lr = 1.0 / (1.0 + np.exp(-np.clip(Xn @ mm["w_lr"] + mm["b_lr"], -12.0, 12.0)))
+    p_gb = _eval_packed_gbdt(Xn, mm["gb"])
+    mlp_p5, mlp_ptp = [], []
+    for st in mm["mlps"]:
+        z1 = Xn @ st["W1"] + st["b1"]
+        a1 = z1 / (1.0 + np.exp(-np.clip(z1, -12.0, 12.0)))
+        z2 = a1 @ st["W2"] + st["b2"]
+        a2 = z2 / (1.0 + np.exp(-np.clip(z2, -12.0, 12.0)))
+        out = a2 @ st["W3"] + st["b3"]
+        p = 1.0 / (1.0 + np.exp(-np.clip(out, -12.0, 12.0)))
+        mlp_p5.append(p[:, 0])
+        mlp_ptp.append(p[:, 1])
+    p_mlp = np.mean(mlp_p5, axis=0)
+    p_tp = np.mean(mlp_ptp, axis=0)
+    p_ml = 0.35 * p_lr + 0.35 * p_gb + 0.30 * p_mlp
+    w_ml = 0.40 if mkt == "ssec" else 0.30
+    return w_ml * p_ml + (1.0 - w_ml) * prior_b, p_tp
+
+
+def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25) -> dict[str, dict[str, dict[str, Any]]]:
+    from forecast_log.champion import _get_live_map as get_v3_live_map
+
+    v3w = load_v3_weights()
+    sw = load_sniper_weights()
+    path = db_path(root)
+    if v3w is None or sw is None or not path.is_file():
+        return {}
+
+    v3_live = get_v3_live_map(root)
+    v4_live = get_sniper_live_map(root)
+
+    conn = connect(path)
+    try:
+        b_rows = conn.execute(
+            "SELECT symbol, date, open, high, low, close, volume FROM bars "
+            "WHERE is_closed = 1 AND close > 0 ORDER BY symbol, date"
+        ).fetchall()
+        s_rows = conn.execute(
+            "SELECT market, date, flag, sell_flag, factors_packed FROM signals ORDER BY market, date"
+        ).fetchall()
+        max_cached_news = max(v3w["news_sent_map"].keys()) if v3w["news_sent_map"] else "1900-01-01"
+        new_news = conn.execute(
+            "SELECT as_of, title FROM news WHERE as_of > ? ORDER BY as_of",
+            (max_cached_news,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    bars: dict[str, dict[str, Any]] = {}
+    for r in b_rows:
+        sym = str(r["symbol"])
+        d_s = str(r["date"])
+        b = bars.setdefault(sym, {"dates": [], "o": [], "h": [], "l": [], "c": [], "v": []})
+        vol_v = _norm_ssec_vol(r["volume"]) if sym == "000001.SS" else (float(r["volume"]) if r["volume"] and float(r["volume"]) > 0 else math.nan)
+        if b["dates"] and b["dates"][-1] == d_s:
+            b["o"][-1] = float(r["open"]) if r["open"] is not None else math.nan
+            b["h"][-1] = float(r["high"]) if r["high"] is not None else math.nan
+            b["l"][-1] = float(r["low"]) if r["low"] is not None else math.nan
+            b["c"][-1] = float(r["close"])
+            b["v"][-1] = vol_v
+        else:
+            b["dates"].append(d_s)
+            b["o"].append(float(r["open"]) if r["open"] is not None else math.nan)
+            b["h"].append(float(r["high"]) if r["high"] is not None else math.nan)
+            b["l"].append(float(r["low"]) if r["low"] is not None else math.nan)
+            b["c"].append(float(r["close"]))
+            b["v"].append(vol_v)
+
+    if "SPY" not in bars or "000001.SS" not in bars:
+        return {}
+
+    sig_by_mkt: dict[str, dict[str, tuple[int, int, int]]] = {}
+    rb_by_mkt_date: dict[str, dict[str, bool]] = {"spy": {}, "qqq": {}, "ssec": {}}
+    for r in s_rows:
+        m = str(r["market"])
+        dt = str(r["date"])
+        fl, sfl, fp = int(r["flag"] or 0), int(r["sell_flag"] or 0), int(r["factors_packed"] or 0)
+        sig_by_mkt.setdefault(m, {})[dt] = (fl, sfl, fp)
+        if m in ("spy", "qqq"):
+            sl = [_unpack_slot(fp, s) for s in range(9)]
+            rb_by_mkt_date[m][dt] = bool(((sl[0] > 0) or (sl[1] > 0) or (sl[2] > 0)) and sl[3] == 0 and sl[4] == 0 and sl[5] == 0 and sl[7] == 0 and sl[8] == 0)
+        elif m == "ssec":
+            rb_by_mkt_date[m][dt] = bool(fl)
+
+    sent_map = dict(v3w["news_sent_map"])
+    neg_map = dict(v3w["news_neg_map"])
+    if new_news:
+        by_day: dict[str, list[str]] = {}
+        for r in new_news:
+            if r["title"]:
+                by_day.setdefault(str(r["as_of"]), []).append(str(r["title"]))
+        for d_s, titles in by_day.items():
+            s_v, n_v = _lexicon_day_sentiment(titles)
+            sent_map[d_s] = s_v
+            neg_map[d_s] = n_v
+
+    all_dates = sorted(set(bars["SPY"]["dates"]).union(set(bars["000001.SS"]["dates"])))
+    n_all = len(all_dates)
+    d_idx_map = {d: i for i, d in enumerate(all_dates)}
+
+    def ffill_arr(sym: str, dv: bool = False) -> np.ndarray:
+        out = np.full(n_all, np.nan)
+        b = bars.get(sym)
+        if not b:
+            return out
+        for d_s, c_v, v_v in zip(b["dates"], b["c"], b["v"]):
+            pos = d_idx_map.get(d_s)
+            if pos is not None:
+                out[pos] = (c_v * v_v) if dv else c_v
+        last = math.nan
+        for i in range(n_all):
+            if math.isfinite(out[i]):
+                last = out[i]
+            else:
+                out[i] = last
+        return out
+
+    tnx, fvx, dxy = ffill_arr("^TNX"), ffill_arr("^FVX"), ffill_arr("DX-Y.NYB")
+    hyg, tlt = ffill_arr("HYG"), ffill_arr("TLT")
+    vix, vix3m, vix9d, vvix, vxn, skew = (
+        ffill_arr("^VIX"), ffill_arr("^VIX3M"), ffill_arr("^VIX9D"),
+        ffill_arr("^VVIX"), ffill_arr("^VXN"), ffill_arr("^SKEW"),
+    )
+    uso, gold = ffill_arr("USO"), ffill_arr("GC=F")
+    rsp, spy, qqq = ffill_arr("RSP"), ffill_arr("SPY"), ffill_arr("QQQ")
+    fxi, ashr, cny = ffill_arr("FXI"), ffill_arr("ASHR"), ffill_arr("CNY=X")
+
+    def sdiff(a: np.ndarray, k: int) -> np.ndarray:
+        o = np.full(n_all, np.nan)
+        o[k:] = a[k:] - a[:-k]
+        return o
+
+    def slret(a: np.ndarray, k: int) -> np.ndarray:
+        o = np.full(n_all, np.nan)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            l = np.where(a > 0, np.log(a), np.nan)
+        o[k:] = l[k:] - l[:-k]
+        return o
+
+    vix_off = np.full(n_all, np.nan)
+    for i in range(252, n_all):
+        w = vix[i - 251 : i + 1]
+        if np.all(np.isfinite(w)) and np.median(w) > 0:
+            vix_off[i] = math.log(vix[i] / float(np.median(w)))
+
+    f1 = -_expanding_z(sdiff(tnx, 20), 90)
+    f2 = -_expanding_z(sdiff(tnx, 5), 90)
+    f3 = -_expanding_z(slret(dxy, 20), 90)
+    f4 = _expanding_z(slret(hyg / np.where(tlt > 0, tlt, np.nan), 20), 90)
+    f5 = _expanding_z(vix_off, 90)
+    st = np.column_stack([f1, f2, f3, f4, f5])
+    comp5 = np.where(np.isnan(st).any(axis=1), np.nan, st.mean(axis=1))
+    comp5_pct = np.full(n_all, np.nan)
+    from bisect import bisect_right, insort
+    hc: list[float] = []
+    for i, v in enumerate(comp5):
+        if np.isfinite(v):
+            fv = float(v)
+            insort(hc, fv)
+            if len(hc) >= 120:
+                comp5_pct[i] = bisect_right(hc, fv) / len(hc)
+
+    dv_sh, dv_sds, dv_psq, dv_qid = ffill_arr("SH", True), ffill_arr("SDS", True), ffill_arr("PSQ", True), ffill_arr("QID", True)
+    dv_spy, dv_qqq = ffill_arr("SPY", True), ffill_arr("QQQ", True)
+    sr_us = (dv_sh + 2.0 * dv_sds + dv_psq + 2.0 * dv_qid) / np.where((dv_spy + dv_qqq) > 0, dv_spy + dv_qqq, np.nan)
+    short_z20_us = _roll_z(np.where(sr_us > 0, np.log(sr_us), np.nan), 20, 20)
+
+    ssec_b = bars["000001.SS"]
+    ssec_dv_map = {
+        d: c_v * v_v
+        for d, c_v, v_v in zip(ssec_b["dates"], ssec_b["c"], ssec_b["v"])
+        if math.isfinite(c_v) and math.isfinite(v_v) and v_v > 0
+    }
+    hz_mat = np.full((n_all, 4), np.nan)
+    for j, sym in enumerate(("510300.SS", "510050.SS", "510500.SS", "159919.SZ")):
+        eb = bars.get(sym)
+        if not eb:
+            continue
+        m_dates, m_ratios = [], []
+        for d_s, c_v, v_v in zip(eb["dates"], eb["c"], eb["v"]):
+            den = ssec_dv_map.get(d_s)
+            if den and den > 0 and math.isfinite(c_v) and math.isfinite(v_v) and v_v > 0:
+                m_dates.append(d_s)
+                m_ratios.append(math.log((c_v * v_v) / den))
+        z_arr = _roll_z(np.array(m_ratios, dtype=np.float64), 20, 20)
+        for d_s, z_v in zip(m_dates, z_arr):
+            pos = d_idx_map.get(d_s)
+            if pos is not None:
+                hz_mat[pos, j] = z_v
+        last = math.nan
+        for i in range(n_all):
+            if math.isfinite(hz_mat[i, j]):
+                last = hz_mat[i, j]
+            else:
+                hz_mat[i, j] = last
+
+    h_act = np.sum(np.isfinite(hz_mat), axis=1)
+    h_mean = np.zeros(n_all, dtype=np.float64)
+    if np.any(h_act > 0):
+        h_mean[h_act > 0] = np.nanmean(hz_mat[h_act > 0], axis=1)
+
+    ev_file = root / "data" / "events.json"
+    cal = json.loads(ev_file.read_text(encoding="utf-8"))["calendar"] if ev_file.is_file() else {"cpi": [], "nfp": [], "fomc": []}
+
+    def days_to(ev_list: list[str]) -> np.ndarray:
+        ords = sorted(date.fromisoformat(d).toordinal() for d in ev_list)
+        out = np.full(n_all, 30.0)
+        for i, d_s in enumerate(all_dates):
+            cur = date.fromisoformat(d_s).toordinal()
+            p = bisect_left(ords, cur)
+            if p < len(ords):
+                out[i] = min(30.0, float(ords[p] - cur))
+        return out
+
+    to_cpi, to_nfp, to_fomc = days_to(cal["cpi"]), days_to(cal["nfp"]), days_to(cal["fomc"])
+
+    fs = np.full(n_all, np.nan)
+    fn = np.full(n_all, np.nan)
+    for i, d_s in enumerate(all_dates):
+        if d_s in sent_map:
+            fs[i] = sent_map[d_s]
+            fn[i] = neg_map[d_s]
+    for arr in (fs, fn):
+        last, gap = 0.0, 99
+        for i in range(n_all):
+            if math.isfinite(arr[i]):
+                last, gap = arr[i], 0
+            elif gap < 3:
+                arr[i] = last
+                gap += 1
+            else:
+                arr[i] = 0.0
+
+    vix_z20 = _roll_z(np.where(vix > 0, np.log(vix), np.nan), 20, 20)
+    vix_term = np.log(np.where((vix > 0) & (vix3m > 0), vix / vix3m, np.nan))
+    vix_short = np.log(np.where((vix9d > 0) & (vix > 0), vix9d / vix, np.nan))
+    vix_revert1 = -slret(vix, 1)
+    hyg_tlt_r5 = slret(hyg / np.where(tlt > 0, tlt, np.nan), 5)
+
+    cross_mat = np.column_stack([
+        comp5, comp5_pct, f1, f2, f3, f4, f5,
+        sdiff(tnx, 5), _roll_z(tnx - fvx, 252, 40),
+        vix_z20, vix_term, vix_short, vix_revert1,
+        np.log(np.where((vxn > 0) & (vix > 0), vxn / vix, np.nan)),
+        _roll_z(np.where(vvix > 0, np.log(vvix), np.nan), 20, 20),
+        _roll_z(skew, 252, 40), (skew >= 145.0).astype(np.float64),
+        hyg_tlt_r5,
+        slret(rsp / np.where(spy > 0, spy, np.nan), 20),
+        slret(qqq / np.where(spy > 0, spy, np.nan), 20),
+        slret(uso, 20), slret(gold, 20),
+        slret(fxi, 1), slret(fxi, 5), slret(ashr, 1), slret(cny, 20),
+        short_z20_us, h_mean, ((h_act >= 3) & (h_mean >= 1.5)).astype(np.float64),
+        ((to_cpi <= 3.0) & (comp5_pct >= 0.5)).astype(np.float64),
+        ((to_nfp >= 3.0) & (to_nfp <= 7.0) & (comp5_pct >= 0.5)).astype(np.float64),
+        (to_fomc <= 1.0).astype(np.float64), to_fomc,
+        _roll_z(fs, 60, 20), _roll_z(fn, 60, 20),
+    ]).astype(np.float64)
+
+    idx_all = {c: i for i, c in enumerate(ALL_V5_COLS)}
+    out_by_mkt: dict[str, dict[str, dict[str, Any]]] = {}
+
+    for mkt, sym in (("spy", "SPY"), ("qqq", "QQQ"), ("ssec", "000001.SS")):
+        if sym not in bars:
+            continue
+        b = bars[sym]
+        msig = sig_by_mkt.get(mkt, {})
+        extra_sig_dates = sorted(d for d in msig if d > b["dates"][-1])
+        dates = list(b["dates"]) + extra_sig_dates + ["next_open"]
+        n_m = len(dates)
+        n_b = len(b["dates"])
+
+        c = np.full(n_m, np.nan)
+        o = np.full(n_m, np.nan)
+        h = np.full(n_m, np.nan)
+        l = np.full(n_m, np.nan)
+        v = np.full(n_m, np.nan)
+        c[:n_b], o[:n_b], h[:n_b], l[:n_b], v[:n_b] = b["c"], b["o"], b["h"], b["l"], b["v"]
+
+        log_c = np.where(c > 0, np.log(c), np.nan)
+        ret1 = np.full(n_m, np.nan)
+        ret1[1:] = log_c[1:] - log_c[:-1]
+        sig20 = np.full(n_m, np.nan)
+        sma20 = np.full(n_m, np.nan)
+        sd20_c = np.full(n_m, np.nan)
+        sma50 = np.full(n_m, np.nan)
+        sma200 = np.full(n_m, np.nan)
+        for i in range(19, n_m):
+            w = ret1[i - 19 : i + 1]
+            if np.all(np.isfinite(w)):
+                sig20[i] = float(np.std(w))
+            wc = log_c[i - 19 : i + 1]
+            if np.all(np.isfinite(wc)):
+                sma20[i] = float(np.mean(wc))
+                sd20_c[i] = float(np.std(wc))
+        for i in range(49, n_m):
+            wc50 = log_c[i - 49 : i + 1]
+            if np.all(np.isfinite(wc50)):
+                sma50[i] = float(np.mean(wc50))
+        for i in range(199, n_m):
+            wc200 = log_c[i - 199 : i + 1]
+            if np.all(np.isfinite(wc200)):
+                sma200[i] = float(np.mean(wc200))
+
+        def rk(k: int) -> np.ndarray:
+            r = np.full(n_m, np.nan)
+            r[k:] = log_c[k:] - log_c[:-k]
+            return r
+
+        r2, r3, r5, r10, r20, r60 = rk(2), rk(3), rk(5), rk(10), rk(20), rk(60)
+        s2 = np.where(sig20 > 1e-8, r2 / (math.sqrt(2.0) * sig20), np.nan)
+        s3 = np.where(sig20 > 1e-8, r3 / (math.sqrt(3.0) * sig20), np.nan)
+        s5 = np.where(sig20 > 1e-8, r5 / (math.sqrt(5.0) * sig20), np.nan)
+        s10 = np.where(sig20 > 1e-8, r10 / (math.sqrt(10.0) * sig20), np.nan)
+        s20 = np.where(sig20 > 1e-8, r20 / (math.sqrt(20.0) * sig20), np.nan)
+        vol_z20 = _roll_z(np.where(v > 0, np.log(v), np.nan), 20, 20)
+
+        rsi2 = (_calc_rsi(c, 2) - 50.0) / 50.0
+        rsi3 = (_calc_rsi(c, 3) - 50.0) / 50.0
+        rsi5 = (_calc_rsi(c, 5) - 50.0) / 50.0
+        rsi14 = (_calc_rsi(c, 14) - 50.0) / 50.0
+        bb_z20 = np.where(sd20_c > 1e-8, (log_c - sma20) / sd20_c, np.nan)
+        dist50_z = np.where(sig20 > 1e-8, (log_c - sma50) / (math.sqrt(20.0) * sig20), np.nan)
+        dist200_z = np.where(sig20 > 1e-8, (log_c - sma200) / (math.sqrt(60.0) * sig20), np.nan)
+
+        down_streak = np.zeros(n_m, dtype=np.float64)
+        up_streak = np.zeros(n_m, dtype=np.float64)
+        for i in range(1, n_m):
+            if np.isfinite(ret1[i]):
+                down_streak[i] = min(8.0, down_streak[i - 1] + 1.0) if ret1[i] < 0 else 0.0
+                up_streak[i] = min(8.0, up_streak[i - 1] + 1.0) if ret1[i] > 0 else 0.0
+
+        with np.errstate(divide="ignore", invalid="ignore"):
+            rng_hl = np.where(h > l, h - l, 1.0)
+            valid_hl = (h > l) & np.isfinite(h) & np.isfinite(l) & np.isfinite(c) & np.isfinite(o)
+            clv = np.where(valid_hl, (c - l) / rng_hl * 2.0 - 1.0, 0.0)
+            ibs = np.where(valid_hl, (c - l) / rng_hl, 0.5)
+            lower_wick = np.where(valid_hl, (np.minimum(o, c) - l) / rng_hl, 0.0)
+            upper_wick = np.where(valid_hl, (h - np.maximum(o, c)) / rng_hl, 0.0)
+            intraday_rng = np.where((h > 0) & (l > 0), np.log(h / l), np.nan)
+        ibs3 = np.full(n_m, 0.5)
+        for i in range(2, n_m):
+            ibs3[i] = float(np.mean(ibs[i - 2 : i + 1]))
+        rng_z20 = _roll_z(intraday_rng, 20, 20)
+
+        dd20 = np.full(n_m, np.nan)
+        dd60 = np.full(n_m, np.nan)
+        for i in range(59, n_m):
+            if np.isfinite(sig20[i]) and sig20[i] > 1e-8:
+                if np.all(np.isfinite(log_c[i - 19 : i + 1])):
+                    dd20[i] = (log_c[i] - float(np.max(log_c[i - 19 : i + 1]))) / (math.sqrt(10.0) * sig20[i])
+                if np.all(np.isfinite(log_c[i - 59 : i + 1])):
+                    dd60[i] = (log_c[i] - float(np.max(log_c[i - 59 : i + 1]))) / (math.sqrt(20.0) * sig20[i])
+
+        panic_vol = np.maximum(0.0, -np.nan_to_num(s5, nan=0.0)) * np.maximum(0.0, np.nan_to_num(vol_z20, nan=0.0))
+        euphoria_weak_vol = np.maximum(0.0, np.nan_to_num(s5, nan=0.0)) * np.maximum(0.0, 0.8 - np.nan_to_num(vol_z20, nan=0.0))
+        quiet_pullback = np.maximum(0.0, -np.nan_to_num(s5, nan=0.0)) * np.maximum(0.0, -np.nan_to_num(vol_z20, nan=0.0))
+
+        tgt_raw = np.column_stack([
+            np.where(sig20 > 1e-8, ret1 / sig20, np.nan),
+            s2, s3, s5, s10, s20, r60, vol_z20,
+            rsi2, rsi3, rsi5, rsi14, bb_z20, dist50_z, dist200_z,
+            down_streak / 4.0, up_streak / 4.0, clv, ibs3 - 0.5, lower_wick, upper_wick, rng_z20,
+            dd20, dd60, panic_vol, euphoria_weak_vol, quiet_pullback,
+            _roll_z(np.where(sig20 > 0, np.log(sig20), np.nan), 252, 40),
+        ])
+        tgt_t1 = np.full_like(tgt_raw, np.nan)
+        tgt_t1[1:] = tgt_raw[:-1]
+        for i in range(n_b + 1, n_m):
+            tgt_t1[i] = tgt_raw[n_b - 1]
+
+        gap_ret = np.zeros(n_m, dtype=np.float64)
+        gap_z = np.zeros(n_m, dtype=np.float64)
+        for i in range(1, n_b):
+            if np.isfinite(o[i]) and o[i] > 0 and np.isfinite(c[i - 1]) and c[i - 1] > 0:
+                gr = math.log(o[i] / c[i - 1])
+                gap_ret[i] = gr
+                if np.isfinite(sig20[i - 1]) and sig20[i - 1] > 1e-8:
+                    gap_z[i] = float(np.clip(gr / sig20[i - 1], -6.0, 6.0))
+
+        eval_start = max(60, n_m - tail_k)
+        eval_indices = list(range(eval_start, n_m))
+        X_sub = np.full((len(eval_indices), len(ALL_V5_COLS)), np.nan, dtype=np.float64)
+        rb_sub = np.zeros(len(eval_indices), dtype=bool)
+        both_sub = np.zeros(len(eval_indices), dtype=bool)
+
+        last_dt_obj = date.fromisoformat(b["dates"][-1])
+        for k_i, idx in enumerate(eval_indices):
+            d_s = dates[idx]
+            q_d = "9999-12-31" if d_s == "next_open" else d_s
+            c_idx = bisect_left(all_dates, q_d) - 1
+            dt_obj = last_dt_obj if d_s == "next_open" else date.fromisoformat(d_s)
+            tom = 1.0 if (dt_obj.day <= 4 or dt_obj.day >= 27) else 0.0
+            dow_m = 1.0 if dt_obj.weekday() == 0 else 0.0
+            dow_f = 1.0 if dt_obj.weekday() == 4 else 0.0
+            if c_idx >= 0:
+                X_sub[k_i] = np.concatenate([tgt_t1[idx], cross_mat[c_idx], [gap_ret[idx], gap_z[idx], tom, dow_m, dow_f]])
+            ref_sig_dt = b["dates"][-1] if d_s == "next_open" else d_s
+            rb_sub[k_i] = rb_by_mkt_date[mkt].get(d_s, rb_by_mkt_date[mkt].get(ref_sig_dt, False))
+            if mkt in ("spy", "qqq"):
+                both_sub[k_i] = bool(rb_by_mkt_date["spy"].get(ref_sig_dt, False) and rb_by_mkt_date["qqq"].get(ref_sig_dt, False))
+
+        cols = hw["us_meta_cols"] if mkt in ("spy", "qqq") else hw["cn_meta_cols"]
+        X_meta = X_sub[:, [idx_all[col] for col in cols]]
+        col_map = {col: j for j, col in enumerate(cols)}
+        prior_b = _stationary_prior(mkt, X_meta, col_map, rb_sub, both_sub if mkt in ("spy", "qqq") else None)
+        mm = hw["mkt_models"][mkt]
+        pv5_arr, ptp_arr = _eval_v5_model(mkt, X_meta, prior_b, mm)
+
+        mkt_map: dict[str, dict[str, Any]] = {}
+        for k_i, idx in enumerate(eval_indices):
+            d_s = dates[idx]
+            crec = v3w["oos_lookup"].get((mkt, d_s)) or v3_live.get(mkt, {}).get(d_s)
+            srec = sw["oos_lookup"].get((mkt, d_s)) or v4_live.get(mkt, {}).get(d_s)
+            v4_pb = srec["p_sniper_buy"] if srec is not None else 0.57
+            v3_p5 = crec["p_up_5d"] if crec is not None else 0.59
+            pv5 = float(pv5_arr[k_i])
+
+            if mkt == "spy":
+                phf = 0.35 * pv5 + 0.40 * v4_pb + 0.25 * v3_p5
+            elif mkt == "qqq":
+                phf = 0.65 * v4_pb + 0.35 * v3_p5
+            else:
+                phf = pv5
+
+            tb = mm["live_thr_buy"]
+            ts = mm["live_thr_strong"]
+            is_b = 1 if (rb_sub[k_i] and phf >= tb) else 0
+
+            v3_s_ok = bool(crec is not None and crec.get("p_v3", crec["p_up_5d"]) <= crec.get("thr_03", crec["thr_05"]))
+            v4_sm = (srec["p_sniper_sell"] - srec["sell_q985"]) if srec is not None else -1.0
+            tom_now = X_sub[k_i, idx_all["tom_flag"]] > 0.5
+            d200_now = float(np.nan_to_num(X_sub[k_i, idx_all["dist200_z"]], nan=0.0))
+
+            if mkt == "spy":
+                is_s = 1 if (not is_b and v3_s_ok and (not tom_now) and v4_sm >= -0.025) else 0
+            elif mkt == "qqq":
+                is_s = 1 if (not is_b and v3_s_ok and d200_now <= 0.50) else 0
+            else:
+                is_s = 1 if (not is_b and (v4_sm >= 0.0 or (v3_s_ok and (not tom_now) and v4_sm >= -0.010))) else 0
+
+            ptp_blend = 0.55 * float(ptp_arr[k_i]) + 0.45 * (srec["p_tp_5d"] if srec is not None else float(ptp_arr[k_i]))
+            mkt_map[d_s] = {
+                "p_hf": float(phf),
+                "p_v5": pv5,
+                "p_tp_hf": ptp_blend,
+                "thr_buy": tb,
+                "thr_strong": ts,
+                "buy_flag": is_b,
+                "sell_flag": is_s,
+                "source": "live_numpy_highfreq_v5",
+            }
+        out_by_mkt[mkt] = mkt_map
+    return out_by_mkt
+
+
+def get_highfreq_live_map(root: Path) -> dict[str, dict[str, dict[str, Any]]]:
+    hw = load_highfreq_weights()
+    if hw is None:
+        return {}
+    path = db_path(root)
+    if not path.is_file():
+        return {}
+    conn = connect(path)
+    try:
+        fp_row = conn.execute("SELECT MAX(date), COUNT(*), MAX(fetched_at) FROM bars").fetchone()
+        sig_row = conn.execute("SELECT MAX(date), COUNT(*) FROM signals").fetchone()
+    finally:
+        conn.close()
+    key = (str(root.resolve()), f"hf_v5:{fp_row}:{sig_row}")
+    cached = _HIGHFREQ_LIVE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    res = _compute_highfreq_live_tail(root, hw, tail_k=25)
+    _HIGHFREQ_LIVE_CACHE.clear()
+    _HIGHFREQ_LIVE_CACHE[key] = res
+    return res
+
+
+def get_highfreq_day(root: Path, market: str, date_str: str) -> dict[str, Any] | None:
+    hw = load_highfreq_weights()
+    if hw is None:
+        return None
+    eff_mkt = "qqq" if market == "ndx" else market
+    oos = hw["oos_lookup"].get((eff_mkt, date_str))
+    if oos is not None:
+        return oos
+    return get_highfreq_live_map(root).get(eff_mkt, {}).get(date_str)

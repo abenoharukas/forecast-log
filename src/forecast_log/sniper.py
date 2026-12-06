@@ -340,12 +340,14 @@ def _compute_sniper_live_tail(root: Path, sw: dict[str, Any], tail_k: int = 25) 
     st = np.column_stack([f1, f2, f3, f4, f5])
     comp5 = np.where(np.isnan(st).any(axis=1), np.nan, st.mean(axis=1))
     comp5_pct = np.full(n_all, np.nan)
-    hc = []
+    from bisect import bisect_right, insort
+    hc: list[float] = []
     for i, v in enumerate(comp5):
         if np.isfinite(v):
-            hc.append(float(v))
+            fv = float(v)
+            insort(hc, fv)
             if len(hc) >= 120:
-                comp5_pct[i] = float(np.mean(np.asarray(hc) <= v))
+                comp5_pct[i] = bisect_right(hc, fv) / len(hc)
 
     dv_sh, dv_sds, dv_psq, dv_qid = ffill_arr("SH", True), ffill_arr("SDS", True), ffill_arr("PSQ", True), ffill_arr("QID", True)
     dv_spy, dv_qqq = ffill_arr("SPY", True), ffill_arr("QQQ", True)

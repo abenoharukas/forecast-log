@@ -597,8 +597,8 @@
           <span class="sub" id="readout">hover a candle: open / high / low / close, plus day-3 and day-5 outcomes</span>
           <div class="pane-toggles">
             <span class="group" id="engine-mode" role="group" aria-label="信号频率模式" style="display:inline-flex;gap:4px;">
-              <button class="toggle active" type="button" data-engine="high" aria-pressed="true" title="高频模式（之前的常规高频模型：2015+ 十年间出手约 280–370 次，年均 ~25–31 次，样本外 5d 胜率 ~68%）">高频模式</button>
-              <button class="toggle" type="button" data-engine="low" aria-pressed="false" title="低频模式（新极低频精选模型：2015+ 十年间仅出手 27–38 次极端错杀共振点，年均 ~2–3 次，样本外 5d 胜率 71%–82% / d3-d5 止盈率 83%–92%）">低频模式</button>
+              <button class="toggle active" type="button" data-engine="high" aria-pressed="true" title="高频模式（V5 双阶段元集成：2015+ 十年间出手 176–289 次，年均 15–24 次，样本外 5d 胜率 70.6%–72.7% / d3-d5 止盈率 79.6%–81.5% / 买卖总胜率 70.7%–72.2%）">高频模式</button>
+              <button class="toggle" type="button" data-engine="low" aria-pressed="false" title="低频模式（V4 极低频精选模型：2015+ 十年间仅出手 27–38 次极端错杀共振点，年均 ~2–3 次，样本外 5d 胜率 71.4%–81.6% / d3-d5 止盈率 82.9%–92.1%）">低频模式</button>
             </span>
             <span class="group" id="sig-filter" role="group" aria-label="Signal direction" style="display:inline-flex;gap:4px;">
               <button class="toggle active" type="button" data-dir="both" aria-pressed="true">Buy+Sell</button>
@@ -2360,7 +2360,7 @@
         ], ["2015+ 盲测指标", hfHead, lfHead]));
         const note = document.createElement("div");
         note.className = "note";
-        note.textContent = "高频模式采用常规冠军集成（捕捉日常波段机会）；低频模式采用 3.2x 假阳性重罚精选（仅在极端错杀共振时出手）。";
+        note.textContent = "高频模式采用 V5 双阶段元集成（融合恐慌拐点、量价微观结构与温和防飞刀损失，2015+ 样本外 5d 胜率均突破 70%）；低频模式采用 3.2x 假阳性重罚精选（仅在极端错杀共振时出手）。";
         blk.appendChild(note);
       }
 

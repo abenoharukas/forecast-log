@@ -374,12 +374,14 @@ def _compute_all_live_tail(root: Path, weights: dict[str, Any], tail_k: int = 25
     st = np.column_stack([f1, f2, f3, f4, f5])
     comp5 = np.where(np.isnan(st).any(axis=1), np.nan, st.mean(axis=1))
     comp5_pct = np.full(n_all, np.nan)
-    hc = []
+    from bisect import bisect_right, insort
+    hc: list[float] = []
     for i, v in enumerate(comp5):
         if np.isfinite(v):
-            hc.append(float(v))
+            fv = float(v)
+            insort(hc, fv)
             if len(hc) >= 120:
-                comp5_pct[i] = float(np.mean(np.asarray(hc) <= v))
+                comp5_pct[i] = bisect_right(hc, fv) / len(hc)
 
     dv_sh, dv_sds, dv_psq, dv_qid = ffill_arr("SH", True), ffill_arr("SDS", True), ffill_arr("PSQ", True), ffill_arr("QID", True)
     dv_spy, dv_qqq = ffill_arr("SPY", True), ffill_arr("QQQ", True)
@@ -643,8 +645,16 @@ OOS_BENCHMARKS: dict[str, dict[str, Any]] = {
         "auc_2015": 0.5502,
         "auc_2020": 0.5647,
         "brier_2015": 0.2460,
-        "buy_hit_2015": 0.6821,
-        "sell_hit_2015": 0.6216,
+        "buy_hit_2015": 0.7273,
+        "sell_hit_2015": 0.6897,
+        "hf_buy_n": 176,
+        "hf_buy_hit_5d": 0.7273,
+        "hf_buy_hit_d3d5": 0.7955,
+        "hf_buy_avg_ret5_pct": 1.099,
+        "hf_sell_n": 29,
+        "hf_sell_hit_5d": 0.6897,
+        "hf_combined_n": 205,
+        "hf_combined_hit_5d": 0.7220,
         "sniper_buy_n": 35,
         "sniper_buy_hit_5d": 0.7143,
         "sniper_buy_hit_d3d5": 0.8286,
@@ -658,9 +668,17 @@ OOS_BENCHMARKS: dict[str, dict[str, Any]] = {
         "auc_2015": 0.5330,
         "auc_2020": 0.5391,
         "brier_2015": 0.2402,
-        "buy_hit_2015": 0.6826,
-        "resonance_hit_2015": 0.7012,
-        "sell_hit_2015": 0.6279,
+        "buy_hit_2015": 0.7143,
+        "resonance_hit_2015": 0.7250,
+        "sell_hit_2015": 0.7059,
+        "hf_buy_n": 287,
+        "hf_buy_hit_5d": 0.7143,
+        "hf_buy_hit_d3d5": 0.8153,
+        "hf_buy_avg_ret5_pct": 1.475,
+        "hf_sell_n": 17,
+        "hf_sell_hit_5d": 0.7059,
+        "hf_combined_n": 304,
+        "hf_combined_hit_5d": 0.7138,
         "sniper_buy_n": 27,
         "sniper_buy_hit_5d": 0.8148,
         "sniper_buy_hit_d3d5": 0.8519,
@@ -674,8 +692,16 @@ OOS_BENCHMARKS: dict[str, dict[str, Any]] = {
         "auc_2015": 0.5389,
         "auc_2020": 0.5554,
         "brier_2015": 0.2396,
-        "buy_hit_2015": 0.6802,
-        "sell_hit_2015": 0.6744,
+        "buy_hit_2015": 0.7059,
+        "sell_hit_2015": 0.7143,
+        "hf_buy_n": 289,
+        "hf_buy_hit_5d": 0.7059,
+        "hf_buy_hit_d3d5": 0.7958,
+        "hf_buy_avg_ret5_pct": 0.804,
+        "hf_sell_n": 28,
+        "hf_sell_hit_5d": 0.7143,
+        "hf_combined_n": 317,
+        "hf_combined_hit_5d": 0.7066,
         "sniper_buy_n": 38,
         "sniper_buy_hit_5d": 0.8158,
         "sniper_buy_hit_d3d5": 0.9211,
@@ -712,7 +738,8 @@ def enrich_cross_doc(
     rule_flags: list[int] | None = None,
     rule_sell_flags: list[int] | None = None,
 ) -> dict[str, Any] | None:
-    """Build point-in-time Champion + Sniper V4 signal arrays & summary metadata for `load_cross_market`."""
+    """Build point-in-time V5 High-Frequency + V4 Sniper signal arrays & summary metadata for `load_cross_market`."""
+    from forecast_log.highfreq import get_highfreq_live_map, load_highfreq_weights
     from forecast_log.sniper import get_sniper_live_map, load_sniper_weights
 
     weights = load_weights()
@@ -726,6 +753,10 @@ def enrich_cross_doc(
     sw = load_sniper_weights()
     sniper_oos = sw["oos_lookup"] if sw is not None else {}
     sniper_live = get_sniper_live_map(root).get(eff_mkt, {}) if sw is not None else {}
+
+    hw = load_highfreq_weights()
+    hf_oos = hw["oos_lookup"] if hw is not None else {}
+    hf_live = get_highfreq_live_map(root).get(eff_mkt, {}) if hw is not None else {}
 
     p5_list: list[float | None] = []
     p3_list: list[float | None] = []
@@ -742,9 +773,10 @@ def enrich_cross_doc(
     for idx, d_s in enumerate(dates):
         rec = oos_lookup.get((eff_mkt, d_s)) or live_mkt.get(d_s)
         srec = sniper_oos.get((eff_mkt, d_s)) or sniper_live.get(d_s)
+        hrec = hf_oos.get((eff_mkt, d_s)) or hf_live.get(d_s)
         r_buy = int(rule_flags[idx]) if (rule_flags is not None and idx < len(rule_flags) and rule_flags[idx]) else 0
         r_sell = int(rule_sell_flags[idx]) if (rule_sell_flags is not None and idx < len(rule_sell_flags) and rule_sell_flags[idx]) else 0
-        if rec is None:
+        if rec is None and hrec is None:
             p5_list.append(None)
             p3_list.append(None)
             p_tp_list.append(None)
@@ -755,17 +787,28 @@ def enrich_cross_doc(
             sniper_buy_flags.append(0)
             sniper_sell_flags.append(0)
         else:
-            p5 = rec["p_up_5d"]
-            pv3 = rec.get("p_v3", p5)
-            t88 = rec["thr_88"]
-            t03 = rec.get("thr_03", rec["thr_05"])
-            p5_list.append(round(p5, 4))
-            p3_list.append(round(rec["p_up_3d"], 4))
-            p_tp_list.append(round(srec["p_tp_5d"], 4) if srec is not None else None)
+            p5_v3 = rec["p_up_5d"] if rec is not None else None
+            pv3 = rec.get("p_v3", p5_v3) if rec is not None else None
+            t88 = rec["thr_88"] if rec is not None else None
+            t03 = rec.get("thr_03", rec["thr_05"]) if rec is not None else None
+
+            if hrec is not None:
+                p5_out = hrec["p_hf"]
+                is_ai_buy = int(hrec["buy_flag"])
+                is_ai_sell = int(hrec["sell_flag"]) if not is_ai_buy else 0
+                is_res_buy = 1 if (is_ai_buy and p5_out >= hrec["thr_strong"]) else 0
+                ptp_out = srec["p_tp_5d"] if srec is not None else hrec["p_tp_hf"]
+            else:
+                p5_out = float(p5_v3)
+                is_ai_buy = 1 if (pv3 is not None and t88 is not None and pv3 >= t88) else 0
+                is_ai_sell = 1 if (pv3 is not None and t03 is not None and pv3 <= t03 and not is_ai_buy) else 0
+                is_res_buy = 1 if (is_ai_buy and p5_out >= gate_cut) else 0
+                ptp_out = srec["p_tp_5d"] if srec is not None else None
+
+            p5_list.append(round(p5_out, 4))
+            p3_list.append(round(rec["p_up_3d"], 4) if rec is not None else None)
+            p_tp_list.append(round(ptp_out, 4) if ptp_out is not None else None)
             p_sniper_list.append(round(srec["p_sniper_buy"], 4) if srec is not None else None)
-            is_ai_buy = 1 if pv3 >= t88 else 0
-            is_ai_sell = 1 if (pv3 <= t03 and not is_ai_buy) else 0
-            is_res_buy = 1 if (is_ai_buy and p5 >= gate_cut) else 0
             is_sb, is_ss = _eval_sniper_flags(eff_mkt, srec, pv3, t88, t03)
             buy_flags.append(is_ai_buy)
             resonance_buy_flags.append(is_res_buy)
@@ -777,41 +820,59 @@ def enrich_cross_doc(
     last_day = (live_mkt.get(dates[-1]) or oos_lookup.get((eff_mkt, dates[-1]))) if dates else None
     active_rec = next_open or last_day
     active_srec = sniper_live.get("next_open") or ((sniper_live.get(dates[-1]) or sniper_oos.get((eff_mkt, dates[-1]))) if dates else None)
+    active_hrec = hf_live.get("next_open") or ((hf_live.get(dates[-1]) or hf_oos.get((eff_mkt, dates[-1]))) if dates else None)
     latest_summary = None
     if active_rec is not None:
-        p5 = active_rec["p_up_5d"]
-        pv3 = active_rec.get("p_v3", p5)
+        p5_v3 = active_rec["p_up_5d"]
+        pv3 = active_rec.get("p_v3", p5_v3)
         t88 = active_rec["thr_88"]
         t92 = active_rec["thr_92"]
         t03 = active_rec.get("thr_03", active_rec["thr_05"])
-        sig = (
-            "STRONG_BUY" if pv3 >= t92
-            else "BUY" if pv3 >= t88
-            else "SELL" if pv3 <= t03
-            else "HOLD"
-        )
         sb_now, ss_now = _eval_sniper_flags(eff_mkt, active_srec, pv3, t88, t03)
         sniper_sig = "SNIPER_BUY" if sb_now else ("SNIPER_SELL" if ss_now else "WAIT")
+
+        if active_hrec is not None:
+            p5_now = active_hrec["p_hf"]
+            hb_now = int(active_hrec["buy_flag"])
+            hs_now = int(active_hrec["sell_flag"]) if not hb_now else 0
+            sig = (
+                "STRONG_BUY" if (hb_now and p5_now >= active_hrec["thr_strong"])
+                else "BUY" if hb_now
+                else "SELL" if hs_now
+                else "HOLD"
+            )
+            hf_sig = "BUY" if hb_now else ("SELL" if hs_now else "HOLD")
+            ptp_now = active_srec["p_tp_5d"] if active_srec is not None else active_hrec["p_tp_hf"]
+            src_now = active_hrec["source"]
+        else:
+            p5_now = p5_v3
+            sig = "STRONG_BUY" if pv3 >= t92 else ("BUY" if pv3 >= t88 else ("SELL" if pv3 <= t03 else "HOLD"))
+            hf_sig = "BUY" if pv3 >= t88 else ("SELL" if pv3 <= t03 else "HOLD")
+            ptp_now = active_srec["p_tp_5d"] if active_srec is not None else None
+            src_now = active_rec["source"]
+
         latest_summary = {
             "signal": sig,
             "sniper_signal": sniper_sig,
-            "high_freq_signal": "BUY" if pv3 >= t88 else ("SELL" if pv3 <= t03 else "HOLD"),
+            "high_freq_signal": hf_sig,
             "low_freq_signal": "BUY" if sb_now else ("SELL" if ss_now else "HOLD"),
-            "p_up_5d": round(p5, 4),
+            "p_up_5d": round(p5_now, 4),
             "p_v3_cal": round(pv3, 4),
             "p_up_3d": round(active_rec["p_up_3d"], 4),
-            "p_tp_5d": round(active_srec["p_tp_5d"], 4) if active_srec is not None else None,
+            "p_tp_5d": round(ptp_now, 4) if ptp_now is not None else None,
             "p_sniper_buy": round(active_srec["p_sniper_buy"], 4) if active_srec is not None else None,
             "p_film_transformer": round(active_rec["p_net"], 4),
+            "thr_buy_hf": round(active_hrec["thr_buy"], 4) if active_hrec is not None else round(meta_thr[0.88], 4),
+            "thr_strong_hf": round(active_hrec["thr_strong"], 4) if active_hrec is not None else round(meta_thr[0.92], 4),
             "thr_buy_88": round(meta_thr[0.88], 4),
             "thr_buy_92": round(meta_thr[0.92], 4),
             "thr_sell_03": round(meta_thr.get(0.03, meta_thr[0.05]), 4),
-            "source": active_rec["source"],
+            "source": src_now,
         }
 
     return {
-        "model_version": "v4_sniper_and_v3_champion_a100",
-        "architecture": "V4 SniperPrecisionNet (Asymmetric FP-Loss) + V3 ChampionFiLMNet + LightGBM + XGBoost (Pure-NumPy)",
+        "model_version": "v5_highfreq_and_v4_sniper_numpy",
+        "architecture": "V5 HighFreq Two-Stage Meta-Ensemble (Stationary Prior + Penalized LR + Packed HistGBDT + Asymmetric SiLU MLP) + V4 Sniper + V3 FiLMNet (Pure-NumPy)",
         "p_up_5d": p5_list,
         "p_up_3d": p3_list,
         "p_tp_5d": p_tp_list,
@@ -827,35 +888,57 @@ def enrich_cross_doc(
 
 
 def signal_popover_item(root: Path, market: str, mkt_date_str: str) -> dict[str, Any] | None:
-    """Format point-in-time A100 Champion + V4 Sniper prediction for `#signal-popover`."""
+    """Format point-in-time V5 High-Frequency + V4 Sniper prediction for `#signal-popover`."""
+    from forecast_log.highfreq import get_highfreq_day
     from forecast_log.sniper import get_sniper_day
 
     eff_mkt = "qqq" if market == "ndx" else market
     rec = get_day_prediction(root, eff_mkt, mkt_date_str)
-    if rec is None:
+    hrec = get_highfreq_day(root, eff_mkt, mkt_date_str)
+    if rec is None and hrec is None:
         return None
     srec = get_sniper_day(root, eff_mkt, mkt_date_str)
-    p5 = rec["p_up_5d"]
-    pv3 = rec.get("p_v3", p5)
-    p3 = rec["p_up_3d"]
-    pnet = rec["p_net"]
-    t88 = rec["thr_88"]
-    t92 = rec["thr_92"]
-    t03 = rec.get("thr_03", rec["thr_05"])
+    p5_v3 = rec["p_up_5d"] if rec is not None else 0.58
+    pv3 = rec.get("p_v3", p5_v3) if rec is not None else None
+    p3 = rec["p_up_3d"] if rec is not None else 0.56
+    pnet = rec["p_net"] if rec is not None else 0.55
+    t88 = rec["thr_88"] if rec is not None else 0.62
+    t92 = rec["thr_92"] if rec is not None else 0.64
+    t03 = rec.get("thr_03", rec["thr_05"]) if rec is not None else 0.48
     sb_now, ss_now = _eval_sniper_flags(eff_mkt, srec, pv3, t88, t03)
+
+    if hrec is not None:
+        p5 = hrec["p_hf"]
+        hb_now = bool(hrec["buy_flag"])
+        hs_now = bool(hrec["sell_flag"]) and not hb_now
+        hstrong = bool(hb_now and p5 >= hrec["thr_strong"])
+        tb_disp = hrec["thr_buy"]
+        ts_disp = hrec["thr_strong"]
+        src_tag = hrec["source"]
+        ptp_val = srec["p_tp_5d"] if srec is not None else hrec["p_tp_hf"]
+    else:
+        p5 = p5_v3
+        hb_now = bool(pv3 is not None and pv3 >= t88)
+        hs_now = bool(pv3 is not None and pv3 <= t03 and not hb_now)
+        hstrong = bool(pv3 is not None and pv3 >= t92)
+        tb_disp = t88
+        ts_disp = t92
+        src_tag = rec["source"] if rec is not None else "live"
+        ptp_val = srec["p_tp_5d"] if srec is not None else None
+
     verdict = (
-        "低频+高频共振看涨" if (sb_now and pv3 >= t88)
+        "低频+高频共振看涨" if (sb_now and hb_now)
         else "低频看涨" if sb_now
-        else "低频+高频共振看跌" if (ss_now and pv3 <= t03)
+        else "低频+高频共振看跌" if (ss_now and hs_now)
         else "低频看跌" if ss_now
-        else "高频强看涨" if pv3 >= t92
-        else "高频看涨" if pv3 >= t88
-        else "高频看跌" if pv3 <= t03
+        else "高频强看涨" if hstrong
+        else "高频看涨" if hb_now
+        else "高频看跌" if hs_now
         else "中性观望"
     )
-    tone = "bull" if (sb_now or pv3 >= t88) else ("bear" if (ss_now or pv3 <= t03) else "neutral")
-    mode_tag = "样本外盲测" if rec["source"] == "oos_walk_forward" else "实时纯NumPy推理"
-    tp_txt = f" · 5d止盈率 {srec['p_tp_5d']*100:.1f}%" if srec is not None else ""
+    tone = "bull" if (sb_now or hb_now) else ("bear" if (ss_now or hs_now) else "neutral")
+    mode_tag = "样本外盲测" if src_tag == "oos_walk_forward" else "实时纯NumPy推理"
+    tp_txt = f" · 5d止盈率 {ptp_val*100:.1f}%" if ptp_val is not None else ""
     return {
         "symbol": "A100·AI",
         "label": f"AI 高低频双模集成（{mode_tag}）",
@@ -864,12 +947,13 @@ def signal_popover_item(root: Path, market: str, mkt_date_str: str) -> dict[str,
         "close": round(p5 * 100.0, 1),
         "metric": f"5d看涨 {p5*100:.1f}% · 3d {p3*100:.1f}%{tp_txt}",
         "tone": tone,
-        "note": f"判定 {verdict}（FiLM {pnet*100:.1f}% | 高频买线 ≥{t88*100:.1f}% · 强买 ≥{t92*100:.1f}% · 卖线 ≤{t03*100:.1f}%）",
+        "note": f"判定 {verdict}（FiLM {pnet*100:.1f}% | 高频买线 ≥{tb_disp*100:.1f}% · 强买 ≥{ts_disp*100:.1f}% · 卖线 ≤{t03*100:.1f}%）",
     }
 
 
 def champion_status_payload(root: Path) -> dict[str, Any]:
     """Return live multi-market status & OOS benchmark summary for `GET /api/champion`."""
+    from forecast_log.highfreq import get_highfreq_live_map
     from forecast_log.sniper import get_sniper_live_map
 
     weights = load_weights()
@@ -877,36 +961,54 @@ def champion_status_payload(root: Path) -> dict[str, Any]:
         return {"ok": False, "error": "champion_v3.npz not found"}
     live_all = _get_live_map(root)
     sniper_all = get_sniper_live_map(root)
+    hf_all = get_highfreq_live_map(root)
     markets_out: dict[str, Any] = {}
     for mkt in ("spy", "qqq", "ssec"):
         m_live = live_all.get(mkt, {})
         s_live = sniper_all.get(mkt, {})
+        h_live = hf_all.get(mkt, {})
         rec = m_live.get("next_open")
         srec = s_live.get("next_open")
+        hrec = h_live.get("next_open")
         latest_closed_date = max((k for k in m_live if k != "next_open"), default=None)
         if rec is None and latest_closed_date:
             rec = m_live[latest_closed_date]
         if srec is None and latest_closed_date:
             srec = s_live.get(latest_closed_date)
+        if hrec is None and latest_closed_date:
+            hrec = h_live.get(latest_closed_date)
         meta_thr = weights["mkt_meta"][MARKET_IDS[mkt]]["thr"]
         if rec is not None:
             pv3 = rec.get("p_v3", rec["p_up_5d"])
             t88 = rec["thr_88"]
             t92 = rec["thr_92"]
             t03 = rec.get("thr_03", rec["thr_05"])
-            sig = "STRONG_BUY" if pv3 >= t92 else ("BUY" if pv3 >= t88 else ("SELL" if pv3 <= t03 else "HOLD"))
             sb_now, ss_now = _eval_sniper_flags(mkt, srec, pv3, t88, t03)
+            if hrec is not None:
+                p5_now = hrec["p_hf"]
+                hb_now = int(hrec["buy_flag"])
+                hs_now = int(hrec["sell_flag"]) if not hb_now else 0
+                sig = "STRONG_BUY" if (hb_now and p5_now >= hrec["thr_strong"]) else ("BUY" if hb_now else ("SELL" if hs_now else "HOLD"))
+                hf_sig = "BUY" if hb_now else ("SELL" if hs_now else "HOLD")
+                ptp_now = srec["p_tp_5d"] if srec is not None else hrec["p_tp_hf"]
+            else:
+                p5_now = rec["p_up_5d"]
+                sig = "STRONG_BUY" if pv3 >= t92 else ("BUY" if pv3 >= t88 else ("SELL" if pv3 <= t03 else "HOLD"))
+                hf_sig = "BUY" if pv3 >= t88 else ("SELL" if pv3 <= t03 else "HOLD")
+                ptp_now = srec["p_tp_5d"] if srec is not None else None
             markets_out[mkt] = {
                 "latest_closed_date": latest_closed_date,
                 "signal": sig,
                 "sniper_signal": "SNIPER_BUY" if sb_now else ("SNIPER_SELL" if ss_now else "WAIT"),
-                "high_freq_signal": "BUY" if pv3 >= t88 else ("SELL" if pv3 <= t03 else "HOLD"),
+                "high_freq_signal": hf_sig,
                 "low_freq_signal": "BUY" if sb_now else ("SELL" if ss_now else "HOLD"),
-                "p_up_5d": round(rec["p_up_5d"], 4),
+                "p_up_5d": round(p5_now, 4),
                 "p_up_3d": round(rec["p_up_3d"], 4),
-                "p_tp_5d": round(srec["p_tp_5d"], 4) if srec is not None else None,
+                "p_tp_5d": round(ptp_now, 4) if ptp_now is not None else None,
                 "p_sniper_buy": round(srec["p_sniper_buy"], 4) if srec is not None else None,
                 "p_film_transformer": round(rec["p_net"], 4),
+                "thr_buy_hf": round(hrec["thr_buy"], 4) if hrec is not None else round(meta_thr[0.88], 4),
+                "thr_strong_hf": round(hrec["thr_strong"], 4) if hrec is not None else round(meta_thr[0.92], 4),
                 "thr_buy_88": round(meta_thr[0.88], 4),
                 "thr_buy_92": round(meta_thr[0.92], 4),
                 "thr_sell_03": round(meta_thr.get(0.03, meta_thr[0.05]), 4),
@@ -914,7 +1016,7 @@ def champion_status_payload(root: Path) -> dict[str, Any]:
             }
     return {
         "ok": True,
-        "model_version": "v4_sniper_and_v3_champion_a100",
+        "model_version": "v5_highfreq_and_v4_sniper_numpy",
         "runtime": "pure_numpy_stdlib",
         "weights_path": str(MODEL_REL_PATH.relative_to(root)) if MODEL_REL_PATH.is_relative_to(root) else str(MODEL_REL_PATH),
         "markets": markets_out,

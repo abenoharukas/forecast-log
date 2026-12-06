@@ -32,6 +32,7 @@ _CORE_MODULES = (
     "forecast_log.china",
     "forecast_log.champion",
     "forecast_log.sniper",
+    "forecast_log.highfreq",
     "forecast_log.artifacts_db",
     "forecast_log.signal_detail",
     "forecast_log.news_feed",

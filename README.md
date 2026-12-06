@@ -8,12 +8,12 @@ Point-in-time market forecasting, cross-asset signal validation, gated LLM agent
 make            # Creates .venv, downloads data/forecast.db, starts http://127.0.0.1:8731/
 ```
 
-`data/forecast.db` is published as an overwritten release asset on [`data-latest`](https://github.com/abenoharukas/forecast-log/releases/tag/data-latest) (never committed to git history) and ships pre-populated with 24 market series, 4 signal markets (`spy`, `qqq`, `ssec`, `ndx`), historical news + multi-model LLM labels, and evaluation runs.
+`data/forecast.db` is published as an overwritten release asset on [`data-latest`](https://github.com/abenoharukas/forecast-log/releases/tag/data-latest) (never committed to git history) and ships pre-populated with 31 market series, 4 signal markets (`spy`, `qqq`, `ssec`, `ndx`), pure-NumPy dual-mode AI ensemble weights (`src/forecast_log/models/*.npz`), historical news + multi-model LLM labels, and evaluation runs.
 
 | Command | Description |
 |---|---|
 | `make` / `make dev` | Start local dashboard server on port `8731` (`make dev PORT=9000` to override) |
-| `make refresh` | Incrementally fetch latest Yahoo Finance bars across all 24 symbols and recompute local signals |
+| `make refresh` | Incrementally fetch latest Yahoo Finance bars across all 31 symbols and recompute local signals |
 | `make test` | Run the offline test suite (`pytest -q`, no network or API keys needed) |
 | `make cf-supabase-deploy` / `make cf-supabase-reseed` | Build static assets + incremental sync (or full truncate-and-reload) to **Supabase Postgres** + deploy **Cloudflare Worker** |
 | `make supabase-sync` / `make supabase-reseed` | Incremental sync / full reseed to **Supabase Postgres** only (no Worker deploy) |
@@ -26,13 +26,13 @@ make            # Creates .venv, downloads data/forecast.db, starts http://127.0
 
 ### 1. Cross-Asset Pre-Open Signals (`/`, `/spy`, `/qqq`, `/a-shares`)
 
-Evaluates strictly pre-open (`T-1` closed bars -> day `T` open entry -> `T+2` / `T+4` close settlement) buy and sell calls across S&P 500 (`SPY`), Invesco QQQ (`QQQ`), and next-day Shanghai Composite (`000001.SS`) (`web/points.html`, `cross.py`, `china.py`).
+Evaluates strictly pre-open (`T-1` closed bars -> day `T` open entry -> `T+2` / `T+4` close settlement) buy and sell calls across S&P 500 (`SPY`), Invesco QQQ (`QQQ`), and next-day Shanghai Composite (`000001.SS`) via a pure-NumPy dual-mode AI ensemble and 9-switch domain rules (`web/points.html`, `highfreq.py`, `champion.py`, `sniper.py`, `cross.py`, `china.py`).
 
 ![Cross-Asset Pre-Open Signals](docs/screenshots/signals-ndx.png)
 
-- **Method**: Combines an expanding-z 5-factor pre-open composite (`^TNX` 20d & 5d yield drop, `DX-Y.NYB` 20d weakening, `HYG/TLT` 20d credit appetite, `^VIX` vs. 1y median) with `CPI`/`NFP` pre-release windows, macro/tail vetoes (`^TNX` 5d `>= +15bp`, `USO` 20d `>= +12%`, `^SKEW >= 145`, open gap), role-split dimensionless 5-day potential stretch $S_5 = \ln(C_{T-1}/C_{T-6})/(\sqrt{5}\sigma_{20})$ paired with 20-day log-volume impulse `Vol Z20` (US high-stretch weak-volume divergence veto `S5 >= +1.25 & Vol Z20 < +0.8`; A-share `Vol Z20 >= +1.0` buy resonance with `S5 <= -1.25` deep-oversold pit & National Team broad-ETF `Share Z20 >= +1.5` exemptions), and leverage-weighted inverse-ETF (`SH`/`SDS`, `PSQ`/`QID`) short-volume resonance (`Z20 >= +1.0` confirms `SELL`, `Z20 >= +1.5` preserves short-squeeze `BUY`).
-- **Controls**: Switch `SPY` / `QQQ` / `000001.SS`, toggle the **9 US / 9 A-share switches** and boolean rules (`OR`, `>= 2`, `AND`, veto tolerance) in `factors ▾` (`ctxbar.js`), inspect point-in-time cross-asset, `S5 × Vol Z20`, National Team ETF `Z20`, inverse-ETF `Z20`, `^SKEW`, Polymarket, and `DeepSeek × Qwen` evidence on any signal arrow (`#signal-popover`), or debate `BUY` / `SELL` / `HOLD` in the AI group chat (`group_chat.py`).
-- **Benchmark**: Out-of-sample (`2015+`) 5-day `BUY` precision reaches `67.9%` on `SPY` (`368` calls, `+8.3 pp` over `59.6%` base rate, avg `+0.68%`), `67.3%` on `QQQ` (`370` calls, `+8.1 pp` over `59.2%` base rate, avg `+1.11%`), and `68.2%` on `000001.SS` (`280` calls, `+13.5 pp` over `54.7%` base rate; `50` oversold-exempt calls hit `70.0%`), while `Short Z20 >= +1.0` resonance lifts out-of-sample `SELL` precision to `65.9%` on `SPY` (`+25.6 pp`), `63.6%` on `QQQ` (`+22.9 pp`), and `62.2%` on `000001.SS` (`+16.9 pp`, 1–3d hit `75.7%`).
+- **Method**: Pairs a **High-Frequency Mode** (`高频模式`: V5 two-stage meta-ensemble combining stationary domain priors, L2 logistic, histogram GBDT, drawdown-penalized multi-task SiLU MLPs, and causal super-stacking with capitulation/exhaustion microstructure) and an **Ultra-Low-Frequency Sniper Mode** (`低频模式`: `3.2x` false-positive-penalized precision ensemble targeting extreme oversold/rescue setups) with 9 orthogonal pre-open switches (`^TNX`, `DX-Y.NYB`, `HYG/TLT`, `^VIX` composite, `CPI`/`NFP` windows, `^TNX`/`USO`/`^SKEW`/open-gap vetoes, role-split $S_5 \times \text{Vol Z20}$, National Team ETF `Z20`, and inverse-ETF short-volume `Z20`), running 100% in pure NumPy at zero PyTorch/GBDT runtime cost.
+- **Controls**: Toggle **High-Frequency (`高频模式`)** vs. **Low-Frequency (`低频模式`)** (`?mode=low`) or customize the **9 US / 9 A-share switches** in `factors ▾` (`ctxbar.js`), switch `SPY` / `QQQ` / `000001.SS`, inspect point-in-time AI probabilities (`P(5d↑)`, `P(TP)`), cross-asset metrics, Polymarket odds, and `DeepSeek × Qwen` news labels on any arrow (`#signal-popover`), or debate `BUY` / `SELL` / `HOLD` in the AI group chat (`group_chat.py`).
+- **Benchmark**: Under strict `2015–2026` purged walk-forward validation, **High-Frequency Mode** (`highfreq_v5.npz`) reaches `70.6%` 5-day `BUY` precision on `SPY` (`289` calls, `79.6%` d3/d5, `+0.80%` avg 5d), `71.4%` on `QQQ` (`287` calls, `81.5%` d3/d5, `+1.48%` avg 5d), and `72.7%` on `000001.SS` (`176` calls, `79.6%` d3/d5, `+1.10%` avg 5d)—with `70.7%–72.2%` combined `BUY+SELL` precision—while **Low-Frequency Mode** (`sniper_v4.npz`) reaches `81.6%` on `SPY` (`38` calls, `92.1%` d3/d5), `81.5%` on `QQQ` (`27` calls, `96.3%` +1.2%/close TP), and `71.4%` on `000001.SS` (`35` calls, `82.9%` d3/d5).
 
 ### 2. `VXN` Volatility Analogue Intervals (`/vxn`)
 
@@ -70,13 +70,14 @@ Simulates cross-asset shock transmission across US (`^NDX` / `^VXN`) and China A
 
 | Table | Primary Key | Role |
 |---|---|---|
-| `bars` | `(symbol, date)` | Daily `open, high, low, close, volume`, settlement flag `is_closed` (`16:15 ET` / `15:05 CST`), and `fetched_at` across 24 symbols (`164k+` rows). |
+| `bars` | `(symbol, date)` | Daily `open, high, low, close, volume`, settlement flag `is_closed` (`16:15 ET` / `15:05 CST`), and `fetched_at` across 31 symbols (`194k+` rows). |
 | `signals` | `(market, date)` | Pre-open `entry`, 3d/5d outcomes, composite scores, and 53-bit-safe `factors_packed` masks for `spy`, `qqq`, `ssec`, and `ndx` (`LEFT JOIN bars` on read). |
 | `news` | `(as_of, doc_id)` | Time-gated historical Wikipedia `Portal:Current events` corpus (`129k+` items) and daily WSJ / CNBC / Fed / SEC / Yahoo RSS fetches. |
 | `news_labels` | `(as_of, model, prompt_version)` | Structured `JSONB` / `TEXT` daily news regime, severity, and surprise labels (`6k+` rows across `deepseek-chat`, `deepseek-flash`, `qwen3.8-flash`). |
 | `agent_eval` | `(dataset, question_id, predictor)` | Per-question benchmark probabilities, Brier inputs, USD cost, latency, tool calls, and gate violations. |
 | `chat_messages` | `(thread_id, seq)` | Persistent market context snapshots, user prompts, and multi-round `DeepSeek × Qwen` stance transcripts. |
 
+- **Pure-NumPy Dual-Mode Inference (`highfreq.py`, `champion.py`, `sniper.py`, `GET /api/champion`)**: Evaluates V5 two-stage meta-ensembles, bagged causal FiLM Transformers, GBDT trees, and domain priors directly from `.npz` bundles (`src/forecast_log/models/`) for zero-dependency live `next_open` scoring and leak-free `2015+` walk-forward replay.
 - **On-Demand Intraday Refresh (`server.py`, `yahoo.py`)**: `POST /api/refresh` re-fetches overdue unclosed bars (`is_closed = 0` past local market close) immediately and throttles active intraday refreshes to a 5-minute cooldown.
 - **Immutable Locks & Daily News (`commands.py`, `daily.py`)**: `forecast-log lock` writes append-only ex-ante probabilities (`forecasts/<id>.json`) settled later by `resolve` and `score`; `daily` classifies post-close RSS/GDELT headlines without overriding price rules.
 
@@ -97,5 +98,6 @@ cp .env.example .env    # Configure DEEPSEEK_API_KEY and optional QWEN_API_KEY
 | `forecast-log news-ab` / `news-veto` | Run DeepSeek vs. Qwen news labeling A/B tests and bearish-veto backtests |
 | `forecast-log agent-forecast` / `agent-eval` | Produce pooled shadow forecasts or run shared-intersection historical benchmarks (`agent-report` to format) |
 | `forecast-log sim` / `sim-backtest` | Run single policy shock scenarios (`rule` / `homogeneous` / `llm`) or multi-event historical shock backtests |
+| `python scripts/ml_champion_cli.py` | Print `2015–2026` out-of-sample AI ensemble benchmarks and live pre-open signals across `SPY`, `QQQ`, and `000001.SS` |
 
-Detailed notes: [`SUBMISSION.md`](SUBMISSION.md) (executive benchmark brief) · [`docs/agent.md`](docs/agent.md) (agent & anti-leakage design) · [`docs/sim.md`](docs/sim.md) (policy simulator math & backtests) · [`docs/news_ab.md`](docs/news_ab.md) (multi-model news A/B) · [`arch.md`](arch.md) (Cloudflare D1 architecture & commands) · [`deploy/README.md`](deploy/README.md) (Cloudflare Workers + D1).
+Detailed notes: [`SUBMISSION.md`](SUBMISSION.md) (executive benchmark brief) · [`docs/agent.md`](docs/agent.md) (agent & anti-leakage design) · [`docs/sim.md`](docs/sim.md) (policy simulator math & backtests) · [`docs/news_ab.md`](docs/news_ab.md) (multi-model news A/B) · [`arch.md`](arch.md) (Supabase + Cloudflare Worker architecture & factor rules) · [`deploy/README.md`](deploy/README.md) (Cloudflare Workers + D1).

@@ -1,10 +1,10 @@
-"""End-to-end tests for pure-NumPy A100 Champion V3 model loading, OOS integrity, and API wiring."""
+"""End-to-end tests for pure-NumPy V5 High-Frequency + V4 Sniper + V3 Champion loading, OOS integrity, and API wiring."""
 from __future__ import annotations
 
 from pathlib import Path
 import sys
 
-from forecast_log import champion, sniper
+from forecast_log import champion, highfreq, sniper
 from forecast_log.artifacts_db import load_cross_market
 from forecast_log.bars import has_series
 from forecast_log.signal_detail import load_signal_detail
@@ -21,7 +21,7 @@ def _have_full_db() -> bool:
     )
 
 
-def test_champion_weights_load_pure_numpy_without_ml_frameworks():
+def test_champion_and_highfreq_weights_load_pure_numpy_without_ml_frameworks():
     weights = champion.load_weights()
     assert weights is not None
     assert len(weights["nets"]) == 4
@@ -30,6 +30,16 @@ def test_champion_weights_load_pure_numpy_without_ml_frameworks():
     assert len(weights["tab_cols"]) == 44
     assert len(weights["seq_cols"]) == 19
     assert len(weights["oos_lookup"]) > 8000
+
+    hw = highfreq.load_highfreq_weights()
+    assert hw is not None
+    assert set(hw["mkt_models"].keys()) == {"spy", "qqq", "ssec"}
+    assert len(hw["oos_lookup"]) > 8000
+    for mkt in ("spy", "qqq", "ssec"):
+        mm = hw["mkt_models"][mkt]
+        assert len(mm["mlps"]) >= 1
+        assert mm["gb"]["split_col"].ndim == 2 and mm["gb"]["split_col"].shape[1] == 3 and mm["gb"]["split_col"].shape[0] >= 60
+
     # Verify heavy GPU training libraries are NOT imported at runtime
     for forbidden in ("torch", "lightgbm", "xgboost", "catboost"):
         assert forbidden not in sys.modules
@@ -42,6 +52,10 @@ def test_champion_cross_market_enrichment_and_oos_precision():
     status = champion.champion_status_payload(ROOT)
     assert status["ok"] is True
     assert status["runtime"] == "pure_numpy_stdlib"
+    assert status["model_version"] == "v5_highfreq_and_v4_sniper_numpy"
+
+    min_hf_buy_n = {"spy": 280, "qqq": 280, "ssec": 170}
+    min_hf_buy_hit = {"spy": 0.705, "qqq": 0.710, "ssec": 0.720}
 
     for mkt in ("spy", "qqq", "ssec"):
         assert mkt in status["markets"]
@@ -66,17 +80,37 @@ def test_champion_cross_market_enrichment_and_oos_precision():
         # Never fire BUY and SELL simultaneously on the same day
         assert all(not (b and s) for b, s in zip(ch["buy_flag"], ch["sell_flag"]))
 
-        # Verify 2015+ out-of-sample 5-day precision exceeds 67% across all 3 markets
-        oos_outcomes = [
+        # Verify V5 High-Frequency 2015+ OOS 5d BUY precision > 70.5% AND genuine high-frequency count
+        oos_buy_outcomes = [
             int(doc["outcome"][i])
             for i in range(n)
             if doc["time"][i] >= "2015-01-01" and doc["outcome"][i] is not None and ch["buy_flag"][i] == 1
         ]
-        assert len(oos_outcomes) >= 250
-        oos_hit = sum(oos_outcomes) / len(oos_outcomes)
-        assert oos_hit >= 0.67, f"{mkt} OOS hit rate {oos_hit:.4f} below 0.67"
+        oos_buy_d3d5 = [
+            1 if (doc["outcome"][i] == 1 or doc["hit3"][i] == 1) else 0
+            for i in range(n)
+            if doc["time"][i] >= "2015-01-01" and doc["outcome"][i] is not None and ch["buy_flag"][i] == 1
+        ]
+        oos_sell_outcomes = [
+            1 if float(doc["close5"][i]) < float(doc["base_close"][i]) else 0
+            for i in range(n)
+            if (
+                doc["time"][i] >= "2015-01-01"
+                and doc["base_close"][i] is not None
+                and doc["close5"][i] is not None
+                and ch["sell_flag"][i] == 1
+            )
+        ]
+        assert len(oos_buy_outcomes) >= min_hf_buy_n[mkt], f"{mkt} HF buy count {len(oos_buy_outcomes)} too low"
+        oos_hit = sum(oos_buy_outcomes) / len(oos_buy_outcomes)
+        assert oos_hit >= min_hf_buy_hit[mkt], f"{mkt} HF OOS 5d hit rate {oos_hit:.4f} below {min_hf_buy_hit[mkt]}"
+        assert sum(oos_buy_d3d5) / len(oos_buy_d3d5) >= 0.79, f"{mkt} HF OOS d3/d5 hit below 0.79"
 
-        # Verify V4 Ultra-Low-Frequency Sniper OOS precision & d3/d5 take-profit win rate
+        comb_n = len(oos_buy_outcomes) + len(oos_sell_outcomes)
+        comb_hit = (sum(oos_buy_outcomes) + sum(oos_sell_outcomes)) / comb_n
+        assert comb_hit >= 0.705, f"{mkt} HF combined Buy+Sell 5d hit {comb_hit:.4f} below 0.705"
+
+        # Verify V4 Ultra-Low-Frequency Sniper OOS precision & d3/d5 take-profit win rate remain untouched
         sw = sniper.load_sniper_weights()
         assert sw is not None
         assert len(ch["sniper_buy_flag"]) == n

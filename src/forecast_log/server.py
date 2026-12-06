@@ -30,6 +30,7 @@ _CORE_MODULES = (
     "forecast_log.features",
     "forecast_log.cross",
     "forecast_log.china",
+    "forecast_log.champion",
     "forecast_log.artifacts_db",
     "forecast_log.signal_detail",
     "forecast_log.news_feed",
@@ -433,6 +434,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
             slug = api.group(1)
             self._send_json(load_cross_market(ROOT, slug), f"no data for {slug}")
+            return
+
+        if path.rstrip("/") == "/api/champion":
+            from forecast_log.champion import champion_status_payload
+
+            self._send_json(champion_status_payload(ROOT), "champion model unavailable")
             return
 
         if path.rstrip("/") == "/api/major-events":

@@ -820,6 +820,13 @@ def load_cross_market(root: Path, market: str, _include_cross_ref: bool = True) 
             "is_closed": bool(last["is_closed"]),
         }
 
+    if _include_cross_ref and market in ("spy", "qqq", "ssec", "ndx"):
+        from forecast_log.champion import enrich_cross_doc
+
+        champ = enrich_cross_doc(root, market, dates, doc.get("flag"), doc.get("sell_flag"))
+        if champ is not None:
+            doc["champion"] = champ
+
     return doc
 
 

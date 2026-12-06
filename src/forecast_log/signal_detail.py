@@ -63,7 +63,12 @@ def _cross_factors_as_of(
     is_buy_signal: bool = False,
 ) -> list[dict[str, Any]]:
     """计算截至 `sig_day` 开盘前已知的 5 个核心跨资产因子与本土辅助指标（严格 `bar.date < sig_day`，零未来函数）。"""
+    from forecast_log.champion import signal_popover_item
+
     items: list[dict[str, Any]] = []
+    ai_item = signal_popover_item(root, market, mkt_day.isoformat())
+    if ai_item is not None:
+        items.append(ai_item)
 
     tnx = get_series(root, "^TNX")
     if tnx and tnx.bars:
@@ -624,11 +629,14 @@ def load_signal_detail(
     # ssec 的 sig_day 是已收盘的美股日期 D_us（严格 < mkt_day），读取 <= D_us 的收盘等价于 < D_us + 1d
     factor_cutoff_day = min(mkt_day, sig_day + timedelta(days=1)) if mkt == "ssec" else sig_day
 
+    from forecast_log.champion import get_day_prediction
+
     return {
         "ok": True,
         "market": mkt,
         "market_date": mkt_day.isoformat(),
         "signal_date": sig_day.isoformat(),
+        "champion": get_day_prediction(root, mkt, mkt_day.isoformat()),
         "signal_row": {
             "score": round(float(sig_row["score"]), 4) if (sig_row and sig_row.get("score") is not None) else None,
             "threshold": round(float(sig_row["threshold"]), 4) if (sig_row and sig_row.get("threshold") is not None) else None,

@@ -596,6 +596,11 @@
           <span class="sub">BUY (below): <b style="color:#00c853">▲ green</b> d3↑ · <b style="color:#ff9100">▲ amber</b> d4-5↑ · <b style="color:#64748b">▲ grey</b> miss · <b style="color:#0091ea">▲ blue</b> pending | SELL (above): <b style="color:#e53935">▼ red</b> d3↓ · <b style="color:#9c27b0">▼ violet</b> d4-5↓ · <b style="color:#64748b">▼ grey</b> miss · <b style="color:#d500f9">▼ pink</b> pending</span>
           <span class="sub" id="readout">hover a candle: open / high / low / close, plus day-3 and day-5 outcomes</span>
           <div class="pane-toggles">
+            <span class="group" id="engine-mode" role="group" aria-label="Prediction engine" style="display:inline-flex;gap:4px;">
+              <button class="toggle active" type="button" data-engine="champion" aria-pressed="true" title="A100 GPU 训练的 ChampionFiLMNet + LightGBM + XGBoost 深度集成（本地纯 NumPy 实时推理）">AI 冠军模型</button>
+              <button class="toggle" type="button" data-engine="resonance" aria-pressed="false" title="AI 高置信共振精选（过滤边际弱信号，提升单笔命中率与均值收益）">AI 强置信</button>
+              <button class="toggle" type="button" data-engine="rules" aria-pressed="false" title="经典跨资产量化因子规则（支持 factors ▾ 自由组合）">经典规则</button>
+            </span>
             <span class="group" id="sig-filter" role="group" aria-label="Signal direction" style="display:inline-flex;gap:4px;">
               <button class="toggle active" type="button" data-dir="both" aria-pressed="true">Buy+Sell</button>
               <button class="toggle" type="button" data-dir="buy" aria-pressed="false">Buy</button>
@@ -751,6 +756,9 @@
       let currentData = null;
       let span = 365;
       let signalFilter = "both";
+      let engineMode = "champion";
+      let latestRuleFlags = { flags: [], sellFlags: [] };
+      let initializingCtxbar = false;
       let autoRefreshed = false;
       let refreshing = false;
       let forceRefreshing = false;
@@ -996,6 +1004,9 @@
         ];
         const volStr = data.volume ? formatVol(data.volume[index]) : null;
         if (volStr) ohlcParts.push("Vol " + volStr);
+        if (data.champion && Array.isArray(data.champion.p_up_5d) && data.champion.p_up_5d[index] != null) {
+          ohlcParts.push("AI 5d↑ " + (Number(data.champion.p_up_5d[index]) * 100).toFixed(1) + "%");
+        }
 
         const sig = entryOf[day];
         if (sig !== undefined) {
@@ -3423,16 +3434,101 @@
         const usRef = marketKey === "ssec" && data.latest && data.latest.us_date
           ? " (依据美股 " + data.latest.us_date + ")"
           : "";
+        const chLatest = data.champion && data.champion.latest ? data.champion.latest : null;
+        const aiTag = chLatest && chLatest.p_up_5d != null
+          ? " · A100 AI 5d看涨 " + (Number(chLatest.p_up_5d) * 100).toFixed(1) + "% (3d " + (Number(chLatest.p_up_3d || 0) * 100).toFixed(1) + "%)"
+          : "";
+        const modePrefix = (chLatest && engineMode !== "rules") ? "[AI] " : "";
         if (buySig) {
           el.style.color = "var(--green-text)";
-          el.textContent = day + statusTag + usRef + " → ▲ 今日信号: 买入 (BUY)";
+          el.textContent = modePrefix + day + statusTag + usRef + " → ▲ 今日信号: 买入 (BUY)" + aiTag;
         } else if (sellSig) {
           el.style.color = "var(--red)";
-          el.textContent = day + statusTag + usRef + " → ▼ 今日信号: 卖出 (SELL)";
+          el.textContent = modePrefix + day + statusTag + usRef + " → ▼ 今日信号: 卖出 (SELL)" + aiTag;
         } else {
           el.style.color = "var(--muted)";
-          el.textContent = day + statusTag + usRef + " → 今日信号: 观望 (NO SIGNAL)";
+          el.textContent = modePrefix + day + statusTag + usRef + " → 今日信号: 观望 (HOLD)" + aiTag;
         }
+      }
+
+      function syncEngineButtons() {
+        const grp = document.querySelector("#engine-mode");
+        if (!grp) return;
+        grp.querySelectorAll("button").forEach((b) => {
+          const isAct = b.dataset.engine === engineMode;
+          b.classList.toggle("active", isAct);
+          b.setAttribute("aria-pressed", String(isAct));
+        });
+      }
+
+      function renderChampionRuleSummary(flags, sellFlags, data, mode) {
+        const ruleEl = document.querySelector("#rule");
+        if (!ruleEl || !data || !Array.isArray(data.time)) return;
+        const holdout = (data.summary && data.summary.holdout_from) || "2015-01-01";
+        let bAll = 0, bHit = 0, b3 = 0, bHeld = 0, bHeldHit = 0, upTot = 0, upHit = 0;
+        let sAll = 0, sHit = 0, sHeld = 0, sHeldHit = 0, dnTot = 0, dnHit = 0;
+        for (let i = 0; i < data.time.length; i += 1) {
+          const day = data.time[i];
+          const out = data.outcome ? data.outcome[i] : null;
+          if (out !== null && out !== undefined) {
+            if (day >= holdout) { upTot += 1; upHit += out; }
+            if (flags && flags[i]) {
+              bAll += 1; bHit += out;
+              if (data.hit3 && data.hit3[i] === 1) b3 += 1;
+              if (day >= holdout) { bHeld += 1; bHeldHit += out; }
+            }
+          }
+          const base = data.base_close ? data.base_close[i] : null;
+          const c5 = data.close5 ? data.close5[i] : null;
+          if (base !== null && base !== undefined && c5 !== null && c5 !== undefined) {
+            const d5 = c5 < base ? 1 : 0;
+            if (day >= holdout) { dnTot += 1; dnHit += d5; }
+            if (sellFlags && sellFlags[i]) {
+              sAll += 1; sHit += d5;
+              if (day >= holdout) { sHeld += 1; sHeldHit += d5; }
+            }
+          }
+        }
+        const fmtPct = (num, den) => (den > 0 ? ((num / den) * 100).toFixed(1) + "%" : "—");
+        const totHeld = bHeld + sHeld;
+        const totHeldHits = bHeldHit + sHeldHit;
+        const oosMeta = (data.champion && data.champion.oos_metrics) || {};
+        const aucTxt = oosMeta.auc_2020 ? " · 2020+ AUC " + Number(oosMeta.auc_2020).toFixed(3) : "";
+        const modeTag = mode === "resonance" ? "AI 强置信共振" : "A100 Champion (FiLM+LGB+XGB)";
+
+        ruleEl.textContent = "";
+        const buyLine = document.createElement("span");
+        buyLine.className = "rule-line";
+        buyLine.textContent =
+          "▲ AI 预测上涨 " + bHeld + " (全期 " + bAll + ")" +
+          " · 2015+ 样本外 5d " + fmtPct(bHeldHit, bHeld) + " vs 基率 " + fmtPct(upHit, upTot) +
+          " · 1-3d " + fmtPct(b3, bAll) + aucTxt;
+        const sellLine = document.createElement("span");
+        sellLine.className = "rule-line";
+        sellLine.textContent =
+          "▼ AI 预测下跌 " + sHeld + " (全期 " + sAll + ")" +
+          " · 2015+ 样本外 5d " + fmtPct(sHeldHit, sHeld) + " vs 基率 " + fmtPct(dnHit, dnTot) +
+          " · 买卖总准确率 " + fmtPct(totHeldHits, totHeld) + " · " + modeTag;
+        ruleEl.appendChild(buyLine);
+        ruleEl.appendChild(sellLine);
+      }
+
+      function applyActiveEngine(data, marketKey) {
+        const grp = document.querySelector("#engine-mode");
+        const hasChamp = Boolean(data && data.champion && Array.isArray(data.champion.buy_flag));
+        if (grp) grp.style.display = hasChamp ? "inline-flex" : "none";
+        if (!hasChamp || engineMode === "rules") {
+          applyMarkers(latestRuleFlags.flags, latestRuleFlags.sellFlags, data, marketKey);
+          updateLiveCall(latestRuleFlags.flags, latestRuleFlags.sellFlags, data, marketKey);
+          return;
+        }
+        const flags = engineMode === "resonance"
+          ? data.champion.resonance_buy_flag
+          : data.champion.buy_flag;
+        const sellFlags = data.champion.sell_flag || [];
+        applyMarkers(flags, sellFlags, data, marketKey);
+        updateLiveCall(flags, sellFlags, data, marketKey);
+        renderChampionRuleSummary(flags, sellFlags, data, engineMode);
       }
 
       function beijingDateOf(isoTimestamp) {
@@ -3565,14 +3661,25 @@
           if (newsBundle) renderNewsPanel(newsBundle);
           loadMarketChat(cfg.key);
           loadMajorEvents(cfg.key);
+          initializingCtxbar = true;
           initCtxbar(
             data,
             (flags, sellFlags) => {
-              applyMarkers(flags, sellFlags, data, cfg.key);
-              updateLiveCall(flags, sellFlags, data, cfg.key);
+              latestRuleFlags = { flags, sellFlags };
+              if (!initializingCtxbar && engineMode !== "rules") {
+                engineMode = "rules";
+                syncEngineButtons();
+              }
+              if (engineMode === "rules" || !data.champion) {
+                applyMarkers(flags, sellFlags, data, cfg.key);
+                updateLiveCall(flags, sellFlags, data, cfg.key);
+              }
             },
             { marketKey: cfg.key }
           );
+          initializingCtxbar = false;
+          syncEngineButtons();
+          applyActiveEngine(data, cfg.key);
 
           // 页面首次打开时向后端发起一次非强制检查：
           // 1) 行情刷新：检查是否有已过收盘的残缺行或超过 5 分钟冷却的盘中行，无需刷新时毫秒级返回 cached: true
@@ -3691,6 +3798,31 @@
           if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
             e.preventDefault();
             startGroupChat({ forceNew: false, requireInput: Boolean(chatInputEl.value.trim()) });
+          }
+        });
+      }
+
+      const engineModeEl = document.querySelector("#engine-mode");
+      if (engineModeEl) {
+        engineModeEl.addEventListener("click", (e) => {
+          const btn = e.target.closest("button");
+          if (!btn || !btn.dataset.engine) return;
+          engineMode = btn.dataset.engine;
+          syncEngineButtons();
+          if (currentData) {
+            if (engineMode === "rules") {
+              initCtxbar(
+                currentData,
+                (flags, sellFlags) => {
+                  latestRuleFlags = { flags, sellFlags };
+                  applyMarkers(flags, sellFlags, currentData, activeMarket);
+                  updateLiveCall(flags, sellFlags, currentData, activeMarket);
+                },
+                { marketKey: activeMarket }
+              );
+            } else {
+              applyActiveEngine(currentData, activeMarket);
+            }
           }
         });
       }

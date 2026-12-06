@@ -23,7 +23,9 @@ import { createDb } from "./db.mjs";
 import {
   NATIONAL_TEAM_ETFS,
   computeNationalTeamHistory,
+  computeSsecStretchS5Map,
   computeSsecVolZ20Map,
+  computeStretchVolSeries,
   lowerBound,
   normSsecVolume,
   recomputeAllSignals,
@@ -2346,14 +2348,48 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
       });
     }
 
+    if (market === "spy" || market === "qqq") {
+      const tgtSym = market === "qqq" ? "QQQ" : "SPY";
+      const sv = computeStretchVolSeries(bySym.get(tgtSym) || []);
+      if (sv.days.length) {
+        const lastIdx = sv.days.length - 1;
+        const s5V = sv.s5[lastIdx];
+        const vzV = sv.volZ20[lastIdx];
+        if (Number.isFinite(s5V)) {
+          const hasVz = Number.isFinite(vzV);
+          const vetoSv = hasVz && s5V >= 1.25 && vzV < 0.8;
+          const hiBreak = hasVz && s5V >= 1.25 && vzV >= 0.8;
+          crossFactors.push({
+            symbol: `${tgtSym}·S5`,
+            label: `昨日${tgtSym}势能×冲量 (T-1)`,
+            date: sv.days[lastIdx],
+            close: rnd(s5V, 2),
+            display: `S5 ${s5V >= 0 ? "+" : ""}${s5V.toFixed(2)}`,
+            z20: hasVz ? rnd(vzV, 2) : null,
+            metric: hasVz ? `Vol Z20 ${vzV >= 0 ? "+" : ""}${vzV.toFixed(2)}` : "—",
+            tone: vetoSv ? "bear" : (hiBreak || s5V <= -1.25) ? "bull" : "neutral",
+            note: vetoSv
+              ? "S5 ≥ +1.25 且 Vol Z20 < +0.8：高位无量虚涨耗竭（触发追高否决）"
+              : hiBreak
+                ? "S5 ≥ +1.25 且 Vol Z20 ≥ +0.8：放量真突破接力（保留买点不否决）"
+                : s5V <= -1.25
+                  ? "S5 ≤ -1.25：前5日深跌释放负势能（均值回归弹性充足）"
+                  : "前5日无量纲涨幅与量能处于常规慢牛区间（未触发耗竭否决）",
+          });
+        }
+      }
+    }
+
     if (market === "ssec") {
       const ssecClosed = bySym.get("000001.SS") || [];
       if (ssecClosed.length) {
         const volZMap = computeSsecVolZ20Map(ssecClosed);
+        const s5Map = computeSsecStretchS5Map(ssecClosed, rnd);
         const bLast = ssecClosed[ssecClosed.length - 1];
         const dV = bLast.date;
         const nv0 = normSsecVolume(bLast.volume);
         const vz = volZMap.has(dV) ? volZMap.get(dV) : null;
+        const s5Val = s5Map.has(dV) ? s5Map.get(dV) : null;
         const nv20List = ssecClosed
           .slice(Math.max(0, ssecClosed.length - 20))
           .map((x) => normSsecVolume(x.volume))
@@ -2362,6 +2398,7 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
           ? pct(nv0, nv20List.reduce((a, b) => a + b, 0) / nv20List.length)
           : null;
         const volConfirmed = vz !== null && vz >= 1.0;
+        const ovExempted = s5Val !== null && s5Val <= -1.25;
         crossFactors.push({
           symbol: "SSEC·VOL",
           label: "昨日上证量能（T-1）",
@@ -2370,11 +2407,30 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
           display: vz !== null ? `Z20 ${vz >= 0 ? "+" : ""}${Number(vz).toFixed(2)}` : "—",
           z20: vz !== null ? rnd(vz, 2) : null,
           metric: vsAvg20 !== null ? `较20d均量 ${vsAvg20 >= 0 ? "+" : ""}${vsAvg20.toFixed(1)}%` : (volConfirmed ? "放量确认" : "常规量能"),
-          tone: volConfirmed ? "bull" : "neutral",
+          tone: (volConfirmed || ovExempted) ? "bull" : "neutral",
           note: volConfirmed
             ? "★ 触发本土放量买点共振（SSEC Vol Z20 ≥ +1.0 → 放行美股盘前买点）"
-            : "未达 +1.0 放量门槛（拦截缩量一日游，仅国家队宽基护盘买点豁免）",
+            : ovExempted
+              ? `量能未超 +1.0，但昨日 S5 = ${s5Val >= 0 ? "+" : ""}${Number(s5Val).toFixed(2)} ≤ -1.25 触发缩量地量坑豁免（放行买点）`
+              : "未达 +1.0 放量门槛（拦截缩量一日游，仅深跌地量坑与国家队护盘豁免）",
         });
+        if (s5Val !== null) {
+          const p5Ssec = ssecClosed.length >= 6
+            ? pct(Number(bLast.close), Number(ssecClosed[ssecClosed.length - 6].close))
+            : null;
+          crossFactors.push({
+            symbol: "SSEC·S5",
+            label: "昨日上证势能 S5（T-1）",
+            date: dV,
+            close: rnd(s5Val, 2),
+            display: `S5 ${s5Val >= 0 ? "+" : ""}${Number(s5Val).toFixed(2)}`,
+            metric: p5Ssec !== null ? `5d ${p5Ssec >= 0 ? "+" : ""}${p5Ssec.toFixed(2)}%` : (ovExempted ? "深跌豁免" : "常规势能"),
+            tone: ovExempted ? "bull" : "neutral",
+            note: ovExempted
+              ? "★ 触发深跌负势能地量豁免（S5 ≤ -1.25 → 豁免放量要求挽救黄金坑）"
+              : "未达 -1.25 深跌豁免线（维持 Vol Z20 ≥ +1.0 放量门槛）",
+          });
+        }
       }
 
       const ntHist = computeNationalTeamHistory(bySym.get("000001.SS") || [], bySym);

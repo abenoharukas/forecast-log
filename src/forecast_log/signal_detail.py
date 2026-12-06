@@ -286,16 +286,53 @@ def _cross_factors_as_of(
                 }
             )
 
+    if market in ("spy", "qqq"):
+        from forecast_log.cross import STRETCH_S5_VETO, STRETCH_WEAK_VOL_Z20, stretch_vol_history
+
+        tgt_sym = "QQQ" if market == "qqq" else "SPY"
+        sv_days, s5_arr, vz_arr, _ = stretch_vol_history(root, tgt_sym)
+        if sv_days:
+            sv_pos = bisect_left(sv_days, sig_day) - 1
+            if sv_pos >= 0 and math.isfinite(float(s5_arr[sv_pos])):
+                s5_v = float(s5_arr[sv_pos])
+                vz_v = float(vz_arr[sv_pos]) if math.isfinite(float(vz_arr[sv_pos])) else None
+                veto_sv = vz_v is not None and s5_v >= STRETCH_S5_VETO and vz_v < STRETCH_WEAK_VOL_Z20
+                hi_break = vz_v is not None and s5_v >= STRETCH_S5_VETO and vz_v >= STRETCH_WEAK_VOL_Z20
+                items.append(
+                    {
+                        "symbol": f"{tgt_sym}·S5",
+                        "label": f"昨日{tgt_sym}势能×冲量 (T-1)",
+                        "date": sv_days[sv_pos].isoformat(),
+                        "close": round(s5_v, 2),
+                        "display": f"S5 {s5_v:+.2f}",
+                        "z20": round(vz_v, 2) if vz_v is not None else None,
+                        "metric": f"Vol Z20 {vz_v:+.2f}" if vz_v is not None else "—",
+                        "tone": "bear" if veto_sv else "bull" if (hi_break or s5_v <= -1.25) else "neutral",
+                        "note": (
+                            "S5 ≥ +1.25 且 Vol Z20 < +0.8：高位无量虚涨耗竭（触发追高否决）"
+                            if veto_sv
+                            else "S5 ≥ +1.25 且 Vol Z20 ≥ +0.8：放量真突破接力（保留买点不否决）"
+                            if hi_break
+                            else "S5 ≤ -1.25：前5日深跌释放负势能（均值回归弹性充足）"
+                            if s5_v <= -1.25
+                            else "前5日无量纲涨幅与量能处于常规慢牛区间（未触发耗竭否决）"
+                        ),
+                    }
+                )
+
     if market == "ssec":
         from forecast_log.china import (
             NATIONAL_TEAM_ETFS,
+            SSEC_OVERSOLD_EXEMPT_S5,
             _norm_ssec_volume,
             national_team_etf_history,
+            ssec_stretch_s5_history,
             ssec_volume_z20_history,
         )
 
         ssec_ser = get_series(root, "000001.SS")
         vol_z_hist = ssec_volume_z20_history(root)
+        s5_hist = ssec_stretch_s5_history(root)
         if ssec_ser and ssec_ser.bars:
             idx_v = _bar_index_lt(ssec_ser.bars, mkt_day)
             if idx_v >= 0:
@@ -303,6 +340,7 @@ def _cross_factors_as_of(
                 d_v = b_v.date.isoformat()
                 nv0 = _norm_ssec_volume(b_v.volume)
                 vz = vol_z_hist.get(d_v)
+                s5_val = s5_hist.get(d_v)
                 nv20_list = [
                     nv_k
                     for b_k in ssec_ser.bars[max(0, idx_v - 19) : idx_v + 1]
@@ -310,6 +348,7 @@ def _cross_factors_as_of(
                 ]
                 vs_avg20 = _pct(nv0, sum(nv20_list) / len(nv20_list)) if (nv0 and len(nv20_list) >= 10) else None
                 vol_confirmed = vz is not None and vz >= 1.0
+                ov_exempted = s5_val is not None and s5_val <= SSEC_OVERSOLD_EXEMPT_S5
                 items.append(
                     {
                         "symbol": "SSEC·VOL",
@@ -323,14 +362,34 @@ def _cross_factors_as_of(
                             if vs_avg20 is not None
                             else ("放量确认" if vol_confirmed else "常规量能")
                         ),
-                        "tone": "bull" if vol_confirmed else "neutral",
+                        "tone": "bull" if (vol_confirmed or ov_exempted) else "neutral",
                         "note": (
                             "★ 触发本土放量买点共振（SSEC Vol Z20 ≥ +1.0 → 放行美股盘前买点）"
                             if vol_confirmed
-                            else "未达 +1.0 放量门槛（拦截缩量一日游，仅国家队宽基护盘买点豁免）"
+                            else f"量能未超 +1.0，但昨日 S5 = {s5_val:+.2f} ≤ -1.25 触发缩量地量坑豁免（放行买点）"
+                            if ov_exempted
+                            else "未达 +1.0 放量门槛（拦截缩量一日游，仅深跌地量坑与国家队护盘豁免）"
                         ),
                     }
                 )
+                if s5_val is not None:
+                    p5_ssec = _pct(float(b_v.close), float(ssec_ser.bars[idx_v - 5].close)) if idx_v >= 5 else None
+                    items.append(
+                        {
+                            "symbol": "SSEC·S5",
+                            "label": "昨日上证势能 S5（T-1）",
+                            "date": d_v,
+                            "close": round(s5_val, 2),
+                            "display": f"S5 {s5_val:+.2f}",
+                            "metric": f"5d {p5_ssec:+.2f}%" if p5_ssec is not None else ("深跌豁免" if ov_exempted else "常规势能"),
+                            "tone": "bull" if ov_exempted else "neutral",
+                            "note": (
+                                "★ 触发深跌负势能地量豁免（S5 ≤ -1.25 → 豁免放量要求挽救黄金坑）"
+                                if ov_exempted
+                                else "未达 -1.25 深跌豁免线（维持 Vol Z20 ≥ +1.0 放量门槛）"
+                            ),
+                        }
+                    )
 
         nt_hist = national_team_etf_history(root)
         if nt_hist:

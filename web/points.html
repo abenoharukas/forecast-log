@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="/theme.css?v=20261201a">
   <script src="/vendor/lightweight-charts.standalone.production.js" defer></script>
   <script src="/theme.js?v=20261201a" defer></script>
-  <script src="/ctxbar.js?v=20261201a" defer></script>
+  <script src="/ctxbar.js?v=20261203a" defer></script>
   <style>
     * { box-sizing: border-box; }
     html, body { height: 100%; }
@@ -2209,7 +2209,7 @@
         n3.className = "note";
         n3.textContent =
           "Both SPY and QQQ use the exact same cross-asset signal days; disagreements reflect sector divergence between S&P 500 and Nasdaq-100. " +
-          "The Factors panel also exposes ETF-specific filters (20-day MA trend & overnight gap veto).";
+          "The Factors panel also exposes ETF-specific filters (open-gap guard & T-1 high-stretch weak-volume veto).";
         b3.appendChild(n3);
       }
 
@@ -2219,7 +2219,7 @@
         const v = document.createElement("div");
         v.className = "verdict";
         v.textContent = (a.lift >= r.lift
-          ? "With T-1 domestic volume confirmation and National Team broad-ETF surges, A-share lift exceeds the US benchmark: "
+          ? "With T-1 domestic volume confirmation, deep-oversold exemptions, and National Team broad-ETF surges, A-share lift exceeds the US benchmark: "
           : "Pre-open US + domestic liquidity resonance lifts A-share precision by ") +
           points(a.lift) + " against " + points(r.lift) + " on the Nasdaq 100.";
         const vn = document.createElement("div");
@@ -2242,7 +2242,7 @@
         ], ["", d.instrument, r.instrument]));
         const n2 = document.createElement("div");
         n2.className = "note";
-        n2.textContent = "Requires T-1 A-share volume confirmation (SSEC Vol Z20 ≥ +1.0) on US triggers, while exempting National Team broad-ETF stabilization surges (Share Z20 ≥ +1.5).";
+        n2.textContent = "Requires T-1 A-share volume confirmation (SSEC Vol Z20 ≥ +1.0) on US triggers, while exempting deep-oversold pits (S5 ≤ -1.25) and National Team broad-ETF surges (Share Z20 ≥ +1.5).";
         b2.appendChild(n2);
 
         if (d.summary_sell && d.summary_sell.all && d.summary_sell.all.signals != null) {
@@ -2274,7 +2274,7 @@
         const n4 = document.createElement("div");
         n4.className = "note";
         n4.textContent =
-          "Overnight US triggers (D_us < T) require T-1 Shanghai Composite volume expansion (SSEC Vol Z20 ≥ +1.0) to avoid low-volume fadeouts, while T-1 National Team broad-ETF surges (Share Z20 ≥ +1.5) enter directly at Open[T] (settled at Close[T+4]). " +
+          "Overnight US triggers (D_us < T) require T-1 Shanghai Composite volume expansion (SSEC Vol Z20 ≥ +1.0) to avoid low-volume fadeouts, while deep-oversold pits (S5 ≤ -1.25) and National Team broad-ETF surges (Share Z20 ≥ +1.5) enter directly at Open[T] (settled at Close[T+4]). " +
           "SELL signals require US short-volume resonance (Z20 ≥ +1.0, plus optional USD/CNY 20d depreciation) and are suppressed on rescue days.";
         b4.appendChild(n4);
       }

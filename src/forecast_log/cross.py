@@ -46,6 +46,8 @@ SHORT_RESONANCE_Z20 = 1.0    # 反向 ETF 名义做空成交占比 Z20 >= +1.0�
 SHORT_SQUEEZE_Z20 = 1.5      # 反向 ETF 名义做空成交占比 Z20 >= +1.5（买入逼空燃料，保留不否决）
 SPY_GAP_VETO_RET = 0.015     # SPY 当日高开 > +1.5% 否决追高
 QQQ_GAP_VETO_RET = 0.020     # QQQ 当日高开 > +2.0% 否决追高（匹配纳指更高日波动率）
+STRETCH_S5_VETO = 1.25       # T-1 5日无量纲势能伸展 S5 >= +1.25（约 2.8 倍日波幅）
+STRETCH_WEAK_VOL_Z20 = 0.8   # 高位伸展缺乏巨量冲量接力（Vol Z20 < +0.8）时否决追高
 
 # fetch 用：这五个因子背后的行情，以及备用（广度、黄金、利率、原油、大宗商品、反向做空 ETF 与期权偏度）
 CROSS_SYMBOLS = (
@@ -143,6 +145,51 @@ def rolling_log_z20(ratios: np.ndarray) -> np.ndarray:
             if std > 0:
                 out[i] = (float(logs[i]) - float(np.mean(win))) / std
     return out
+
+
+def stretch_vol_history(
+    root: Path, symbol: str
+) -> tuple[list[date], np.ndarray, np.ndarray, np.ndarray]:
+    """按日计算标的 5 日无量纲势能伸展度 S5、20 日对数成交量冲量 Z20 及日波动率（仅取已收盘日线）。
+
+    S5[t] = ln(C_t / C_{t-5}) / (sqrt(5) * sigma_20[t])，其中 sigma_20 为过去 20 个日对数收益的总体标准差。
+    调用侧配合 `_align_dated_array(..., strict_before=True)` 即可严格对齐至交易日 T 开盘前的 T-1 收盘值。
+    """
+    from forecast_log.db import get_series
+
+    ser = get_series(root, symbol)
+    if ser is None or not ser.bars:
+        return [], np.array([]), np.array([]), np.array([])
+    closed = [b for b in ser.bars if b.is_closed and b.close > 0]
+    m = len(closed)
+    if m < 21:
+        return [], np.array([]), np.array([]), np.array([])
+
+    days = [b.date for b in closed]
+    log_c = np.log([float(b.close) for b in closed])
+    log_v = np.array(
+        [float(np.log(b.volume)) if (b.volume is not None and b.volume > 0) else np.nan for b in closed],
+        dtype=float,
+    )
+    s5 = np.full(m, np.nan)
+    vol_z20 = np.full(m, np.nan)
+    sigma1 = np.full(m, np.nan)
+    sqrt5 = float(np.sqrt(5.0))
+
+    for idx in range(19, m):
+        vwin = log_v[idx - 19 : idx + 1]
+        if np.all(np.isfinite(vwin)):
+            vstd = float(np.std(vwin))
+            if vstd > 0:
+                vol_z20[idx] = (float(vwin[-1]) - float(np.mean(vwin))) / vstd
+        if idx >= 20:
+            rets20 = np.diff(log_c[idx - 20 : idx + 1])
+            sig = float(np.std(rets20))
+            if sig > 0 and np.isfinite(sig):
+                sigma1[idx] = sig
+                s5[idx] = (float(log_c[idx]) - float(log_c[idx - 5])) / (sqrt5 * sig)
+
+    return days, s5, vol_z20, sigma1
 
 
 def short_positioning_history(
@@ -743,15 +790,24 @@ def document(
 
         first_day = rows[0].date
         row_dates_np = np.array([np.datetime64(d) for d in row_dates])
-        tnx_pre = _aligned(row_dates_np, load_series(root, "^TNX"), strict_before=True)
-        tnx_d5 = _leg(tnx_pre, "diff5")
-        tnx_surge_veto = [int(np.isfinite(d5) and d5 >= TNX_SURGE_5D_BP) for d5 in tnx_d5]
+        all_dates_iso = [b.date.isoformat() for b in series.bars]
+        all_pos = {d: idx for idx, d in enumerate(all_dates_iso)}
+        all_dates_np = np.array([np.datetime64(b.date) for b in series.bars])
+        tnx_pre = _aligned(all_dates_np, load_series(root, "^TNX"), strict_before=True)
+        tnx_d5_all = _leg(tnx_pre, "diff5")
+        tnx_surge_veto = [
+            int(np.isfinite(tnx_d5_all[all_pos[d]]) and tnx_d5_all[all_pos[d]] >= TNX_SURGE_5D_BP)
+            for d in row_dates
+        ]
 
         oil_surge_veto = [0] * len(rows)
         if has_series(root, "USO"):
-            uso_pre = _aligned(row_dates_np, load_series(root, "USO"), strict_before=True)
-            uso_r20 = _leg(uso_pre, "ret20")
-            oil_surge_veto = [int(np.isfinite(v) and v >= OIL_SURGE_20D_RET) for v in uso_r20]
+            uso_pre = _aligned(all_dates_np, load_series(root, "USO"), strict_before=True)
+            uso_r20_all = _leg(uso_pre, "ret20")
+            oil_surge_veto = [
+                int(np.isfinite(uso_r20_all[all_pos[d]]) and uso_r20_all[all_pos[d]] >= OIL_SURGE_20D_RET)
+                for d in row_dates
+            ]
 
         skew_tail_veto = [0] * len(rows)
         if has_series(root, "^SKEW"):
@@ -823,17 +879,45 @@ def document(
             else:
                 gap_veto.append(0)
 
+        stretch_vol_veto = [0] * len(rows)
+        if rows:
+            row_dates_np = np.array([np.datetime64(d) for d in row_dates])
+            sv_days, s5_hist, vz_hist, _ = stretch_vol_history(root, target.symbol)
+            if sv_days:
+                s5_pre = _align_dated_array(row_dates_np, sv_days, s5_hist, strict_before=True)
+                vz_pre = _align_dated_array(row_dates_np, sv_days, vz_hist, strict_before=True)
+                stretch_vol_veto = [
+                    int(
+                        np.isfinite(s5_pre[idx])
+                        and np.isfinite(vz_pre[idx])
+                        and s5_pre[idx] >= STRETCH_S5_VETO
+                        and vz_pre[idx] < STRETCH_WEAK_VOL_Z20
+                    )
+                    for idx in range(len(rows))
+                ]
+
         extra_columns[f"{prefix}_gap_veto"] = gap_veto
+        extra_columns[f"{prefix}_stretch_vol_veto"] = stretch_vol_veto
         first_day = rows[0].date if rows else None
-        extra_contexts.append(
-            {
-                "key": f"{prefix}_gap_veto",
-                "label": f"{label} open gap > {gap_pct_txt}",
-                "kind": "veto",
-                "default": True,
-                "note": f"开盘跳空防追高：当日开盘较前收盘高开超过 {gap_pct_txt} 时否决买入",
-                "available_from": first_day,
-            }
+        extra_contexts.extend(
+            [
+                {
+                    "key": f"{prefix}_gap_veto",
+                    "label": f"{label} open gap > {gap_pct_txt}",
+                    "kind": "veto",
+                    "default": True,
+                    "note": f"开盘跳空防追高：当日开盘较前收盘高开超过 {gap_pct_txt} 时否决买入",
+                    "available_from": first_day,
+                },
+                {
+                    "key": f"{prefix}_stretch_vol_veto",
+                    "label": f"{label} high-stretch weak-vol guard (S5 ≥ +1.25 & Vol Z20 < +0.8)",
+                    "kind": "veto",
+                    "default": True,
+                    "note": "高位虚涨耗竭否决：前5日无量纲势能 S5 ≥ +1.25（约2.8倍日波幅）且缺乏巨量冲量接力（Vol Z20 < +0.8）时否决追高，保留缩量慢牛与巨量真突破",
+                    "available_from": first_day,
+                },
+            ]
         )
 
     return {
@@ -851,13 +935,13 @@ def document(
                 "Factor 4 — credit HYG/TLT stronger over 20 sessions (pre-open prior close)",
                 "Factor 5 — VIX above its one-year median (pre-open prior close)",
                 "Add: within 3 days before CPI, or 3-7 days before NFP, with score ≥ median",
-                "Guard: veto BUY on 10Y yield 5d ≥ +15bp, USO 20d ≥ +12%, ^SKEW ≥ 145, or excessive open gap",
+                "Guard: veto BUY on 10Y yield 5d ≥ +15bp, USO 20d ≥ +12%, ^SKEW ≥ 145, excessive open gap, or high-stretch weak-volume divergence (S5 ≥ +1.25 & Vol Z20 < +0.8)",
                 "Sell resonance: confirm SELL only when inverse ETF short notional Z20 ≥ +1.0 (keep short-squeeze BUYs un-vetoed)",
             ],
             "rule": (
                 f"Average the five strictly pre-open standardised factors (using only closed sessions strictly before day T); "
                 f"mark a BUY above the {int(QUANTILE * 100)}th percentile of expanding history, or within 3 days before CPI / "
-                "3-7 days before NFP with score ≥ median, guarded by 10Y rate-shock, oil-shock, ^SKEW tail-risk, and open-gap vetoes. "
+                "3-7 days before NFP with score ≥ median, guarded by 10Y rate-shock, oil-shock, ^SKEW tail-risk, open-gap, and high-stretch weak-volume vetoes. "
                 "Mark a SELL below the 10th percentile when confirmed by prior-day inverse ETF short-volume surge (Z20 ≥ +1.0). "
                 "Entry and basis equal day T's open, compared against the 3rd-session (T+2) and 5th-session (T+4) closes."
             ),

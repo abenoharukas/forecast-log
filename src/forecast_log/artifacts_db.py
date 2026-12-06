@@ -120,14 +120,14 @@ def _question_meta(market: str, instrument: str) -> dict[str, Any]:
                     "from open above today's open?"
                 ),
                 "factors": [
-                    "BUY trigger 1 — US pre-open 5-factor composite ≥ 90th percentile (or CPI 0-3d / NFP 3-7d ≥ median), confirmed by SSEC T-1 Vol Z20 ≥ +1.0",
+                    "BUY trigger 1 — US pre-open 5-factor composite ≥ 90th percentile (or CPI 0-3d / NFP 3-7d ≥ median), confirmed by SSEC T-1 Vol Z20 ≥ +1.0 (or exempted on deep oversold S5 ≤ -1.25)",
                     "BUY trigger 2 — National Team 4 broad-ETF share-of-turnover mean Z20 ≥ +1.5 (510300/510050/510500/159919, exempt from index volume gate)",
                     "BUY guard — veto chasing when Shanghai composite opens more than +1.0% above prior close",
                     "SELL confirmation — US composite ≤ 10th percentile confirmed by US short surge (Z20 ≥ +1.0) or RMB depreciation (CNY=X 20d > 0)",
                 ],
                 "rule": (
                     "Strictly pre-open (`T-1` closed data only): require prior-day A-share volume expansion (`SSEC Vol Z20 ≥ +1.0`) "
-                    "to confirm overnight US cross-asset BUY triggers (`D_us < T`), while exempting National Team broad-ETF stabilization surges "
+                    "to confirm overnight US cross-asset BUY triggers (`D_us < T`), while exempting deep-oversold pits (`S5 ≤ -1.25`) and National Team broad-ETF stabilization surges "
                     "(`Share Z20 ≥ +1.5`), guarded by `gap ≤ +1.0%`. Confirm SELL signals with US inverse-ETF short surges (`Z20 ≥ +1.0`) "
                     f"or RMB depreciation (`CNY=X 20d > 0`), suppressing shorts on rescue days. Entry and basis equal `Open[T]`, settled at `Close[T+2]` and `Close[T+{HORIZON - 1}]`."
                 ),
@@ -151,13 +151,13 @@ def _question_meta(market: str, instrument: str) -> dict[str, Any]:
                 "Factor 4 — credit HYG/TLT stronger over 20 sessions (pre-open prior close)",
                 "Factor 5 — VIX above its one-year median (pre-open prior close)",
                 "Add: within 3 days before CPI, or 3-7 days before NFP, with score ≥ median",
-                "Guard: veto BUY on 10Y yield 5d ≥ +15bp, USO 20d ≥ +12%, ^SKEW ≥ 145, or excessive open gap",
+                "Guard: veto BUY on 10Y yield 5d ≥ +15bp, USO 20d ≥ +12%, ^SKEW ≥ 145, excessive open gap, or high-stretch weak-volume divergence (S5 ≥ +1.25 & Vol Z20 < +0.8)",
                 "Sell resonance: confirm SELL only when inverse ETF short notional Z20 ≥ +1.0 (keep short-squeeze BUYs un-vetoed)",
             ],
             "rule": (
                 f"Average the five strictly pre-open standardised factors (using only closed sessions strictly before day T); "
                 f"mark a BUY above the {int(QUANTILE * 100)}th percentile of expanding history, or within 3 days before CPI / "
-                "3-7 days before NFP with score ≥ median, guarded by 10Y rate-shock, oil-shock, ^SKEW tail-risk, and open-gap vetoes. "
+                "3-7 days before NFP with score ≥ median, guarded by 10Y rate-shock, oil-shock, ^SKEW tail-risk, open-gap, and high-stretch weak-volume vetoes. "
                 "Mark a SELL below the 10th percentile when confirmed by prior-day inverse ETF short-volume surge (Z20 ≥ +1.0). "
                 "Entry and basis equal day T's open, compared against the 3rd-session (T+2) and 5th-session (T+4) closes."
             ),
@@ -224,15 +224,25 @@ def _contexts_for_market(
         ]
         if market in ("spy", "qqq"):
             gap_pct_txt = "+2.0%" if market == "qqq" else "+1.5%"
-            extra.append(
-                {
-                    "key": f"{market}_gap_veto",
-                    "label": f"{instrument} open gap > {gap_pct_txt}",
-                    "kind": "veto",
-                    "default": True,
-                    "note": f"开盘跳空防追高：当日开盘较前收盘高开超过 {gap_pct_txt} 时否决买入",
-                    "available_from": first_day,
-                }
+            extra.extend(
+                [
+                    {
+                        "key": f"{market}_gap_veto",
+                        "label": f"{instrument} open gap > {gap_pct_txt}",
+                        "kind": "veto",
+                        "default": True,
+                        "note": f"开盘跳空防追高：当日开盘较前收盘高开超过 {gap_pct_txt} 时否决买入",
+                        "available_from": first_day,
+                    },
+                    {
+                        "key": f"{market}_stretch_vol_veto",
+                        "label": f"{instrument} high-stretch weak-vol guard (S5 ≥ +1.25 & Vol Z20 < +0.8)",
+                        "kind": "veto",
+                        "default": True,
+                        "note": "高位虚涨耗竭否决：前5日无量纲势能 S5 ≥ +1.25（约2.8倍日波幅）且缺乏巨量冲量接力（Vol Z20 < +0.8）时否决追高，保留缩量慢牛与巨量真突破",
+                        "available_from": first_day,
+                    },
+                ]
             )
         raw_items = [*base, *extra]
 
@@ -244,6 +254,8 @@ def _contexts_for_market(
                 out[field] = item[field]
         if item.get("exempt_triggers"):
             out["exempt_triggers"] = list(item["exempt_triggers"])
+        if item.get("exempt_by"):
+            out["exempt_by"] = list(item["exempt_by"])
         if item.get("required"):
             out["required"] = True
         if item.get("default"):

@@ -1,7 +1,8 @@
 // Context 面板：勾选框由文档里的 `contexts` 动态生成，规则按 `kind` 与用户选择的判断函数实时计算。
 //   trigger      → 触发条件（支持任一命中 OR / 多因子共振 ≥2 / 全票通过 AND）
 //   boost        → 增强信号（在未触发时按触发逻辑补信号）
-//   buy_confirm  → 买入放量共振确认（对非豁免触发器要求共振确认；exempt_triggers 中的护盘买点直接豁免）
+//   buy_confirm  → 买入放量共振确认（对非豁免触发器要求共振确认；exempt_triggers 触发器与 exempt_by 豁免因子直接放行）
+//   buy_exempt   → 买入放量门槛豁免（如 A 股深跌地量坑 S5 ≤ -1.25 时豁免放量要求，支持实时开关）
 //   veto         → 否决条件（支持一票否决 OR / 双重确认否决 ≥2）
 //   sell_confirm → 卖出放量共振确认（仅作用于卖出信号确认；买入侧保留逼空信号不否决）
 // 统一页面共用这一份，按 marketKey 记忆每个市场的勾选与判断规则配置。
@@ -43,12 +44,24 @@
     const triggers = contexts.filter((item) => item.kind === "trigger");
     const boosts = contexts.filter((item) => item.kind === "boost");
     const buyConfirms = contexts.filter((item) => item.kind === "buy_confirm");
+    const buyExempts = new Map(
+      contexts.filter((item) => item.kind === "buy_exempt").map((item) => [item.key, item])
+    );
     const vetoes = contexts.filter((item) => item.kind === "veto");
 
     const triggerFires = (item, idx) => {
       if (!isHit(item, c[item.key][idx])) return false;
       for (const bc of buyConfirms) {
         if (Array.isArray(bc.exempt_triggers) && bc.exempt_triggers.includes(item.key)) continue;
+        if (
+          Array.isArray(bc.exempt_by) &&
+          bc.exempt_by.some((exKey) => {
+            const exItem = buyExempts.get(exKey);
+            return exItem && isHit(exItem, c[exKey][idx]);
+          })
+        ) {
+          continue;
+        }
         if (!isHit(bc, c[bc.key][idx])) return false;
       }
       return true;
@@ -397,7 +410,9 @@
           ? "sell resonance"
           : item.kind === "buy_confirm"
             ? "buy resonance"
-            : item.kind;
+            : item.kind === "buy_exempt"
+              ? "vol exemption"
+              : item.kind;
       text.innerHTML = item.label + ' <span class="kind">· ' + kindLabel +
         (required ? ' <span class="badge">always on</span>' : "") + " · " + item.note + "</span>";
       label.appendChild(box);
@@ -625,6 +640,9 @@
     const contexts = data.contexts.filter((item) => active.has(item.key) && Array.isArray(c[item.key]));
     const triggers = contexts.filter((item) => item.kind === "trigger" || item.kind === "boost");
     const buyConfirms = contexts.filter((item) => item.kind === "buy_confirm");
+    const buyExempts = new Map(
+      contexts.filter((item) => item.kind === "buy_exempt").map((item) => [item.key, item])
+    );
     const vetoes = contexts.filter((item) => item.kind === "veto");
     const checks = [];
     triggers.forEach((item) => {
@@ -641,15 +659,32 @@
     buyConfirms.forEach((bc) => {
       const rawVal = Number(c[bc.key][index] || 0);
       const hitVal = isHit(bc, rawVal);
-      const exemptFired = Array.isArray(bc.exempt_triggers) && triggers.some(
+      const exemptTriggerFired = Array.isArray(bc.exempt_triggers) && triggers.some(
         (t) => bc.exempt_triggers.includes(t.key) && isHit(t, c[t.key][index])
       );
+      let exemptFactorItem = null;
+      let exemptFactorRaw = 0;
+      if (Array.isArray(bc.exempt_by)) {
+        for (const exKey of bc.exempt_by) {
+          const exIt = buyExempts.get(exKey);
+          if (exIt && isHit(exIt, c[exKey][index])) {
+            exemptFactorItem = exIt;
+            exemptFactorRaw = Number(c[exKey][index] || 0);
+            break;
+          }
+        }
+      }
+      const exemptFired = Boolean(exemptTriggerFired || exemptFactorItem);
       let lbl = bc.label;
       if (bc.key === "ssec_vol_confirm") {
         if (rawVal >= 2) lbl = "A股昨日巨量突破共振 (SSEC Vol Z20 ≥ +1.5)";
         else if (hitVal) lbl = "A股昨日放量活跃共振 (SSEC Vol Z20 ≥ +1.0)";
-        else if (exemptFired) lbl = "A股昨日量能未超 +1.0（国家队护盘买点已豁免）";
-        else lbl = "A股昨日放量共振确认 (需 SSEC Vol Z20 ≥ +1.0)";
+        else if (exemptTriggerFired) lbl = "A股昨日量能未超 +1.0（国家队护盘买点已豁免）";
+        else if (exemptFactorItem) {
+          lbl = exemptFactorRaw >= 2
+            ? "A股昨日缩量极度超跌豁免 (S5 ≤ -1.75 · 地量黄金坑放行)"
+            : "A股昨日缩量超跌势能豁免 (S5 ≤ -1.25 · 地量坑放行)";
+        } else lbl = "A股昨日放量共振确认 (需 SSEC Vol Z20 ≥ +1.0)";
       }
       checks.push({
         key: bc.key,

@@ -215,8 +215,16 @@ def remote_state(url: str) -> dict:
         bars[row[0]] = {"count": int(row[1]), "max_date": row[2] or None}
 
     markets = {}
-    for row in query_rows(url, "SELECT market, COUNT(*), COALESCE(MAX(date), '') FROM signals GROUP BY market"):
-        markets[row[0]] = {"count": int(row[1]), "max_date": row[2] or None}
+    for row in query_rows(
+        url,
+        "SELECT market, COUNT(*), COALESCE(MAX(date), ''), COALESCE(SUM(flag), 0), COALESCE(SUM(MOD(factors_packed, 1000003)), 0) FROM signals GROUP BY market",
+    ):
+        markets[row[0]] = {
+            "count": int(row[1]),
+            "max_date": row[2] or None,
+            "sum_flag": int(row[3]),
+            "packed_fp": int(row[4]),
+        }
 
     news_rows = query_rows(url, "SELECT COUNT(*), COALESCE(MAX(as_of), '') FROM news")
     news = {"count": int(news_rows[0][0]), "max_as_of": news_rows[0][1] or None} if news_rows else {"count": 0, "max_as_of": None}
@@ -375,10 +383,22 @@ def main() -> None:
                 else:
                     push_table(conn, url, "bars", "symbol = ?", (symbol,), args.batch, label=f"bars[{symbol}]")
 
-            # 2. signals: tail 20 days + unresolved rows
+            # 2. signals: full market upsert if historical flags/factors_packed changed, else tail 20 days + unresolved
             for market in MARKETS:
-                remote_max = (remote_markets.get(market) or {}).get("max_date")
-                if remote_max:
+                rem_m = remote_markets.get(market) or {}
+                remote_max = rem_m.get("max_date")
+                loc_m = conn.execute(
+                    "SELECT COUNT(*) AS cnt, COALESCE(SUM(flag), 0) AS sf, COALESCE(SUM(factors_packed % 1000003), 0) AS fp FROM signals WHERE market = ?",
+                    (market,),
+                ).fetchone()
+                same_hist = (
+                    bool(remote_max)
+                    and loc_m is not None
+                    and rem_m.get("count") == int(loc_m["cnt"])
+                    and rem_m.get("sum_flag") == int(loc_m["sf"])
+                    and rem_m.get("packed_fp") == int(loc_m["fp"])
+                )
+                if same_hist and remote_max:
                     cutoff = (date.fromisoformat(remote_max) - timedelta(days=20)).isoformat()
                     push_table(
                         conn,
@@ -390,7 +410,7 @@ def main() -> None:
                         label=f"signals[{market}]",
                     )
                 else:
-                    push_table(conn, url, "signals", "market = ?", (market,), args.batch, label=f"signals[{market}]")
+                    push_table(conn, url, "signals", "market = ?", (market,), args.batch, label=f"signals[{market}](full)")
 
             # 3. news: full if empty, else last 3 days
             if not args.skip_news:

@@ -23,9 +23,13 @@ const SHORT_RESONANCE_Z20 = 1.0;
 const SHORT_SQUEEZE_Z20 = 1.5;
 const SPY_GAP_VETO_RET = 0.015;
 const QQQ_GAP_VETO_RET = 0.02;
+const STRETCH_S5_VETO = 1.25;
+const STRETCH_WEAK_VOL_Z20 = 0.8;
 const SSEC_GAP_VETO_RET = 0.01;
 const SSEC_VOL_CONFIRM_Z20 = 1.0;
 const SSEC_VOL_SURGE_Z20 = 1.5;
+const SSEC_OVERSOLD_EXEMPT_S5 = -1.25;
+const SSEC_DEEP_OVERSOLD_S5 = -1.75;
 const HUIJIN_MIN_ACTIVE_ETFS = 3;
 const HUIJIN_SHARE_Z20_THRESHOLD = 1.5;
 
@@ -60,6 +64,7 @@ const DEFAULT_SSEC_CONTEXTS = [
   "cal_nfp",
   "huijin_etf_buy",
   "ssec_vol_confirm",
+  "ssec_oversold_exempt",
   "ssec_gap_veto",
   "short_vol_resonance",
   "cny_deprec_confirm",
@@ -525,6 +530,75 @@ export function computeSsecVolZ20Map(ssecBars) {
   return out;
 }
 
+export function computeStretchVolSeries(bars, { normalizeSsec = false } = {}) {
+  const closed = (bars || []).filter(
+    (b) => (b.is_closed === undefined || Number(b.is_closed) !== 0) && Number(b.close) > 0,
+  );
+  const m = closed.length;
+  const days = closed.map((b) => b.date);
+  const closes = new Float64Array(m);
+  const logC = new Float64Array(m);
+  const logV = new Float64Array(m);
+  const s5 = new Float64Array(m).fill(NaN);
+  const volZ20 = new Float64Array(m).fill(NaN);
+  const sigma1 = new Float64Array(m).fill(NaN);
+  if (m < 21) return { days, closes, s5, volZ20, sigma1 };
+
+  for (let i = 0; i < m; i += 1) {
+    const c = Number(closed[i].close);
+    closes[i] = c;
+    logC[i] = Math.log(c);
+    const rawV = normalizeSsec ? normSsecVolume(closed[i].volume) : Number(closed[i].volume);
+    logV[i] = rawV !== null && Number.isFinite(rawV) && rawV > 0 ? Math.log(rawV) : NaN;
+  }
+
+  const sqrt5 = Math.sqrt(5.0);
+  for (let idx = 19; idx < m; idx += 1) {
+    let vSum = 0;
+    let vOk = true;
+    for (let k = idx - 19; k <= idx; k += 1) {
+      if (!Number.isFinite(logV[k])) { vOk = false; break; }
+      vSum += logV[k];
+    }
+    if (vOk) {
+      const vMu = vSum / 20;
+      let vSq = 0;
+      for (let k = idx - 19; k <= idx; k += 1) vSq += (logV[k] - vMu) ** 2;
+      const vStd = Math.sqrt(vSq / 20);
+      if (vStd > 0) volZ20[idx] = (logV[idx] - vMu) / vStd;
+    }
+    if (idx >= 20) {
+      let rSum = 0;
+      const rets = new Float64Array(20);
+      for (let k = 0; k < 20; k += 1) {
+        const r = logC[idx - 19 + k] - logC[idx - 20 + k];
+        rets[k] = r;
+        rSum += r;
+      }
+      const rMu = rSum / 20;
+      let rSq = 0;
+      for (let k = 0; k < 20; k += 1) rSq += (rets[k] - rMu) ** 2;
+      const sig = Math.sqrt(rSq / 20);
+      if (sig > 0 && Number.isFinite(sig)) {
+        sigma1[idx] = sig;
+        s5[idx] = (logC[idx] - logC[idx - 5]) / (sqrt5 * sig);
+      }
+    }
+  }
+  return { days, closes, s5, volZ20, sigma1 };
+}
+
+export function computeSsecStretchS5Map(ssecBars, rndFn = null) {
+  const out = new Map();
+  const { days, s5 } = computeStretchVolSeries(ssecBars, { normalizeSsec: true });
+  for (let i = 0; i < days.length; i += 1) {
+    if (Number.isFinite(s5[i])) {
+      out.set(days[i], rndFn ? rndFn(s5[i], 4) : Math.round(s5[i] * 10000) / 10000);
+    }
+  }
+  return out;
+}
+
 export function computeShortZ20Pre(dates, factorBars, spyBars, qqqBars) {
   const needed = [
     ["SH", factorBars.get("SH") || []],
@@ -682,7 +756,9 @@ export function computeUsMarket({
   if (targetBars && !orderedKeys.includes(`${targetPrefix}_gap_veto`)) {
     orderedKeys.push(`${targetPrefix}_gap_veto`);
   }
-  if (!orderedKeys.includes("sell_composite")) orderedKeys.push("sell_composite");
+  if (targetBars && !orderedKeys.includes(`${targetPrefix}_stretch_vol_veto`)) {
+    orderedKeys.push(`${targetPrefix}_stretch_vol_veto`);
+  }
 
   const sortedHistory = [];
   const rawRows = [];
@@ -764,16 +840,30 @@ export function computeUsMarket({
     });
   }
 
-  // ETF open-gap anti-chase filter (SPY > +1.5%, QQQ > +2.0%, exact match to cross.py)
+  // ETF open-gap anti-chase & high-stretch weak-volume vetoes (exact match to cross.py)
   if (targetBars) {
     const gapThr = targetPrefix === "qqq" ? QQQ_GAP_VETO_RET : SPY_GAP_VETO_RET;
+    const sv = computeStretchVolSeries(targetBars);
+    let ptr = 0;
+    let lastS5 = NaN;
+    let lastVz = NaN;
     for (let idx = 0; idx < rawRows.length; idx += 1) {
       let gapVeto = 0;
       const r = rawRows[idx];
       if (idx > 0 && Number.isFinite(r.rawOpen) && Number.isFinite(rawRows[idx - 1].rawClose) && rawRows[idx - 1].rawClose > 0) {
         if (r.rawOpen / rawRows[idx - 1].rawClose - 1.0 > gapThr) gapVeto = 1;
       }
+      while (ptr < sv.days.length && sv.days[ptr] < r.date) {
+        lastS5 = sv.s5[ptr];
+        lastVz = sv.volZ20[ptr];
+        ptr += 1;
+      }
+      const stretchVeto =
+        Number.isFinite(lastS5) && Number.isFinite(lastVz) && lastS5 >= STRETCH_S5_VETO && lastVz < STRETCH_WEAK_VOL_Z20
+          ? 1
+          : 0;
       r.comp[`${targetPrefix}_gap_veto`] = gapVeto;
+      r.comp[`${targetPrefix}_stretch_vol_veto`] = stretchVeto;
     }
   }
 
@@ -984,12 +1074,18 @@ export function computeSsecMarket({
 
   const ntHist = computeNationalTeamHistory(ssecBars, factorBarsBySym);
   const volZ20Map = computeSsecVolZ20Map(ssecBars);
+  const s5Map = computeSsecStretchS5Map(ssecBars, rnd);
   const closedADays = (ssecBars || [])
     .filter((b) => b.is_closed === undefined || Number(b.is_closed) !== 0)
     .map((b) => b.date);
   const cnyDeprec = computeCnyDeprecFlags(keptDates, factorBarsBySym.get("CNY=X") || []);
 
   const orderedKeys = [...(contextKeys && contextKeys.length ? contextKeys : DEFAULT_SSEC_CONTEXTS)];
+  if (!orderedKeys.includes("ssec_oversold_exempt")) {
+    const volIdx = orderedKeys.indexOf("ssec_vol_confirm");
+    if (volIdx >= 0) orderedKeys.splice(volIdx + 1, 0, "ssec_oversold_exempt");
+    else orderedKeys.push("ssec_oversold_exempt");
+  }
   for (const k of DEFAULT_SSEC_CONTEXTS) {
     if (!orderedKeys.includes(k)) orderedKeys.push(k);
   }
@@ -1038,6 +1134,13 @@ export function computeSsecMarket({
     const hjHit = ntRec && ntRec.triggered ? 1 : 0;
     const vz = prevADay && volZ20Map.has(prevADay) ? volZ20Map.get(prevADay) : null;
     const vc = vz !== null && vz >= SSEC_VOL_SURGE_Z20 ? 2 : vz !== null && vz >= SSEC_VOL_CONFIRM_Z20 ? 1 : 0;
+    const s5Prev = prevADay && s5Map.has(prevADay) ? s5Map.get(prevADay) : null;
+    const ovEx =
+      s5Prev !== null && s5Prev <= SSEC_DEEP_OVERSOLD_S5
+        ? 2
+        : s5Prev !== null && s5Prev <= SSEC_OVERSOLD_EXEMPT_S5
+          ? 1
+          : 0;
     const gapVeto =
       i > 0 && Number.isFinite(opens[i]) && Number.isFinite(closes[i - 1]) && closes[i - 1] > 0 && opens[i] / closes[i - 1] - 1.0 > SSEC_GAP_VETO_RET
         ? 1
@@ -1045,12 +1148,13 @@ export function computeSsecMarket({
 
     compVals.huijin_etf_buy = hjHit;
     compVals.ssec_vol_confirm = vc;
+    compVals.ssec_oversold_exempt = ovEx;
     compVals.ssec_gap_veto = gapVeto;
     compVals.cny_deprec_confirm = cnyDeprec[pos] || 0;
 
     const validOpen = Number.isFinite(opens[i]) && opens[i] > 0;
     const usBuyTrigger = Boolean(compVals.composite || compVals.cal_cpi || compVals.cal_nfp);
-    const flagged = validOpen && ((usBuyTrigger && vc >= 1) || Boolean(hjHit)) && !gapVeto ? 1 : 0;
+    const flagged = validOpen && ((usBuyTrigger && (vc >= 1 || ovEx >= 1)) || Boolean(hjHit)) && !gapVeto ? 1 : 0;
     const sellFlagged =
       validOpen && !flagged && Boolean(compVals.sell_composite) && Number(compVals.short_vol_resonance || 0) >= 1
         ? 1

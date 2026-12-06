@@ -49,7 +49,11 @@ def main() -> None:
         doc = load_cross_market(ROOT, market)
         if doc is None:
             raise SystemExit(f"no {market} signals in data/forecast.db; run `forecast-log cross` first")
-        write(f"cross-{market}.json", {key: doc[key] for key in META_KEYS if key in doc})
+        meta_doc = {key: doc[key] for key in META_KEYS if key in doc}
+        if "champion" in doc:
+            meta_doc["champion"] = doc["champion"]
+            meta_doc["champion_time"] = doc["time"]
+        write(f"cross-{market}.json", meta_doc)
 
     timeline = load_timeline(ROOT)
     if timeline is None:

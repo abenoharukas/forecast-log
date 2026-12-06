@@ -433,6 +433,35 @@ async function loadMarket(db, env, url, market) {
     };
   }
 
+  if (meta.champion && Array.isArray(meta.champion_time)) {
+    const ch = meta.champion;
+    const idxByDate = new Map();
+    meta.champion_time.forEach((d, idx) => idxByDate.set(d, idx));
+    const mapSeries = (arr, fallbackVal) =>
+      Array.isArray(arr)
+        ? doc.time.map((d, i) => {
+            const ci = idxByDate.get(d);
+            if (ci !== undefined) return arr[ci];
+            return typeof fallbackVal === "function" ? fallbackVal(i) : fallbackVal;
+          })
+        : [];
+    doc.champion = {
+      model_version: ch.model_version,
+      architecture: ch.architecture,
+      p_up_5d: mapSeries(ch.p_up_5d, null),
+      p_up_3d: mapSeries(ch.p_up_3d, null),
+      p_tp_5d: mapSeries(ch.p_tp_5d, null),
+      p_sniper_buy: mapSeries(ch.p_sniper_buy, null),
+      buy_flag: mapSeries(ch.buy_flag, (i) => (doc.flag ? Number(doc.flag[i] || 0) : 0)),
+      resonance_buy_flag: mapSeries(ch.resonance_buy_flag, (i) => (doc.flag ? Number(doc.flag[i] || 0) : 0)),
+      sell_flag: mapSeries(ch.sell_flag, (i) => (doc.sell_flag ? Number(doc.sell_flag[i] || 0) : 0)),
+      sniper_buy_flag: mapSeries(ch.sniper_buy_flag, 0),
+      sniper_sell_flag: mapSeries(ch.sniper_sell_flag, 0),
+      oos_metrics: ch.oos_metrics || {},
+      latest: ch.latest || null,
+    };
+  }
+
   return doc;
 }
 

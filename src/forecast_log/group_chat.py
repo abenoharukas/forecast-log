@@ -104,9 +104,9 @@ def build_market_context(root: Path, market: str) -> dict:
     l = latest.low if latest.low is not None else latest.close
     status_str = "已收盘" if latest.is_closed else "盘中未收盘"
 
-    # 读取最新规则信号（辅助参考）
+    # 读取最新高低频模型与规则信号（辅助参考）
     sig_line = ""
-    cross = load_cross_market(root, mkt, _include_cross_ref=False)
+    cross = load_cross_market(root, mkt, _include_cross_ref=True)
     if cross and cross.get("latest"):
         lat_sig = cross["latest"]
         if lat_sig.get("flag"):
@@ -123,6 +123,13 @@ def build_market_context(root: Path, market: str) -> dict:
             sig_line = f"量化因子参考：{flag_str}（合成得分 {score:.3f} / 买入阈值 {thresh:.3f}{sell_part}）"
         else:
             sig_line = f"量化因子参考：{flag_str}"
+        ch_lat = (cross.get("champion") or {}).get("latest")
+        if ch_lat:
+            hf_sig = ch_lat.get("high_freq_signal") or ch_lat.get("signal") or "HOLD"
+            lf_sig = ch_lat.get("low_freq_signal") or ("BUY" if ch_lat.get("sniper_signal") == "SNIPER_BUY" else "SELL" if ch_lat.get("sniper_signal") == "SNIPER_SELL" else "HOLD")
+            p5_val = ch_lat.get("p_up_5d")
+            p5_txt = f"，5d看涨概率 {p5_val * 100:.1f}%" if p5_val is not None else ""
+            sig_line += f"；AI 模型：高频模式={hf_sig} / 低频模式={lf_sig}{p5_txt}"
 
     w5 = _window_stats(bars, 5)
     w30 = _window_stats(bars, 22)   # 最近约 30 个自然日 ≈ 22 个交易日

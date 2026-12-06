@@ -49,6 +49,8 @@ def test_champion_cross_market_enrichment_and_oos_precision():
         assert 0.05 < m_stat["p_up_5d"] < 0.95
         assert 0.05 < m_stat["p_up_3d"] < 0.95
         assert m_stat["signal"] in ("STRONG_BUY", "BUY", "HOLD", "SELL")
+        assert m_stat["high_freq_signal"] in ("BUY", "HOLD", "SELL")
+        assert m_stat["low_freq_signal"] in ("BUY", "HOLD", "SELL")
 
         doc = load_cross_market(ROOT, mkt)
         assert doc is not None
@@ -110,3 +112,13 @@ def test_signal_detail_includes_champion_popover_row():
     first = factors[0]
     assert first["symbol"] == "A100·AI"
     assert "5d看涨" in first["metric"]
+
+
+def test_points_html_exposes_high_and_low_frequency_modes():
+    html = (ROOT / "web" / "points.html").read_text(encoding="utf-8")
+    assert 'data-engine="high"' in html
+    assert 'data-engine="low"' in html
+    assert ">高频模式<" in html
+    assert ">低频模式<" in html
+    # High-frequency mode is active by default so the chart isn't sparse on load
+    assert 'class="toggle active" type="button" data-engine="high"' in html

@@ -795,6 +795,8 @@ def enrich_cross_doc(
         latest_summary = {
             "signal": sig,
             "sniper_signal": sniper_sig,
+            "high_freq_signal": "BUY" if pv3 >= t88 else ("SELL" if pv3 <= t03 else "HOLD"),
+            "low_freq_signal": "BUY" if sb_now else ("SELL" if ss_now else "HOLD"),
             "p_up_5d": round(p5, 4),
             "p_v3_cal": round(pv3, 4),
             "p_up_3d": round(active_rec["p_up_3d"], 4),
@@ -842,25 +844,27 @@ def signal_popover_item(root: Path, market: str, mkt_date_str: str) -> dict[str,
     t03 = rec.get("thr_03", rec["thr_05"])
     sb_now, ss_now = _eval_sniper_flags(eff_mkt, srec, pv3, t88, t03)
     verdict = (
-        "SNIPER BUY 🎯" if sb_now
-        else "SNIPER SELL 🎯" if ss_now
-        else "STRONG BUY" if pv3 >= t92
-        else "BUY" if pv3 >= t88
-        else "SELL" if pv3 <= t03
-        else "NEUTRAL"
+        "低频+高频共振看涨" if (sb_now and pv3 >= t88)
+        else "低频看涨" if sb_now
+        else "低频+高频共振看跌" if (ss_now and pv3 <= t03)
+        else "低频看跌" if ss_now
+        else "高频强看涨" if pv3 >= t92
+        else "高频看涨" if pv3 >= t88
+        else "高频看跌" if pv3 <= t03
+        else "中性观望"
     )
     tone = "bull" if (sb_now or pv3 >= t88) else ("bear" if (ss_now or pv3 <= t03) else "neutral")
     mode_tag = "样本外盲测" if rec["source"] == "oos_walk_forward" else "实时纯NumPy推理"
     tp_txt = f" · 5d止盈率 {srec['p_tp_5d']*100:.1f}%" if srec is not None else ""
     return {
         "symbol": "A100·AI",
-        "label": f"Champion×Sniper 集成（{mode_tag}）",
+        "label": f"AI 高低频双模集成（{mode_tag}）",
         "date": mkt_date_str,
         "display": f"{p5 * 100.0:.1f}%",
         "close": round(p5 * 100.0, 1),
         "metric": f"5d看涨 {p5*100:.1f}% · 3d {p3*100:.1f}%{tp_txt}",
         "tone": tone,
-        "note": f"判定 {verdict}（FiLM {pnet*100:.1f}% | 买线 ≥{t88*100:.1f}% · 强买 ≥{t92*100:.1f}% · 卖线 ≤{t03*100:.1f}%）",
+        "note": f"判定 {verdict}（FiLM {pnet*100:.1f}% | 高频买线 ≥{t88*100:.1f}% · 强买 ≥{t92*100:.1f}% · 卖线 ≤{t03*100:.1f}%）",
     }
 
 
@@ -896,6 +900,8 @@ def champion_status_payload(root: Path) -> dict[str, Any]:
                 "latest_closed_date": latest_closed_date,
                 "signal": sig,
                 "sniper_signal": "SNIPER_BUY" if sb_now else ("SNIPER_SELL" if ss_now else "WAIT"),
+                "high_freq_signal": "BUY" if pv3 >= t88 else ("SELL" if pv3 <= t03 else "HOLD"),
+                "low_freq_signal": "BUY" if sb_now else ("SELL" if ss_now else "HOLD"),
                 "p_up_5d": round(rec["p_up_5d"], 4),
                 "p_up_3d": round(rec["p_up_3d"], 4),
                 "p_tp_5d": round(srec["p_tp_5d"], 4) if srec is not None else None,

@@ -596,11 +596,9 @@
           <span class="sub">BUY (below): <b style="color:#00c853">▲ green</b> d3↑ · <b style="color:#ff9100">▲ amber</b> d4-5↑ · <b style="color:#64748b">▲ grey</b> miss · <b style="color:#0091ea">▲ blue</b> pending | SELL (above): <b style="color:#e53935">▼ red</b> d3↓ · <b style="color:#9c27b0">▼ violet</b> d4-5↓ · <b style="color:#64748b">▼ grey</b> miss · <b style="color:#d500f9">▼ pink</b> pending</span>
           <span class="sub" id="readout">hover a candle: open / high / low / close, plus day-3 and day-5 outcomes</span>
           <div class="pane-toggles">
-            <span class="group" id="engine-mode" role="group" aria-label="Prediction engine" style="display:inline-flex;gap:4px;">
-              <button class="toggle active" type="button" data-engine="sniper" aria-pressed="true" title="A100 V4 极低频狙击手集成（3.2x 假阳性重罚损失，年均仅出手 2~3 次极端错杀共振点，样本外胜率 71%~82% / 止盈率 83%~96%）">🎯 AI 狙击手</button>
-              <button class="toggle" type="button" data-engine="champion" aria-pressed="false" title="A100 V3 常规高频冠军模型（年均出手 ~30 次，样本外 5d 胜率 ~68%）">AI 冠军模型</button>
-              <button class="toggle" type="button" data-engine="resonance" aria-pressed="false" title="AI 高置信共振精选（过滤边际弱信号）">AI 强置信</button>
-              <button class="toggle" type="button" data-engine="rules" aria-pressed="false" title="经典跨资产量化因子规则（支持 factors ▾ 自由组合）">经典规则</button>
+            <span class="group" id="engine-mode" role="group" aria-label="信号频率模式" style="display:inline-flex;gap:4px;">
+              <button class="toggle active" type="button" data-engine="high" aria-pressed="true" title="高频模式（之前的常规高频模型：2015+ 十年间出手约 280–370 次，年均 ~25–31 次，样本外 5d 胜率 ~68%）">高频模式</button>
+              <button class="toggle" type="button" data-engine="low" aria-pressed="false" title="低频模式（新极低频精选模型：2015+ 十年间仅出手 27–38 次极端错杀共振点，年均 ~2–3 次，样本外 5d 胜率 71%–82% / d3-d5 止盈率 83%–92%）">低频模式</button>
             </span>
             <span class="group" id="sig-filter" role="group" aria-label="Signal direction" style="display:inline-flex;gap:4px;">
               <button class="toggle active" type="button" data-dir="both" aria-pressed="true">Buy+Sell</button>
@@ -757,7 +755,8 @@
       let currentData = null;
       let span = 365;
       let signalFilter = "both";
-      let engineMode = "sniper";
+      const initModeParam = new URLSearchParams(window.location.search).get("mode");
+      let engineMode = initModeParam === "low" || initModeParam === "sniper" ? "low" : "high";
       let latestRuleFlags = { flags: [], sellFlags: [] };
       let initializingCtxbar = false;
       let autoRefreshed = false;
@@ -1425,32 +1424,53 @@
         const step4 = document.createElement("div");
         step4.className = "sig-step";
         const exp = typeof window.explainCtxAt === "function" ? window.explainCtxAt(idx, arrow.direction) : null;
+        const isAiMode = Boolean(data.champion && (engineMode === "high" || engineMode === "low"));
         const s4Head = document.createElement("div");
         s4Head.className = "sig-step-title";
         const s4L = document.createElement("span");
         s4L.textContent = "④ 决策规则检验 → 最终给出信号";
         const s4R = document.createElement("span");
-        s4R.textContent = exp ? exp.ruleSummary : "";
+        s4R.textContent = isAiMode
+          ? (engineMode === "low" ? "当前：低频模式" : "当前：高频模式")
+          : (exp ? exp.ruleSummary : "");
         s4Head.appendChild(s4L);
         s4Head.appendChild(s4R);
         step4.appendChild(s4Head);
 
+        const cl = document.createElement("ul");
+        cl.className = "sig-check-list";
+        if (isAiMode) {
+          const p5v = data.champion.p_up_5d ? data.champion.p_up_5d[idx] : null;
+          const ptp = data.champion.p_tp_5d ? data.champion.p_tp_5d[idx] : null;
+          const psb = data.champion.p_sniper_buy ? data.champion.p_sniper_buy[idx] : null;
+          const aiLi = document.createElement("li");
+          aiLi.className = "sig-check-li active";
+          if (engineMode === "low") {
+            const extra = psb != null
+              ? "（低频精选分 " + (Number(psb) * 100).toFixed(1) + "%" + (ptp != null ? " · 5d止盈率 " + (Number(ptp) * 100).toFixed(1) + "%" : "") + "）"
+              : "";
+            aiLi.textContent = "★ 命中触发：低频模式极端共振阈值达标" + extra;
+          } else {
+            const extra = p5v != null
+              ? "（5d看涨概率 " + (Number(p5v) * 100).toFixed(1) + "%" + (ptp != null ? " · 5d止盈率 " + (Number(ptp) * 100).toFixed(1) + "%" : "") + "）"
+              : "";
+            aiLi.textContent = "★ 命中触发：高频模式深度集成阈值达标" + extra;
+          }
+          cl.appendChild(aiLi);
+        }
         if (exp && Array.isArray(exp.checks) && exp.checks.length) {
-          const cl = document.createElement("ul");
-          cl.className = "sig-check-list";
           exp.checks.forEach((chk) => {
-            if ((chk.kind === "trigger" || chk.kind === "boost") && !chk.hit && exp.checks.some((x) => (x.kind === "trigger" || x.kind === "boost") && x.hit)) {
-              // 未命中的次要触发项弱化一行显示，突出真正触发信号的依据
-            }
             const li = document.createElement("li");
             const isKey = chk.kind === "veto" ? chk.passed : chk.hit;
             li.className = "sig-check-li" + (isKey ? " active" : "");
             const mark = chk.kind === "veto"
               ? (chk.passed ? "✓ 未触发否决：" : "✗ 触发否决：")
-              : (chk.hit ? "★ 命中触发：" : "· 未触发：");
+              : (chk.hit ? "★ 因子共振：" : "· 因子参考：");
             li.textContent = mark + chk.label;
             cl.appendChild(li);
           });
+        }
+        if (cl.childNodes.length) {
           step4.appendChild(cl);
         }
 
@@ -2283,10 +2303,72 @@
         b4.appendChild(n4);
       }
 
+      function computeOosModeStats(data, buyFlags, sellFlags) {
+        const holdout = (data.summary && data.summary.holdout_from) || "2015-01-01";
+        let bN = 0, bHit5 = 0, bHit35 = 0, bRetSum = 0, bRetN = 0, upTot = 0;
+        let sN = 0, sHit5 = 0;
+        for (let i = 0; i < (data.time || []).length; i += 1) {
+          if (data.time[i] < holdout) continue;
+          const out = data.outcome ? data.outcome[i] : null;
+          const h3 = data.hit3 ? data.hit3[i] === 1 : false;
+          const base = data.base_close ? data.base_close[i] : null;
+          const c5 = data.close5 ? data.close5[i] : null;
+          if (out !== null && out !== undefined) {
+            upTot += 1;
+            if (buyFlags && buyFlags[i]) {
+              bN += 1;
+              bHit5 += out;
+              if (out === 1 || h3) bHit35 += 1;
+              if (base && c5) { bRetSum += (c5 / base - 1) * 100; bRetN += 1; }
+            }
+          }
+          if (base !== null && base !== undefined && c5 !== null && c5 !== undefined) {
+            if (sellFlags && sellFlags[i]) {
+              sN += 1;
+              if (c5 < base) sHit5 += 1;
+            }
+          }
+        }
+        const yrs = Math.max(1, upTot / 252);
+        const pctStr = (num, den) => (den > 0 ? ((num / den) * 100).toFixed(1) + "%" : "—");
+        const avgStr = bRetN > 0 ? ((bRetSum / bRetN >= 0 ? "+" : "−") + Math.abs(bRetSum / bRetN).toFixed(2) + "%") : "—";
+        return {
+          buyCalls: bN + " 次",
+          perYear: (bN / yrs).toFixed(1) + " 次/年",
+          hit5: pctStr(bHit5, bN),
+          hit35: pctStr(bHit35, bN),
+          avgRet: avgStr,
+          sellSummary: sN + " 次 (" + pctStr(sHit5, sN) + ")",
+        };
+      }
+
+      function renderFreqModeComparison(aside, data) {
+        if (!data || !data.champion || !Array.isArray(data.champion.buy_flag)) return;
+        const ch = data.champion;
+        const hf = computeOosModeStats(data, ch.buy_flag, ch.sell_flag || []);
+        const lf = computeOosModeStats(data, ch.sniper_buy_flag || [], ch.sniper_sell_flag || []);
+        const blk = addBlock(aside, "高频模式 vs 低频模式（2015+ 样本外对比）");
+        const hfHead = engineMode === "high" ? "高频模式 ●" : "高频模式";
+        const lfHead = engineMode === "low" ? "低频模式 ●" : "低频模式";
+        blk.appendChild(makeTable([
+          ["看涨出手总数", hf.buyCalls, lf.buyCalls],
+          ["年均出手频次", hf.perYear, lf.perYear],
+          ["5d 收盘胜率", hf.hit5, lf.hit5],
+          ["d3/d5 止盈胜率", hf.hit35, lf.hit35],
+          ["5d 单笔均收益", hf.avgRet, lf.avgRet],
+          ["看跌次数 (胜率)", hf.sellSummary, lf.sellSummary],
+        ], ["2015+ 盲测指标", hfHead, lfHead]));
+        const note = document.createElement("div");
+        note.className = "note";
+        note.textContent = "高频模式采用常规冠军集成（捕捉日常波段机会）；低频模式采用 3.2x 假阳性重罚精选（仅在极端错杀共振时出手）。";
+        blk.appendChild(note);
+      }
+
       function renderAside(marketKey, data) {
         const statsBox = document.querySelector("#stats-view-inner");
         if (!statsBox) return;
         statsBox.textContent = "";
+        renderFreqModeComparison(statsBox, data);
         if (marketKey === "spy") renderNdxAside(statsBox, data);
         else if (marketKey === "qqq") renderQqqAside(statsBox, data);
         else renderSsecAside(statsBox, data);
@@ -3445,10 +3527,10 @@
         const aiTag = chLatest && chLatest.p_up_5d != null
           ? " · A100 AI 5d看涨 " + (Number(chLatest.p_up_5d) * 100).toFixed(1) + "%" + tpTag
           : "";
-        const modePrefix = (chLatest && engineMode === "sniper")
-          ? "[🎯狙击手] "
-          : (chLatest && engineMode !== "rules") ? "[AI] " : "";
-        const waitWord = engineMode === "sniper" ? "潜伏待机 (未达极端狙击线)" : "观望 (HOLD)";
+        const modePrefix = (chLatest && engineMode === "low")
+          ? "[低频模式] "
+          : (chLatest && engineMode === "high") ? "[高频模式] " : "";
+        const waitWord = engineMode === "low" ? "低频待机 (未达极端阈值)" : "观望 (HOLD)";
         if (buySig) {
           el.style.color = "var(--green-text)";
           el.textContent = modePrefix + day + statusTag + usRef + " → ▲ 今日信号: 买入 (BUY)" + aiTag;
@@ -3513,13 +3595,14 @@
         const totHeldHits = bHeldHit5 + sHeldHit5;
         const totHeld35 = bHeldHit35 + sHeldHit35;
         const oosMeta = (data.champion && data.champion.oos_metrics) || {};
-        const tpExtra = (mode === "sniper" && oosMeta.sniper_buy_tp_hit)
+        const tpExtra = (mode === "low" && oosMeta.sniper_buy_tp_hit)
           ? " · 5d盘中止盈率 " + (Number(oosMeta.sniper_buy_tp_hit) * 100).toFixed(1) + "%"
           : "";
-        const freqTxt = mode === "sniper" ? " (" + (bHeld / 12).toFixed(1) + "次/年)" : "";
-        const modeTag = mode === "sniper"
-          ? "🎯 V4 极低频狙击手 (纯样本外盲测)"
-          : mode === "resonance" ? "AI 强置信共振" : "V3 Champion 常规高频";
+        const oosYears = Math.max(1, upTot / 252);
+        const freqTxt = " (" + (bHeld / oosYears).toFixed(1) + "次/年)";
+        const modeTag = mode === "low"
+          ? "低频模式 (极端错杀精选)"
+          : "高频模式 (常规高频主力)";
 
         ruleEl.textContent = "";
         const buyLine = document.createElement("span");
@@ -3550,12 +3633,11 @@
           updateLiveCall(latestRuleFlags.flags, latestRuleFlags.sellFlags, data, marketKey);
           return;
         }
-        const flags = engineMode === "sniper"
+        const isLow = engineMode === "low";
+        const flags = isLow
           ? (data.champion.sniper_buy_flag || data.champion.buy_flag)
-          : engineMode === "resonance"
-            ? data.champion.resonance_buy_flag
-            : data.champion.buy_flag;
-        const sellFlags = engineMode === "sniper"
+          : data.champion.buy_flag;
+        const sellFlags = isLow
           ? (data.champion.sniper_sell_flag || [])
           : (data.champion.sell_flag || []);
         applyMarkers(flags, sellFlags, data, marketKey);
@@ -3842,19 +3924,8 @@
           engineMode = btn.dataset.engine;
           syncEngineButtons();
           if (currentData) {
-            if (engineMode === "rules") {
-              initCtxbar(
-                currentData,
-                (flags, sellFlags) => {
-                  latestRuleFlags = { flags, sellFlags };
-                  applyMarkers(flags, sellFlags, currentData, activeMarket);
-                  updateLiveCall(flags, sellFlags, currentData, activeMarket);
-                },
-                { marketKey: activeMarket }
-              );
-            } else {
-              applyActiveEngine(currentData, activeMarket);
-            }
+            applyActiveEngine(currentData, activeMarket);
+            renderAside(activeMarket, currentData);
           }
         });
       }

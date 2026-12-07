@@ -105,7 +105,7 @@ for line in sys.stdin:
       HD_ID=$(find_hd_id)
     fi
   else
-    echo "复用已有 Hyperdrive ($HYPERDRIVE_NAME): $HD_ID（更新连接串并关闭查询缓存）"
+    echo "复用已有 Hyperdrive (${HYPERDRIVE_NAME}): ${HD_ID}（更新连接串并关闭查询缓存）"
     wrangler hyperdrive update "$HD_ID" --connection-string="$SUPABASE_DB_URL" --caching-disabled=true </dev/null >/dev/null
   fi
   if [ -z "$HD_ID" ]; then

@@ -28,7 +28,7 @@ from typing import Any
 from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
 
-from forecast_log import daily, events, keywords, news_ab, news_labels, polymarket, providers, surprise, wiki_news
+from forecast_log import daily, events, fuyao, keywords, news_ab, news_labels, polymarket, providers, surprise, wiki_news
 from forecast_log.agent.env import merged_env
 from forecast_log.db import (
     existing_news_dates,
@@ -80,6 +80,7 @@ LIVE_FEEDS: tuple[tuple[str, str, str, str], ...] = (
 )
 
 SOURCE_CATEGORY_MAP = {name: cat for name, _, cat, _ in LIVE_FEEDS}
+SOURCE_CATEGORY_MAP["fuyao-ashare"] = "china"
 
 
 def _parse_iso_dt(raw: str | None) -> datetime | None:
@@ -1040,11 +1041,12 @@ def refresh_news(
         errors: list[str] = []
         backfilled_days: list[str] = []
 
-        with ThreadPoolExecutor(max_workers=len(LIVE_FEEDS) + 2) as pool:
+        with ThreadPoolExecutor(max_workers=len(LIVE_FEEDS) + 3) as pool:
             feed_futs = {
                 pool.submit(_fetch_rss, name, url): name
                 for name, url, _, _ in LIVE_FEEDS
             }
+            fuyao_fut = pool.submit(fuyao.fetch_news_flash, 21103, "0", root)
             wiki_fut = pool.submit(_backfill_recent_wiki_gap, root, today_bj)
             poly_fut = pool.submit(polymarket.refresh_polymarket, root, force, cooldown_sec)
 
@@ -1059,6 +1061,16 @@ def refresh_news(
                         errors.append(f"{name}: {err}")
                 except Exception as exc:
                     errors.append(f"{name}: {exc}")
+
+            try:
+                fuyao_docs, fuyao_err = fuyao_fut.result()
+                if fuyao_docs:
+                    providers_ok.append("fuyao-ashare")
+                    all_docs.extend(fuyao_docs)
+                if fuyao_err:
+                    errors.append(f"fuyao-ashare: {fuyao_err}")
+            except Exception as exc:
+                errors.append(f"fuyao-ashare: {exc}")
 
             try:
                 filled, wiki_err = wiki_fut.result()

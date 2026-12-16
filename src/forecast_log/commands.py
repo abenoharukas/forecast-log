@@ -40,11 +40,11 @@ def _features_for(root: Path, series) -> object:
 
 def fetch_command(root: Path) -> dict:
     from forecast_log.db import get_series
-    from forecast_log.yahoo import fetch_incremental
+    from forecast_log.fuyao import fetch_market_incremental
 
     loaded = {}
     for symbol in SYMBOLS:
-        series = fetch_incremental(symbol, get_series(root, symbol))
+        series = fetch_market_incremental(symbol, get_series(root, symbol), root=root)
         save_series(root, series)
         last = series.bars[-1]
         print(
@@ -54,7 +54,7 @@ def fetch_command(root: Path) -> dict:
         loaded[symbol] = series
     for symbol in FEATURE_SYMBOLS:
         try:
-            series = fetch_incremental(symbol, get_series(root, symbol))
+            series = fetch_market_incremental(symbol, get_series(root, symbol), root=root)
         except (RuntimeError, OSError) as error:
             print(f"{symbol} 取数失败，跳过：{error}")
             continue
@@ -66,7 +66,7 @@ def fetch_command(root: Path) -> dict:
         )
     for symbol in (*CROSS_SYMBOLS, *COMPARE_SYMBOLS, *CHINA_SYMBOLS):
         try:
-            series = fetch_incremental(symbol, get_series(root, symbol))
+            series = fetch_market_incremental(symbol, get_series(root, symbol), root=root)
         except (RuntimeError, OSError, ValueError) as error:
             print(f"{symbol} 取数失败，跳过：{error}")
             continue

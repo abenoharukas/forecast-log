@@ -182,7 +182,7 @@ def refresh_cross_data(sync_timeline: bool = False) -> dict:
     from forecast_log.bars import save_series
     from forecast_log.commands import cross_command
     from forecast_log.db import get_series, unclosed_bars_summary
-    from forecast_log.yahoo import fetch_incremental
+    from forecast_log.fuyao import fetch_market_incremental
 
     pre_unclosed_bars = unclosed_bars_summary(ROOT)
 
@@ -193,7 +193,7 @@ def refresh_cross_data(sync_timeline: bool = False) -> dict:
 
     def _fetch_one(sym: str) -> tuple[str, object]:
         existing = get_series(ROOT, sym)
-        return sym, fetch_incremental(sym, existing)
+        return sym, fetch_market_incremental(sym, existing, root=ROOT)
 
     with ThreadPoolExecutor(max_workers=min(12, max(1, len(symbols)))) as pool:
         futures = {pool.submit(_fetch_one, sym): sym for sym in symbols}

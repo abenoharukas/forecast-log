@@ -232,11 +232,6 @@ def _compute_sniper_live_tail(root: Path, sw: dict[str, Any], tail_k: int = 25) 
         s_rows = conn.execute(
             "SELECT market, date, flag, sell_flag, factors_packed FROM signals ORDER BY market, date"
         ).fetchall()
-        max_cached_news = max(v3w["news_sent_map"].keys()) if v3w["news_sent_map"] else "1900-01-01"
-        new_news = conn.execute(
-            "SELECT as_of, title FROM news WHERE as_of > ? ORDER BY as_of",
-            (max_cached_news,),
-        ).fetchall()
     finally:
         conn.close()
 
@@ -271,17 +266,10 @@ def _compute_sniper_live_tail(root: Path, sw: dict[str, Any], tail_k: int = 25) 
             int(r["factors_packed"] or 0),
         )
 
+    # 彻底切断实时推理与 `news` 表的耦合：新日期填中性 0.0 Z-Score，消除尺度断层
     sent_map = dict(v3w["news_sent_map"])
     neg_map = dict(v3w["news_neg_map"])
-    if new_news:
-        by_day: dict[str, list[str]] = {}
-        for r in new_news:
-            if r["title"]:
-                by_day.setdefault(str(r["as_of"]), []).append(str(r["title"]))
-        for d_s, titles in by_day.items():
-            s_v, n_v = _lexicon_day_sentiment(titles)
-            sent_map[d_s] = s_v
-            neg_map[d_s] = n_v
+    max_cached_news = max(sent_map.keys()) if sent_map else "1900-01-01"
 
     all_dates = sorted(set(bars["SPY"]["dates"]).union(set(bars["000001.SS"]["dates"])))
     n_all = len(all_dates)
@@ -416,6 +404,13 @@ def _compute_sniper_live_tail(root: Path, sw: dict[str, Any], tail_k: int = 25) 
             else:
                 arr[i] = 0.0
 
+    z_fs = _roll_z(fs, 60, 20)
+    z_fn = _roll_z(fn, 60, 20)
+    for i, d_s in enumerate(all_dates):
+        if d_s > max_cached_news:
+            z_fs[i] = 0.0
+            z_fn[i] = 0.0
+
     vix_z20 = _roll_z(np.where(vix > 0, np.log(vix), np.nan), 20, 20)
     vix_term = np.log(np.where((vix > 0) & (vix3m > 0), vix / vix3m, np.nan))
     vix_revert1 = -slret(vix, 1)
@@ -436,7 +431,7 @@ def _compute_sniper_live_tail(root: Path, sw: dict[str, Any], tail_k: int = 25) 
         ((to_cpi <= 3.0) & (comp5_pct >= 0.5)).astype(np.float64),
         ((to_nfp >= 3.0) & (to_nfp <= 7.0) & (comp5_pct >= 0.5)).astype(np.float64),
         (to_fomc <= 1.0).astype(np.float64),
-        _roll_z(fs, 60, 20), _roll_z(fn, 60, 20),
+        z_fs, z_fn,
     ]).astype(np.float32)
 
     tab_cols = sw["tab_cols"]

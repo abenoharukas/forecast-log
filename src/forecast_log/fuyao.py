@@ -269,13 +269,88 @@ def fetch_incremental(
     )
 
 
+EASTMONEY_RZRQ_SYMBOL = "CN_RZRQ.EM"
+EASTMONEY_RZRQ_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
+
+
+def fetch_eastmoney_rzrq_incremental(
+    existing: Series | None,
+    timeout: float = 15.0,
+) -> Series:
+    """从东方财富数据中心拉取沪深京两融历史汇总（`RPTA_RZRQ_LSHJ`），落入 `bars` (`CN_RZRQ.EM`)：
+    - `close` = 融资余额 `RZYE / 1e8`（单位：亿元，保留 4 位小数）
+    - `volume` = 融资买入额 `int(RZMRE / 1e4)`（单位：万元）
+    - `is_closed = True`（两融为交易所闭市清算后次晨披露数据，模型端严格按 `T-2` 对齐）
+    """
+    merged: dict[date, Bar] = {b.date: b for b in existing.bars} if (existing and existing.bars) else {}
+    max_pages = 1 if len(merged) >= 500 else 12
+    page_size = 40 if max_pages == 1 else 500
+    sort_type = -1 if max_pages == 1 else 1
+    fetched_at = datetime.now(SHANGHAI).isoformat(timespec="seconds")
+
+    for page in range(1, max_pages + 1):
+        qs = urllib.parse.urlencode(
+            {
+                "reportName": "RPTA_RZRQ_LSHJ",
+                "columns": "DIM_DATE,RZYE,RZMRE,RZRQYE",
+                "pageNumber": page,
+                "pageSize": page_size,
+                "sortColumns": "DIM_DATE",
+                "sortTypes": sort_type,
+            }
+        )
+        req = urllib.request.Request(
+            f"{EASTMONEY_RZRQ_URL}?{qs}",
+            headers={"User-Agent": "forecast-log/1.0", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        rows = (payload.get("result") or {}).get("data") or []
+        if not rows:
+            break
+        for row in rows:
+            raw_dt = str(row.get("DIM_DATE") or "")[:10]
+            rzye = float(row.get("RZYE") or 0.0)
+            rzmre = float(row.get("RZMRE") or 0.0)
+            if not raw_dt or rzye <= 0:
+                continue
+            d_obj = date.fromisoformat(raw_dt)
+            close_yi = round(rzye / 1e8, 4)
+            vol_wan = max(0, int(round(rzmre / 1e4)))
+            merged[d_obj] = Bar(
+                date=d_obj,
+                close=close_yi,
+                open=close_yi,
+                high=close_yi,
+                low=close_yi,
+                volume=vol_wan,
+                is_closed=True,
+            )
+        if len(rows) < page_size:
+            break
+
+    if not merged:
+        raise FuyaoError("EastMoney RPTA_RZRQ_LSHJ returned 0 rows")
+    bars = tuple(merged[d] for d in sorted(merged))
+    validate_bars(bars)
+    return Series(
+        symbol=EASTMONEY_RZRQ_SYMBOL,
+        timezone="Asia/Shanghai",
+        fetched_at=fetched_at,
+        bars=bars,
+    )
+
+
 def fetch_market_incremental(
     symbol: str,
     existing: Series | None,
     root: Path | None = None,
     timeout: float = 60.0,
 ) -> Series:
-    """统一市场增量入口：A 股核心标的优先走同花顺（有 Key 时），失败或冷启动历史自动衔接 Yahoo。"""
+    """统一市场增量入口：两融走东财，A 股核心标的优先走同花顺（有 Key 时），其余走 Yahoo。"""
+    if symbol == EASTMONEY_RZRQ_SYMBOL:
+        return fetch_eastmoney_rzrq_incremental(existing, timeout=min(timeout, 20.0))
+
     from forecast_log import yahoo
 
     if not is_fuyao_symbol(symbol) or not has_api_key(root):

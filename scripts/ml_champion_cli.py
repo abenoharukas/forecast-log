@@ -39,12 +39,12 @@ def main() -> None:
             oos_m = live_doc.get("markets", {}).get(m, {}).get("oos_metrics", {})
             print(f"[{labels[m]} — {args.period.replace('_', '-')} OOS (n={st['n_days']}, Base 5d↑={st['base_up_5d_pct']:.2f}%)]")
             print(
-                f"  High-Frequency V6.0 BUY : n={st['buy_n']} ({st['buy_per_year']:.1f}/yr) | "
+                f"  High-Frequency V6.1 BUY : n={st['buy_n']} ({st['buy_per_year']:.1f}/yr) | "
                 f"5d Hit {st['buy_hit_5d_pct']:.2f}% | d3/d5 Hit {st['buy_hit_d3d5_pct']:.2f}% | "
                 f"Avg 5d {st['buy_avg_ret5_pct']:+.3f}%  (vs V3 {st['v3_baseline_buy_hit_5d_pct']:.2f}%)"
             )
             print(
-                f"  High-Frequency V6.0 SELL: n={st['sell_n']} | "
+                f"  High-Frequency V6.1 SELL: n={st['sell_n']} | "
                 f"5d Hit {st['sell_hit_5d_pct']:.2f}% | d3/d5 Hit {st['sell_hit_d3d5_pct']:.2f}% | "
                 f"Avg 5d Short {st['sell_avg_short_ret5_pct']:+.3f}%"
             )

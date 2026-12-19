@@ -1185,7 +1185,7 @@ async function ingest(request, db, env) {
 
 function tzForSymbol(symbol) {
   if (symbol === "CNY=X") return "Europe/London";
-  return symbol.endsWith(".SS") || symbol.endsWith(".SZ") ? "Asia/Shanghai" : "America/New_York";
+  return symbol.endsWith(".SS") || symbol.endsWith(".SZ") || symbol.endsWith(".EM") ? "Asia/Shanghai" : "America/New_York";
 }
 
 function localDateTimeParts(date, timeZone) {
@@ -1299,6 +1299,40 @@ const FUYAO_SYMBOL_MAP = {
   "159915.SZ": ["etf", "159915.SZ"],
 };
 
+async function fetchEastMoneyRzrqBars() {
+  const qs = new URLSearchParams({
+    reportName: "RPTA_RZRQ_LSHJ",
+    columns: "DIM_DATE,RZYE,RZMRE",
+    pageNumber: "1",
+    pageSize: "25",
+    sortColumns: "DIM_DATE",
+    sortTypes: "-1",
+  }).toString();
+  const res = await fetch(`https://datacenter-web.eastmoney.com/api/data/v1/get?${qs}`, {
+    headers: { "User-Agent": "forecast-log/1.0", Accept: "application/json" },
+  });
+  if (!res.ok) throw new Error(`EastMoney HTTP ${res.status}`);
+  const payload = await res.json();
+  const rows = payload?.result?.data || [];
+  const out = [];
+  for (const row of rows) {
+    const day = String(row?.DIM_DATE || "").slice(0, 10);
+    const rzye = Number(row?.RZYE || 0);
+    const rzmre = Number(row?.RZMRE || 0);
+    if (!day || !Number.isFinite(rzye) || rzye <= 0) continue;
+    const c = rnd(rzye / 1e8, 4);
+    out.push({
+      date: day,
+      open: c,
+      high: c,
+      low: c,
+      close: c,
+      volume: Math.max(0, Math.round(rzmre / 1e4)),
+      is_closed: 1,
+    });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
 function resolveFuyaoApiKey(env) {
   return String(env?.FUYAO_API_KEY || env?.HITHINK_FINANCE_API_KEY || "").trim();
 }
@@ -1502,7 +1536,9 @@ async function refreshFromYahoo(db, env, url, force = false) {
         const anchor = minUnclosed && minUnclosed < maxDate ? minUnclosed : maxDate;
         const startUnix = Math.floor(new Date(`${anchor}T00:00:00Z`).getTime() / 1000) - 86400 * 6;
         let bars = null;
-        if (fuyaoKey && FUYAO_SYMBOL_MAP[symbol]) {
+        if (symbol === "CN_RZRQ.EM") {
+          bars = await fetchEastMoneyRzrqBars();
+        } else if (fuyaoKey && FUYAO_SYMBOL_MAP[symbol]) {
           try {
             bars = await fetchFuyaoBars(symbol, startUnix, fuyaoKey);
           } catch {

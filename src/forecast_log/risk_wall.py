@@ -27,10 +27,10 @@ from forecast_log.db import connect, db_path, get_series
 
 # 2015-2026 严格盘前盲测扣除双边 20bps 交易成本后的真实单笔 5d 期望收益（用于 1/4 凯利分子）
 OOS_NET20BPS_EDGE: dict[str, float] = {
-    "spy": 0.00627,   # gross +0.827% - 0.20%
-    "qqq": 0.01246,   # gross +1.446% - 0.20%
+    "spy": 0.00653,   # V6.1 gross +0.853% - 0.20%
+    "qqq": 0.01246,   # V6.1 gross +1.446% - 0.20%
     "ndx": 0.01246,
-    "ssec": 0.00872,  # gross +1.072% - 0.20%
+    "ssec": 0.00886,  # V6.1 gross +1.086% - 0.20%
 }
 
 TARGET_ANN_VOL: dict[str, float] = {

@@ -58,6 +58,7 @@ CHINA_SYMBOLS = (
     "ASHR",
     "FXI",
     "CNY=X",
+    "CN_RZRQ.EM",
 )
 
 

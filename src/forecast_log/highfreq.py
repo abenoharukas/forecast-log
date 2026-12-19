@@ -22,7 +22,6 @@ import numpy as np
 
 from forecast_log.champion import (
     _expanding_z,
-    _lexicon_day_sentiment,
     _norm_ssec_vol,
     _roll_z,
     _unpack_slot,
@@ -47,12 +46,54 @@ ALL_V5_COLS = [
     "hyg_tlt_r5", "rsp_spy_r20", "qqq_spy_r20", "uso_r20", "gold_r20",
     "fxi_r1", "fxi_r5", "ashr_r1", "cny_r20",
     "short_z20_us", "huijin_mean_z20", "huijin_trig",
-    "cpi_win", "nfp_win", "fomc_eve", "to_fomc", "fin_sent_z60", "fin_neg_z60",
+    "cpi_win", "nfp_win", "fomc_eve", "to_fomc",
     "div_growth_r20", "sh_sz_r20", "sz_vol_z20",
     "gap_ret", "gap_z", "tom_flag", "dow_mon", "dow_fri",
 ]
 
-ALL_V6_COLS = ALL_V5_COLS + ["vwap5_z", "vwap20_z", "vol_wick_diff", "range_comp5"]
+ALL_V6_COLS = ALL_V5_COLS + ["vwap5_z", "vwap20_z", "vol_wick_diff", "range_comp5", "rz_chg5_z", "rz_chg20_z"]
+
+
+def compute_ssec_rzrq_features(
+    eval_dates: list[str] | np.ndarray,
+    rz_dates: list[str],
+    rz_bal: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Strictly `T-2` morning-disclosed A-share margin deleveraging Z-scores (`rz_chg5_z`, `rz_chg20_z`).
+    For session `T` (`next_open` mapped to `9999-12-31`), uses `bisect_left(rz_dates, T) - 2` so that
+    exchange T-1 margin totals published close to 09:00 on T never risk pre-open lookahead.
+    """
+    n_ev = len(eval_dates)
+    out5 = np.zeros(n_ev, dtype=np.float64)
+    out20 = np.zeros(n_ev, dtype=np.float64)
+    n_r = len(rz_dates)
+    if n_r < 35:
+        return out5, out20
+
+    chg5 = np.full(n_r, np.nan, dtype=np.float64)
+    chg20 = np.full(n_r, np.nan, dtype=np.float64)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ok5 = (rz_bal[5:] > 0) & (rz_bal[:-5] > 0) & np.isfinite(rz_bal[5:]) & np.isfinite(rz_bal[:-5])
+        s5_tmp = np.full(n_r - 5, np.nan)
+        s5_tmp[ok5] = np.log(rz_bal[5:][ok5] / rz_bal[:-5][ok5])
+        chg5[5:] = s5_tmp
+
+        ok20 = (rz_bal[20:] > 0) & (rz_bal[:-20] > 0) & np.isfinite(rz_bal[20:]) & np.isfinite(rz_bal[:-20])
+        s20_tmp = np.full(n_r - 20, np.nan)
+        s20_tmp[ok20] = np.log(rz_bal[20:][ok20] / rz_bal[:-20][ok20])
+        chg20[20:] = s20_tmp
+
+    z5_arr = np.nan_to_num(_roll_z(chg5, 120, 30), nan=0.0)
+    z20_arr = np.nan_to_num(_roll_z(chg20, 120, 30), nan=0.0)
+
+    for i, d_raw in enumerate(eval_dates):
+        d_s = str(d_raw)
+        q_d = "9999-12-31" if d_s == "next_open" else d_s
+        ri = bisect_left(rz_dates, q_d) - 2
+        if ri >= 0:
+            out5[i] = float(z5_arr[ri])
+            out20[i] = float(z20_arr[ri])
+    return out5, out20
 
 
 def load_highfreq_weights() -> dict[str, Any] | None:
@@ -133,6 +174,8 @@ def load_highfreq_weights() -> dict[str, Any] | None:
         "cn_meta_cols": [str(x) for x in raw["cn_meta_cols"].tolist()],
         "mkt_models": mkt_models,
         "oos_lookup": oos_lookup,
+        "rzrq_dates": [str(x) for x in raw["rzrq_dates"].tolist()] if "rzrq_dates" in raw else [],
+        "rzrq_bal": raw["rzrq_bal"].astype(np.float64) if "rzrq_bal" in raw else np.zeros(0, dtype=np.float64),
     }
     return _HIGHFREQ_CACHE
 
@@ -189,11 +232,11 @@ def _stationary_prior(mkt: str, X_meta: np.ndarray, col_map: dict[str, int], rb9
             + 0.25 * np.clip(g("f3_dxy20"), -1.5, 2.0)
             + 0.40 * np.clip(g("huijin_mean_z20"), 0.0, 3.0)
             + 0.25 * np.clip(g("vol_z20"), -0.5, 2.2)
-            - 0.20 * np.clip(g("fin_neg_z60"), -1.0, 2.5)
             - 0.50 * np.clip(g("gap_z") - 0.5, 0.0, 3.0)
             - (5.5 * np.clip(g("div_growth_r20"), -0.14, 0.14) if "div_growth_r20" in col_map else 0.0)
             - (3.0 * np.clip(g("sh_sz_r20"), -0.10, 0.10) if "sh_sz_r20" in col_map else 0.0)
             + (0.20 * np.clip(g("sz_vol_z20"), -1.0, 2.2) if "sz_vol_z20" in col_map else 0.0)
+            - (0.20 * np.clip(g("rz_chg20_z"), -2.0, 2.0) if "rz_chg20_z" in col_map else 0.0)
         )
     return 1.0 / (1.0 + np.exp(-np.clip(sc, -10.0, 10.0)))
 
@@ -255,11 +298,6 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
         s_rows = conn.execute(
             "SELECT market, date, flag, sell_flag, factors_packed FROM signals ORDER BY market, date"
         ).fetchall()
-        max_cached_news = max(v3w["news_sent_map"].keys()) if v3w["news_sent_map"] else "1900-01-01"
-        new_news = conn.execute(
-            "SELECT as_of, title FROM news WHERE as_of > ? ORDER BY as_of",
-            (max_cached_news,),
-        ).fetchall()
     finally:
         conn.close()
 
@@ -302,17 +340,20 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
         elif m == "ssec":
             rb_by_mkt_date[m][dt] = bool(fl)
 
-    sent_map = dict(v3w["news_sent_map"])
-    neg_map = dict(v3w["news_neg_map"])
-    if new_news:
-        by_day: dict[str, list[str]] = {}
-        for r in new_news:
-            if r["title"]:
-                by_day.setdefault(str(r["as_of"]), []).append(str(r["title"]))
-        for d_s, titles in by_day.items():
-            s_v, n_v = _lexicon_day_sentiment(titles)
-            sent_map[d_s] = s_v
-            neg_map[d_s] = n_v
+    # Merge cached RZRQ fallback with live `CN_RZRQ.EM` bars from SQLite (100% pure numeric, 0 news table reads)
+    rz_d_cache = hw.get("rzrq_dates") if hw.get("rzrq_dates") is not None else []
+    rz_b_cache = hw.get("rzrq_bal") if hw.get("rzrq_bal") is not None else []
+    rz_merged: dict[str, float] = {
+        str(d_k): float(v_k)
+        for d_k, v_k in zip(rz_d_cache, rz_b_cache)
+        if float(v_k) > 0
+    }
+    if "CN_RZRQ.EM" in bars:
+        for d_k, c_k in zip(bars["CN_RZRQ.EM"]["dates"], bars["CN_RZRQ.EM"]["c"]):
+            if math.isfinite(c_k) and c_k > 0:
+                rz_merged[str(d_k)] = float(c_k)
+    rz_dates_sorted = sorted(rz_merged.keys())
+    rz_bal_sorted = np.array([rz_merged[k] for k in rz_dates_sorted], dtype=np.float64)
 
     all_dates = sorted(set(bars["SPY"]["dates"]).union(set(bars["000001.SS"]["dates"])))
     n_all = len(all_dates)
@@ -434,23 +475,6 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
 
     to_cpi, to_nfp, to_fomc = days_to(cal["cpi"]), days_to(cal["nfp"]), days_to(cal["fomc"])
 
-    fs = np.full(n_all, np.nan)
-    fn = np.full(n_all, np.nan)
-    for i, d_s in enumerate(all_dates):
-        if d_s in sent_map:
-            fs[i] = sent_map[d_s]
-            fn[i] = neg_map[d_s]
-    for arr in (fs, fn):
-        last, gap = 0.0, 99
-        for i in range(n_all):
-            if math.isfinite(arr[i]):
-                last, gap = arr[i], 0
-            elif gap < 3:
-                arr[i] = last
-                gap += 1
-            else:
-                arr[i] = 0.0
-
     vix_z20 = _roll_z(np.where(vix > 0, np.log(vix), np.nan), 20, 20)
     vix_term = np.log(np.where((vix > 0) & (vix3m > 0), vix / vix3m, np.nan))
     vix_short = np.log(np.where((vix9d > 0) & (vix > 0), vix9d / vix, np.nan))
@@ -528,7 +552,6 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
         ((to_cpi <= 3.0) & (comp5_pct >= 0.5)).astype(np.float64),
         ((to_nfp >= 3.0) & (to_nfp <= 7.0) & (comp5_pct >= 0.5)).astype(np.float64),
         (to_fomc <= 1.0).astype(np.float64), to_fomc,
-        _roll_z(fs, 60, 20), _roll_z(fn, 60, 20),
         div_growth_r20, sh_sz_r20, sz_vol_z20,
     ]).astype(np.float64)
 
@@ -698,9 +721,11 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
                 if np.isfinite(sig20[i - 1]) and sig20[i - 1] > 1e-8:
                     gap_z[i] = float(np.clip(gr / sig20[i - 1], -6.0, 6.0))
 
-        eval_start = max(60, n_m - tail_k)
+        eval_start = max(60, n_m - (tail_k + 3))
         eval_indices = list(range(eval_start, n_m))
         n_ev = len(eval_indices)
+        eval_date_strs = [dates[idx] for idx in eval_indices]
+        rz5_sub, rz20_sub = compute_ssec_rzrq_features(eval_date_strs, rz_dates_sorted, rz_bal_sorted)
         X_sub = np.full((n_ev, len(ALL_V6_COLS)), np.nan, dtype=np.float64)
         rb_sub = np.zeros(n_ev, dtype=bool)
         vok_sub = np.zeros(n_ev, dtype=bool)
@@ -722,6 +747,7 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
                     cross_mat[c_idx],
                     [gap_ret[idx], gap_z[idx], tom, dow_m, dow_f],
                     micro_t1[idx],
+                    [rz5_sub[k_i], rz20_sub[k_i]],
                 ])
             ref_sig_dt = b["dates"][-1] if d_s == "next_open" else d_s
             rb_sub[k_i] = rb_by_mkt_date[mkt].get(d_s, rb_by_mkt_date[mkt].get(ref_sig_dt, False))
@@ -814,7 +840,13 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
             ts = mm["live_thr_strong"]
             dg_now = float(np.nan_to_num(X_sub[k_i, idx_all["div_growth_r20"]], nan=0.0)) if "div_growth_r20" in idx_all else 0.0
             dg_ok = True if mkt in ("spy", "qqq") else (dg_now <= mm.get("live_dg_veto", 999.0))
-            is_b = 1 if (cand_sub[k_i] and dg_ok and phf >= tb) else 0
+            if mkt == "spy":
+                prev_cand = bool((k_i >= 1 and cand_sub[k_i - 1]) or (k_i >= 2 and cand_sub[k_i - 2]))
+                short_z_now = float(np.nan_to_num(X_sub[k_i, idx_all["short_z20_us"]], nan=0.0))
+                day1_ok = bool(prev_cand or short_z_now >= 0.30 or phf >= 0.5 * (tb + ts))
+            else:
+                day1_ok = True
+            is_b = 1 if (cand_sub[k_i] and dg_ok and phf >= tb and day1_ok) else 0
 
             v3_s_ok = bool(crec is not None and crec.get("p_v3", crec["p_up_5d"]) <= crec.get("thr_03", crec["thr_05"]))
             v4_sm = (srec["p_sniper_sell"] - srec["sell_q985"]) if srec is not None else -1.0

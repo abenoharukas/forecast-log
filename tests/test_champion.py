@@ -35,6 +35,11 @@ def test_champion_and_highfreq_weights_load_pure_numpy_without_ml_frameworks():
     assert hw is not None
     assert set(hw["mkt_models"].keys()) == {"spy", "qqq", "ssec"}
     assert len(hw["oos_lookup"]) > 8000
+    # V6.1 strict zero-news purity: neither US nor CN meta-features may include any news lexicon/sentiment column
+    for forbidden_news_col in ("fin_neg_z60", "fin_sent_z60"):
+        assert forbidden_news_col not in hw["us_meta_cols"]
+        assert forbidden_news_col not in hw["cn_meta_cols"]
+    assert "rz_chg5_z" in hw["cn_meta_cols"] and "rz_chg20_z" in hw["cn_meta_cols"]
     for mkt in ("spy", "qqq", "ssec"):
         mm = hw["mkt_models"][mkt]
         assert len(mm["mlps"]) == 5
@@ -54,11 +59,11 @@ def test_champion_cross_market_enrichment_and_oos_precision():
     status = champion.champion_status_payload(ROOT)
     assert status["ok"] is True
     assert status["runtime"] == "pure_numpy_stdlib"
-    assert status["model_version"] == "v6_kronos_highfreq_and_v4_sniper_numpy"
-    assert status["release"] == "v6.0"
+    assert status["model_version"] == "v6_1_zero_news_forced_flow_and_v4_sniper_numpy"
+    assert status["release"] == "v6.1"
 
     min_hf_buy_n = {"spy": 280, "qqq": 280, "ssec": 170}
-    min_hf_buy_hit = {"spy": 0.720, "qqq": 0.718, "ssec": 0.748}
+    min_hf_buy_hit = {"spy": 0.730, "qqq": 0.718, "ssec": 0.750}
 
     for mkt in ("spy", "qqq", "ssec"):
         assert mkt in status["markets"]

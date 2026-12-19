@@ -48,14 +48,18 @@ if str(ROOT / "scripts") not in sys.path:
 import ml_train_v5_highfreq as v5t
 from forecast_log.artifacts_db import load_cross_market
 from forecast_log.db import connect, db_path
+from forecast_log.highfreq import _stationary_prior as compute_v61_prior, compute_ssec_rzrq_features
 
 OUT_MODEL_PATH = ROOT / "src" / "forecast_log" / "models" / "highfreq_v6.npz"
 OUT_REPORT_PATH = ROOT / "artifacts" / "ml_champion" / "v6_kronos_report.json"
 
 V6_MICRO_COLS = ["vwap5_z", "vwap20_z", "vol_wick_diff", "range_comp5"]
-US_V6_META_COLS = list(v5t.US_META_COLS) + V6_MICRO_COLS
-CN_V6_META_COLS = list(v5t.CN_META_COLS) + V6_MICRO_COLS
-ALL_V6_COLS = list(v5t.ALL_V5_COLS) + V6_MICRO_COLS
+V6_CN_RZRQ_COLS = ["rz_chg5_z", "rz_chg20_z"]
+US_BASE_NO_NEWS_COLS = [c for c in v5t.US_META_COLS if c not in ("fin_neg_z60", "fin_sent_z60")]
+CN_BASE_NO_NEWS_COLS = [c for c in v5t.CN_META_COLS if c not in ("fin_neg_z60", "fin_sent_z60")]
+US_V6_META_COLS = US_BASE_NO_NEWS_COLS + V6_MICRO_COLS
+CN_V6_META_COLS = CN_BASE_NO_NEWS_COLS + V6_MICRO_COLS + V6_CN_RZRQ_COLS
+ALL_V6_COLS = [c for c in v5t.ALL_V5_COLS if c not in ("fin_neg_z60", "fin_sent_z60")] + V6_MICRO_COLS + V6_CN_RZRQ_COLS
 
 EQUITY_CORPUS_SYMBOLS = (
     "SPY", "QQQ", "^NDX", "^GSPC", "RSP", "HYG",
@@ -492,9 +496,21 @@ def train_and_export() -> None:
     ds = v5t.build_datasets()
     corpus, pool_dates, pool_tdates, pool_kvec, pool_edge = load_kronos_corpus()
 
+    conn_rz = connect(db_path(ROOT))
+    try:
+        rz_rows = conn_rz.execute(
+            "SELECT date, close FROM bars WHERE symbol = 'CN_RZRQ.EM' AND is_closed = 1 AND close > 0 ORDER BY date"
+        ).fetchall()
+    finally:
+        conn_rz.close()
+    rz_dates = [str(r[0]) for r in rz_rows]
+    rz_bal = np.array([float(r[1]) for r in rz_rows], dtype=np.float64)
+
     npz_payload: dict[str, np.ndarray] = {
         "us_meta_cols": np.array(US_V6_META_COLS, dtype="U24"),
         "cn_meta_cols": np.array(CN_V6_META_COLS, dtype="U24"),
+        "rzrq_dates": np.array(rz_dates, dtype="U10"),
+        "rzrq_bal": rz_bal.astype(np.float32),
     }
 
     oos_mkt_all: list[str] = []
@@ -568,11 +584,17 @@ def train_and_export() -> None:
             if cnt_y >= 200:
                 exp_base[i] = s_y / cnt_y
 
-        base_cols = v5t.US_META_COLS if mkt in ("spy", "qqq") else v5t.CN_META_COLS
+        base_cols = US_BASE_NO_NEWS_COLS if mkt in ("spy", "qqq") else CN_BASE_NO_NEWS_COLS
         X_base = d["X"][:, [d["idx"][c] for c in base_cols]]
-        X_meta = np.column_stack([X_base, micro_d])
-        col_map = {c: j for j, c in enumerate(base_cols)}
-        prior_b = v5t.compute_stationary_prior(mkt, X_base, col_map, cand_b if mkt == "spy" else rb9, d["both_us"])
+        if mkt == "ssec":
+            rz5_d, rz20_d = compute_ssec_rzrq_features(dates, rz_dates, rz_bal)
+            X_meta = np.column_stack([X_base, micro_d, rz5_d, rz20_d])
+            meta_cols_cur = CN_V6_META_COLS
+        else:
+            X_meta = np.column_stack([X_base, micro_d])
+            meta_cols_cur = US_V6_META_COLS
+        col_map = {c: j for j, c in enumerate(meta_cols_cur)}
+        prior_b = compute_v61_prior(mkt, X_meta, col_map, cand_b if mkt == "spy" else rb9, d["both_us"])
 
         valid = (dates >= "2006-08-01") & np.isfinite(y5) & np.isfinite(r5) & np.isfinite(ytp)
         oos_mask_all = dates >= "2015-01-01"
@@ -656,7 +678,7 @@ def train_and_export() -> None:
             elif mkt == "ssec":
                 v6_mod_tr = pv6_tr + 0.15 * (pb_tr - bsq_m["base_p"]) - 0.50 * (ms_tr - med_ms) - 0.25 * (hs_tr - med_hs)
                 sc_tr = 0.88 * v6_mod_tr + 0.12 * v4_pb[tr_c]
-                q_buy_fold[te] = float(np.quantile(sc_tr[rb_m], 0.12))
+                q_buy_fold[te] = float(np.quantile(sc_tr[rb_m], 0.10))
                 q_strong_fold[te] = float(np.quantile(sc_tr[rb_m], 0.55))
 
         if mkt == "spy":
@@ -674,6 +696,8 @@ def train_and_export() -> None:
         thr_buy = np.full(n, 0.60)
         thr_strong = np.full(n, 0.65)
 
+        short_z_arr = np.nan_to_num(d["X"][:, d["idx"]["short_z20_us"]], nan=0.0) if "short_z20_us" in d["idx"] else np.zeros(n)
+
         for idx in oos_indices:
             cur_d = dates[idx]
             if mkt == "spy":
@@ -684,7 +708,9 @@ def train_and_export() -> None:
                 else:
                     tb = float(np.quantile(p_hf[past], 0.38))
                     ts = float(np.quantile(p_hf[past], 0.65))
-                is_b = 1 if (cand_b[idx] and p_hf[idx] >= tb) else 0
+                prev_cand = bool((idx >= 1 and cand_b[idx - 1]) or (idx >= 2 and cand_b[idx - 2]))
+                day1_ok = bool(prev_cand or short_z_arr[idx] >= 0.30 or p_hf[idx] >= 0.5 * (tb + ts))
+                is_b = 1 if (cand_b[idx] and p_hf[idx] >= tb and day1_ok) else 0
                 is_s = 1 if (not is_b and v3_s_ok[idx] and (not tom_arr[idx]) and np.isfinite(v4_s_margin[idx]) and v4_s_margin[idx] >= -0.025) else 0
             elif mkt == "qqq":
                 tb = float(exp_base[idx] + 0.0144)
@@ -752,7 +778,7 @@ def train_and_export() -> None:
             live_dg_veto = float(np.quantile(live_dg_fin, 0.75)) if len(live_dg_fin) >= 50 else 0.06
             v6_mod_ltr = pv6_ltr + 0.15 * (pb_ltr - prod_bsq["base_p"]) - 0.50 * (ms_ltr - live_med_mstd) - 0.25 * (hs_ltr - live_med_hstd)
             sc_ltr = 0.88 * v6_mod_ltr + 0.12 * v4_pb[tr_live]
-            live_tb = float(np.quantile(sc_ltr[rb_live_m], 0.12))
+            live_tb = float(np.quantile(sc_ltr[rb_live_m], 0.10))
             live_ts = float(np.quantile(sc_ltr[rb_live_m], 0.55))
 
         pfx = f"mkt_{mkt}"
@@ -810,7 +836,7 @@ def train_and_export() -> None:
         s_2020 = summarize_slice("2020-01-01")
         report_markets[mkt] = {"2015_2026": s_2015, "2020_2026": s_2020}
         print(
-            f"[{mkt.upper()} V6.0 2015-2026 OOS] "
+            f"[{mkt.upper()} V6.1 2015-2026 OOS] "
             f"BUY n={s_2015['buy_n']} ({s_2015['buy_per_year']}/yr) "
             f"5d={s_2015['buy_hit_5d_pct']:.2f}% (vs V3 {s_2015['v3_baseline_buy_hit_5d_pct']:.2f}%) "
             f"d3/d5={s_2015['buy_hit_d3d5_pct']:.2f}% avg5d={s_2015['buy_avg_ret5_pct']:+.3f}% | "
@@ -834,8 +860,8 @@ def train_and_export() -> None:
 
     OUT_REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     report_doc = {
-        "release": "v6.0",
-        "version": "v6.0_kronos_bsq_uncertainty_meta_ensemble",
+        "release": "v6.1",
+        "version": "v6.1_zero_news_forced_flow_kronos_meta_ensemble",
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "runtime": "pure_numpy_vectorized",
         "elapsed_sec": round(time.time() - t0, 2),

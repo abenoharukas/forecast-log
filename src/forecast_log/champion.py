@@ -266,11 +266,6 @@ def _compute_all_live_tail(root: Path, weights: dict[str, Any], tail_k: int = 25
         s_rows = conn.execute(
             "SELECT market, date, flag, sell_flag, factors_packed FROM signals ORDER BY market, date"
         ).fetchall()
-        max_cached_news = max(weights["news_sent_map"].keys()) if weights["news_sent_map"] else "1900-01-01"
-        new_news = conn.execute(
-            "SELECT as_of, title FROM news WHERE as_of > ? ORDER BY as_of",
-            (max_cached_news,),
-        ).fetchall()
     finally:
         conn.close()
 
@@ -305,17 +300,10 @@ def _compute_all_live_tail(root: Path, weights: dict[str, Any], tail_k: int = 25
             int(r["factors_packed"] or 0),
         )
 
+    # 彻底切断实时推理与 `news` 表的耦合：新日期不再做单词计数拼接，避免 FinBERT -> Lexicon 尺度断层
     sent_map = dict(weights["news_sent_map"])
     neg_map = dict(weights["news_neg_map"])
-    if new_news:
-        by_day: dict[str, list[str]] = {}
-        for r in new_news:
-            if r["title"]:
-                by_day.setdefault(str(r["as_of"]), []).append(str(r["title"]))
-        for d_s, titles in by_day.items():
-            s_v, n_v = _lexicon_day_sentiment(titles)
-            sent_map[d_s] = s_v
-            neg_map[d_s] = n_v
+    max_cached_news = max(sent_map.keys()) if sent_map else "1900-01-01"
 
     all_dates = sorted(set(bars["SPY"]["dates"]).union(set(bars["000001.SS"]["dates"])))
     n_all = len(all_dates)
@@ -450,6 +438,13 @@ def _compute_all_live_tail(root: Path, weights: dict[str, Any], tail_k: int = 25
             else:
                 arr[i] = 0.0
 
+    z_fs = _roll_z(fs, 60, 20)
+    z_fn = _roll_z(fn, 60, 20)
+    for i, d_s in enumerate(all_dates):
+        if d_s > max_cached_news:
+            z_fs[i] = 0.0
+            z_fn[i] = 0.0
+
     cross_mat = np.column_stack([
         comp5, comp5_pct, f1, f2, f3, f4, f5,
         sdiff(tnx, 5), _roll_z(tnx - fvx, 252, 40),
@@ -466,7 +461,7 @@ def _compute_all_live_tail(root: Path, weights: dict[str, Any], tail_k: int = 25
         ((to_cpi <= 3.0) & (comp5_pct >= 0.5)).astype(np.float64),
         ((to_nfp >= 3.0) & (to_nfp <= 7.0) & (comp5_pct >= 0.5)).astype(np.float64),
         (to_fomc <= 1.0).astype(np.float64),
-        _roll_z(fs, 60, 20), _roll_z(fn, 60, 20),
+        z_fs, z_fn,
     ]).astype(np.float32)
 
     tab_cols = weights["tab_cols"]
@@ -642,19 +637,19 @@ def get_day_prediction(root: Path, market: str, date_str: str) -> dict[str, Any]
 
 OOS_BENCHMARKS: dict[str, dict[str, Any]] = {
     "ssec": {
-        "auc_2015": 0.5502,
-        "auc_2020": 0.5647,
-        "brier_2015": 0.2460,
-        "buy_hit_2015": 0.7500,
+        "auc_2015": 0.5518,
+        "auc_2020": 0.5662,
+        "brier_2015": 0.2457,
+        "buy_hit_2015": 0.7514,
         "sell_hit_2015": 0.7037,
-        "hf_buy_n": 172,
-        "hf_buy_hit_5d": 0.7500,
-        "hf_buy_hit_d3d5": 0.8372,
-        "hf_buy_avg_ret5_pct": 1.072,
+        "hf_buy_n": 173,
+        "hf_buy_hit_5d": 0.7514,
+        "hf_buy_hit_d3d5": 0.8382,
+        "hf_buy_avg_ret5_pct": 1.086,
         "hf_sell_n": 27,
         "hf_sell_hit_5d": 0.7037,
-        "hf_combined_n": 199,
-        "hf_combined_hit_5d": 0.7437,
+        "hf_combined_n": 200,
+        "hf_combined_hit_5d": 0.7450,
         "sniper_buy_n": 35,
         "sniper_buy_hit_5d": 0.7143,
         "sniper_buy_hit_d3d5": 0.8286,
@@ -689,19 +684,19 @@ OOS_BENCHMARKS: dict[str, dict[str, Any]] = {
         "sniper_sell_hit_d3d5": 0.7917,
     },
     "spy": {
-        "auc_2015": 0.5389,
-        "auc_2020": 0.5554,
-        "brier_2015": 0.2396,
-        "buy_hit_2015": 0.7290,
+        "auc_2015": 0.5405,
+        "auc_2020": 0.5572,
+        "brier_2015": 0.2393,
+        "buy_hit_2015": 0.7329,
         "sell_hit_2015": 0.7143,
-        "hf_buy_n": 310,
-        "hf_buy_hit_5d": 0.7290,
-        "hf_buy_hit_d3d5": 0.8129,
-        "hf_buy_avg_ret5_pct": 0.827,
+        "hf_buy_n": 307,
+        "hf_buy_hit_5d": 0.7329,
+        "hf_buy_hit_d3d5": 0.8176,
+        "hf_buy_avg_ret5_pct": 0.853,
         "hf_sell_n": 28,
         "hf_sell_hit_5d": 0.7143,
-        "hf_combined_n": 338,
-        "hf_combined_hit_5d": 0.7278,
+        "hf_combined_n": 335,
+        "hf_combined_hit_5d": 0.7313,
         "sniper_buy_n": 38,
         "sniper_buy_hit_5d": 0.8158,
         "sniper_buy_hit_d3d5": 0.9211,
@@ -885,9 +880,9 @@ def enrich_cross_doc(
         }
 
     return {
-        "model_version": "v6_kronos_highfreq_and_v4_sniper_numpy",
-        "release": "v6.0",
-        "architecture": "V6.0 Kronos-Inspired HighFreq Meta-Ensemble (Hierarchical BSQ Candlestick Tokenizer + VWAP Microstructure + Penalized LR + Packed HistGBDT + 5-Path SiLU MLP + Uncertainty LCB) + V4 Sniper + V3 FiLMNet (Pure-NumPy)",
+        "model_version": "v6_1_zero_news_forced_flow_and_v4_sniper_numpy",
+        "release": "v6.1",
+        "architecture": "V6.1 Zero-News Forced-Flow & Kronos Meta-Ensemble (Hierarchical BSQ Candlestick Tokenizer + VWAP Microstructure + T-2 RZRQ Margin Deleveraging + Day-1 Short-Crowding Gate + Uncertainty LCB) + V4 Sniper + V3 FiLMNet (Pure-NumPy)",
         "p_up_5d": p5_list,
         "p_up_3d": p3_list,
         "p_tp_5d": p_tp_list,
@@ -1031,8 +1026,8 @@ def champion_status_payload(root: Path) -> dict[str, Any]:
             }
     return {
         "ok": True,
-        "model_version": "v6_kronos_highfreq_and_v4_sniper_numpy",
-        "release": "v6.0",
+        "model_version": "v6_1_zero_news_forced_flow_and_v4_sniper_numpy",
+        "release": "v6.1",
         "runtime": "pure_numpy_stdlib",
         "weights_path": str(MODEL_REL_PATH.relative_to(root)) if MODEL_REL_PATH.is_relative_to(root) else str(MODEL_REL_PATH),
         "markets": markets_out,

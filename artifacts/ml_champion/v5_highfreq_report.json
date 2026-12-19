@@ -1,5 +1,6 @@
 {
-  "version": "v5_highfreq_two_stage_meta_super_ensemble",
+  "release": "v5.1",
+  "version": "v5.1_highfreq_two_stage_meta_super_ensemble",
   "generated_at": "2026-12-19T09:17:07Z",
   "runtime": "pure_numpy_vectorized",
   "elapsed_sec": 9.22,

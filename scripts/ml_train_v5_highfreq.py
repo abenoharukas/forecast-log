@@ -1319,7 +1319,8 @@ def train_and_export() -> None:
 
     OUT_REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     report_doc = {
-        "version": "v5_highfreq_two_stage_meta_super_ensemble",
+        "release": "v5.1",
+        "version": "v5.1_highfreq_two_stage_meta_super_ensemble",
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "runtime": "pure_numpy_vectorized",
         "elapsed_sec": round(time.time() - t0, 2),

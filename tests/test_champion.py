@@ -1,4 +1,4 @@
-"""End-to-end tests for pure-NumPy V5 High-Frequency + V4 Sniper + V3 Champion loading, OOS integrity, and API wiring."""
+"""End-to-end tests for pure-NumPy V6.0 Kronos High-Frequency + V4 Sniper + V3 Champion loading, OOS integrity, and API wiring."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -37,7 +37,9 @@ def test_champion_and_highfreq_weights_load_pure_numpy_without_ml_frameworks():
     assert len(hw["oos_lookup"]) > 8000
     for mkt in ("spy", "qqq", "ssec"):
         mm = hw["mkt_models"][mkt]
-        assert len(mm["mlps"]) >= 1
+        assert len(mm["mlps"]) == 5
+        assert mm["bsq"] is not None
+        assert mm["bsq"]["proj"].ndim == 2 and mm["bsq"]["table"].ndim == 1
         assert mm["gb"]["split_col"].ndim == 2 and mm["gb"]["split_col"].shape[1] == 3 and mm["gb"]["split_col"].shape[0] >= 60
 
     # Verify heavy GPU training libraries are NOT imported at runtime
@@ -52,10 +54,11 @@ def test_champion_cross_market_enrichment_and_oos_precision():
     status = champion.champion_status_payload(ROOT)
     assert status["ok"] is True
     assert status["runtime"] == "pure_numpy_stdlib"
-    assert status["model_version"] == "v5_highfreq_and_v4_sniper_numpy"
+    assert status["model_version"] == "v6_kronos_highfreq_and_v4_sniper_numpy"
+    assert status["release"] == "v6.0"
 
     min_hf_buy_n = {"spy": 280, "qqq": 280, "ssec": 170}
-    min_hf_buy_hit = {"spy": 0.705, "qqq": 0.710, "ssec": 0.740}
+    min_hf_buy_hit = {"spy": 0.720, "qqq": 0.718, "ssec": 0.748}
 
     for mkt in ("spy", "qqq", "ssec"):
         assert mkt in status["markets"]
@@ -104,11 +107,11 @@ def test_champion_cross_market_enrichment_and_oos_precision():
         assert len(oos_buy_outcomes) >= min_hf_buy_n[mkt], f"{mkt} HF buy count {len(oos_buy_outcomes)} too low"
         oos_hit = sum(oos_buy_outcomes) / len(oos_buy_outcomes)
         assert oos_hit >= min_hf_buy_hit[mkt], f"{mkt} HF OOS 5d hit rate {oos_hit:.4f} below {min_hf_buy_hit[mkt]}"
-        assert sum(oos_buy_d3d5) / len(oos_buy_d3d5) >= 0.79, f"{mkt} HF OOS d3/d5 hit below 0.79"
+        assert sum(oos_buy_d3d5) / len(oos_buy_d3d5) >= 0.81, f"{mkt} HF OOS d3/d5 hit below 0.81"
 
         comb_n = len(oos_buy_outcomes) + len(oos_sell_outcomes)
         comb_hit = (sum(oos_buy_outcomes) + sum(oos_sell_outcomes)) / comb_n
-        assert comb_hit >= 0.705, f"{mkt} HF combined Buy+Sell 5d hit {comb_hit:.4f} below 0.705"
+        assert comb_hit >= 0.715, f"{mkt} HF combined Buy+Sell 5d hit {comb_hit:.4f} below 0.715"
 
         # Verify V4 Ultra-Low-Frequency Sniper OOS precision & d3/d5 take-profit win rate remain untouched
         sw = sniper.load_sniper_weights()

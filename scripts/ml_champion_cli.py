@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect V5 High-Frequency + V4 Sniper pure-NumPy ensemble benchmarks and live pre-open signals."""
+"""Inspect V6.0 Kronos High-Frequency + V4 Sniper pure-NumPy ensemble benchmarks and live pre-open signals."""
 from __future__ import annotations
 
 import argparse
@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-V5_REPORT_PATH = ROOT / "artifacts" / "ml_champion" / "v5_highfreq_report.json"
+V6_REPORT_PATH = ROOT / "artifacts" / "ml_champion" / "v6_kronos_report.json"
 
 
 def main() -> None:
@@ -30,8 +30,8 @@ def main() -> None:
         "ssec": "A-Share Shanghai Composite (000001.SS)",
     }
 
-    if V5_REPORT_PATH.is_file():
-        v5 = json.loads(V5_REPORT_PATH.read_text(encoding="utf-8"))
+    if V6_REPORT_PATH.is_file():
+        v5 = json.loads(V6_REPORT_PATH.read_text(encoding="utf-8"))
         print(f"=== {v5['version']} ({v5['generated_at']}) ===")
         print(f"Validation: {v5['validation_protocol']}\n")
         for m in mkts:
@@ -39,12 +39,12 @@ def main() -> None:
             oos_m = live_doc.get("markets", {}).get(m, {}).get("oos_metrics", {})
             print(f"[{labels[m]} — {args.period.replace('_', '-')} OOS (n={st['n_days']}, Base 5d↑={st['base_up_5d_pct']:.2f}%)]")
             print(
-                f"  High-Frequency V5.1 BUY : n={st['buy_n']} ({st['buy_per_year']:.1f}/yr) | "
+                f"  High-Frequency V6.0 BUY : n={st['buy_n']} ({st['buy_per_year']:.1f}/yr) | "
                 f"5d Hit {st['buy_hit_5d_pct']:.2f}% | d3/d5 Hit {st['buy_hit_d3d5_pct']:.2f}% | "
                 f"Avg 5d {st['buy_avg_ret5_pct']:+.3f}%  (vs V3 {st['v3_baseline_buy_hit_5d_pct']:.2f}%)"
             )
             print(
-                f"  High-Frequency V5.1 SELL: n={st['sell_n']} | "
+                f"  High-Frequency V6.0 SELL: n={st['sell_n']} | "
                 f"5d Hit {st['sell_hit_5d_pct']:.2f}% | d3/d5 Hit {st['sell_hit_d3d5_pct']:.2f}% | "
                 f"Avg 5d Short {st['sell_avg_short_ret5_pct']:+.3f}%"
             )

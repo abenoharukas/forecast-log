@@ -1,8 +1,9 @@
-"""Pure-NumPy runtime loader & live inference engine for the V5 High-Frequency Two-Stage Meta-Ensemble.
+"""Pure-NumPy runtime loader & live inference engine for the V6.0 Kronos-Inspired High-Frequency Meta-Ensemble.
 
 Zero PyTorch / LightGBM / XGBoost / Pandas dependencies at runtime:
-  - Evaluates the V5 Two-Stage Meta-Ensemble (L2 Penalized Logistic + Packed Depth-2 Histogram GBDT
-    + Bagged Asymmetric Multi-Task SiLU MLP + Stationary Domain Meta-Prior) fused causally with
+  - Evaluates the V6.0 Kronos-Inspired Two-Stage Meta-Ensemble (Hierarchical BSQ Candlestick Tokenizer
+    + VWAP/Turnover Microstructure + L2 Penalized Logistic + Packed Depth-2 Histogram GBDT
+    + 5-Path Bagged Asymmetric Multi-Task SiLU MLP + Multi-Path Uncertainty LCB) fused causally with
     V4 Sniper and V3 Champion probabilities.
   - Serves strictly out-of-sample Purged Walk-Forward predictions and Buy/Sell flags on 2015-2026
     historical sessions (`source="oos_walk_forward"`), while running live pure-NumPy inference on
@@ -30,7 +31,7 @@ from forecast_log.champion import (
 from forecast_log.db import connect, db_path
 from forecast_log.sniper import _calc_rsi, get_sniper_live_map, load_sniper_weights
 
-HIGHFREQ_REL_PATH = Path(__file__).resolve().parent / "models" / "highfreq_v5.npz"
+HIGHFREQ_REL_PATH = Path(__file__).resolve().parent / "models" / "highfreq_v6.npz"
 
 _HIGHFREQ_CACHE: dict[str, Any] | None = None
 _HIGHFREQ_LIVE_CACHE: dict[tuple[str, str], dict[str, dict[str, dict[str, Any]]]] = {}
@@ -50,6 +51,8 @@ ALL_V5_COLS = [
     "div_growth_r20", "sh_sz_r20", "sz_vol_z20",
     "gap_ret", "gap_z", "tom_flag", "dow_mon", "dow_fri",
 ]
+
+ALL_V6_COLS = ALL_V5_COLS + ["vwap5_z", "vwap20_z", "vol_wick_diff", "range_comp5"]
 
 
 def load_highfreq_weights() -> dict[str, Any] | None:
@@ -95,6 +98,13 @@ def load_highfreq_weights() -> dict[str, Any] | None:
             })
             mi += 1
         lthr = raw[f"{pfx}.live_thr"]
+        bsq_dict = None
+        if f"{pfx}.bsq.mean" in raw:
+            bsq_dict = {
+                "mean": raw[f"{pfx}.bsq.mean"],
+                "proj": raw[f"{pfx}.bsq.proj"],
+                "table": raw[f"{pfx}.bsq.table"],
+            }
         mkt_models[mkt] = {
             "med": raw[f"{pfx}.med"],
             "center": raw[f"{pfx}.center"],
@@ -108,10 +118,14 @@ def load_highfreq_weights() -> dict[str, Any] | None:
                 "leaf_val": raw[f"{pfx}.gb.leaf_val"],
             },
             "mlps": mlps,
+            "bsq": bsq_dict,
             "live_thr_buy": float(lthr[0]),
             "live_thr_strong": float(lthr[1]),
             "live_exp_base": float(lthr[2]),
             "live_dg_veto": float(lthr[3]) if len(lthr) >= 4 else 999.0,
+            "live_bsq_base": float(lthr[4]) if len(lthr) >= 5 else 0.55,
+            "live_med_mstd": float(lthr[5]) if len(lthr) >= 6 else 0.02,
+            "live_med_hstd": float(lthr[6]) if len(lthr) >= 7 else 0.04,
         }
 
     _HIGHFREQ_CACHE = {
@@ -184,7 +198,19 @@ def _stationary_prior(mkt: str, X_meta: np.ndarray, col_map: dict[str, int], rb9
     return 1.0 / (1.0 + np.exp(-np.clip(sc, -10.0, 10.0)))
 
 
-def _eval_v5_model(mkt: str, X_meta_raw: np.ndarray, prior_b: np.ndarray, mm: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
+def _eval_bsq_tokens(K: np.ndarray, bsq: dict[str, np.ndarray] | None, fallback_p: float) -> np.ndarray:
+    if bsq is None:
+        return np.full(K.shape[0], fallback_p, dtype=np.float64)
+    Kc = K - bsq["mean"]
+    Ks = Kc / np.maximum(np.linalg.norm(Kc, axis=1, keepdims=True), 1e-6)
+    bits = (Ks @ bsq["proj"] >= 0.0).astype(np.int32)
+    tok = np.zeros(K.shape[0], dtype=np.int32)
+    for b in range(bits.shape[1]):
+        tok |= bits[:, b] << b
+    return bsq["table"][tok].astype(np.float64)
+
+
+def _eval_v5_model(mkt: str, X_meta_raw: np.ndarray, prior_b: np.ndarray, mm: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     X_imp = np.where(np.isfinite(X_meta_raw), X_meta_raw, mm["med"])
     Xn = np.clip((X_imp - mm["center"]) / mm["scale"], -5.0, 5.0).astype(np.float64)
     p_lr = 1.0 / (1.0 + np.exp(-np.clip(Xn @ mm["w_lr"] + mm["b_lr"], -12.0, 12.0)))
@@ -199,11 +225,13 @@ def _eval_v5_model(mkt: str, X_meta_raw: np.ndarray, prior_b: np.ndarray, mm: di
         p = 1.0 / (1.0 + np.exp(-np.clip(out, -12.0, 12.0)))
         mlp_p5.append(p[:, 0])
         mlp_ptp.append(p[:, 1])
-    p_mlp = np.mean(mlp_p5, axis=0)
+    p5_mat = np.stack(mlp_p5, axis=0)
+    p_mlp = np.mean(p5_mat, axis=0)
+    mlp_std = np.std(p5_mat, axis=0)
     p_tp = np.mean(mlp_ptp, axis=0)
     p_ml = 0.35 * p_lr + 0.35 * p_gb + 0.30 * p_mlp
     w_ml = 0.40 if mkt == "ssec" else 0.30
-    return w_ml * p_ml + (1.0 - w_ml) * prior_b, p_tp
+    return w_ml * p_ml + (1.0 - w_ml) * prior_b, p_tp, mlp_std
 
 
 def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25) -> dict[str, dict[str, dict[str, Any]]]:
@@ -260,6 +288,7 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
 
     sig_by_mkt: dict[str, dict[str, tuple[int, int, int]]] = {}
     rb_by_mkt_date: dict[str, dict[str, bool]] = {"spy": {}, "qqq": {}, "ssec": {}}
+    vok_by_mkt_date: dict[str, dict[str, bool]] = {"spy": {}, "qqq": {}}
     for r in s_rows:
         m = str(r["market"])
         dt = str(r["date"])
@@ -267,7 +296,9 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
         sig_by_mkt.setdefault(m, {})[dt] = (fl, sfl, fp)
         if m in ("spy", "qqq"):
             sl = [_unpack_slot(fp, s) for s in range(9)]
-            rb_by_mkt_date[m][dt] = bool(((sl[0] > 0) or (sl[1] > 0) or (sl[2] > 0)) and sl[3] == 0 and sl[4] == 0 and sl[5] == 0 and sl[7] == 0 and sl[8] == 0)
+            v_ok = bool(sl[3] == 0 and sl[4] == 0 and sl[5] == 0 and sl[7] == 0 and sl[8] == 0)
+            vok_by_mkt_date[m][dt] = v_ok
+            rb_by_mkt_date[m][dt] = bool(((sl[0] > 0) or (sl[1] > 0) or (sl[2] > 0)) and v_ok)
         elif m == "ssec":
             rb_by_mkt_date[m][dt] = bool(fl)
 
@@ -501,7 +532,7 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
         div_growth_r20, sh_sz_r20, sz_vol_z20,
     ]).astype(np.float64)
 
-    idx_all = {c: i for i, c in enumerate(ALL_V5_COLS)}
+    idx_all = {c: i for i, c in enumerate(ALL_V6_COLS)}
     out_by_mkt: dict[str, dict[str, dict[str, Any]]] = {}
 
     for mkt, sym in (("spy", "SPY"), ("qqq", "QQQ"), ("ssec", "000001.SS")):
@@ -600,6 +631,51 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
         euphoria_weak_vol = np.maximum(0.0, np.nan_to_num(s5, nan=0.0)) * np.maximum(0.0, 0.8 - np.nan_to_num(vol_z20, nan=0.0))
         quiet_pullback = np.maximum(0.0, -np.nan_to_num(s5, nan=0.0)) * np.maximum(0.0, -np.nan_to_num(vol_z20, nan=0.0))
 
+        # Kronos V6 VWAP center-of-gravity & candlestick anatomy arrays on closed bars
+        with np.errstate(divide="ignore", invalid="ignore"):
+            log_o = np.where(o > 0, np.log(o), log_c)
+            log_h = np.where(h > 0, np.log(h), log_c)
+            log_l = np.where(l > 0, np.log(l), log_c)
+            tp = np.where(np.isfinite(h) & np.isfinite(l) & np.isfinite(c), (h + l + 2.0 * c) / 4.0, c)
+            amt = np.where((tp > 0) & (v > 0), tp * v, np.nan)
+            log_amt = np.where(amt > 0, np.log(amt), np.where(v > 0, np.log(v), np.nan))
+            body_bar = np.where(valid_hl, (c - o) / rng_hl, 0.0)
+        amt_z20 = np.nan_to_num(_roll_z(log_amt, 20, 12), nan=0.0)
+        rng_z20_k = np.nan_to_num(_roll_z(intraday_rng, 20, 12), nan=0.0)
+        vol_z20_k = np.nan_to_num(_roll_z(np.where(v > 0, np.log(v), np.nan), 20, 15), nan=0.0)
+        vol_wick_diff = np.clip((lower_wick - upper_wick) * np.clip(vol_z20_k + 1.0, 0.25, 3.0), -5.0, 5.0)
+        ret_z_k = np.where(sig20 > 1e-8, np.clip(ret1 / sig20, -5.0, 5.0), 0.0)
+
+        vwap5_z = np.zeros(n_m, dtype=np.float64)
+        vwap20_z = np.zeros(n_m, dtype=np.float64)
+        range_comp5 = np.zeros(n_m, dtype=np.float64)
+        for i in range(19, n_b):
+            s20_i = sig20[i]
+            if not (np.isfinite(s20_i) and s20_i > 1e-8 and np.isfinite(c[i]) and c[i] > 0):
+                continue
+            v5_w = v[i - 4 : i + 1]
+            tp5_w = tp[i - 4 : i + 1]
+            if np.all(np.isfinite(v5_w)) and np.sum(v5_w) > 0 and np.all(np.isfinite(tp5_w)):
+                vw5 = float(np.sum(tp5_w * v5_w) / np.sum(v5_w))
+                if vw5 > 0:
+                    vwap5_z[i] = float(np.clip(math.log(c[i] / vw5) / (math.sqrt(3.0) * s20_i), -5.0, 5.0))
+            v20_w = v[i - 19 : i + 1]
+            tp20_w = tp[i - 19 : i + 1]
+            if np.all(np.isfinite(v20_w)) and np.sum(v20_w) > 0 and np.all(np.isfinite(tp20_w)):
+                vw20 = float(np.sum(tp20_w * v20_w) / np.sum(v20_w))
+                if vw20 > 0:
+                    vwap20_z[i] = float(np.clip(math.log(c[i] / vw20) / (math.sqrt(10.0) * s20_i), -5.0, 5.0))
+            r5_w = intraday_rng[i - 4 : i + 1]
+            r20_w = intraday_rng[i - 19 : i + 1]
+            if np.all(np.isfinite(r5_w)) and np.all(np.isfinite(r20_w)) and np.mean(r20_w) > 1e-8:
+                range_comp5[i] = float(np.clip(math.log(float(np.mean(r5_w)) / float(np.mean(r20_w))), -3.0, 3.0))
+
+        micro_raw = np.column_stack([vwap5_z, vwap20_z, vol_wick_diff, range_comp5])
+        micro_t1 = np.zeros_like(micro_raw)
+        micro_t1[1 : n_b + 1] = np.nan_to_num(micro_raw[:n_b], nan=0.0)
+        for i in range(n_b + 1, n_m):
+            micro_t1[i] = np.nan_to_num(micro_raw[n_b - 1], nan=0.0)
+
         tgt_raw = np.column_stack([
             np.where(sig20 > 1e-8, ret1 / sig20, np.nan),
             s2, s3, s5, s10, s20, r60, vol_z20,
@@ -624,9 +700,12 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
 
         eval_start = max(60, n_m - tail_k)
         eval_indices = list(range(eval_start, n_m))
-        X_sub = np.full((len(eval_indices), len(ALL_V5_COLS)), np.nan, dtype=np.float64)
-        rb_sub = np.zeros(len(eval_indices), dtype=bool)
-        both_sub = np.zeros(len(eval_indices), dtype=bool)
+        n_ev = len(eval_indices)
+        X_sub = np.full((n_ev, len(ALL_V6_COLS)), np.nan, dtype=np.float64)
+        rb_sub = np.zeros(n_ev, dtype=bool)
+        vok_sub = np.zeros(n_ev, dtype=bool)
+        both_sub = np.zeros(n_ev, dtype=bool)
+        K_bsq_sub = np.zeros((n_ev, 26 if mkt in ("spy", "qqq") else 22), dtype=np.float64)
 
         last_dt_obj = date.fromisoformat(b["dates"][-1])
         for k_i, idx in enumerate(eval_indices):
@@ -638,18 +717,74 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
             dow_m = 1.0 if dt_obj.weekday() == 0 else 0.0
             dow_f = 1.0 if dt_obj.weekday() == 4 else 0.0
             if c_idx >= 0:
-                X_sub[k_i] = np.concatenate([tgt_t1[idx], cross_mat[c_idx], [gap_ret[idx], gap_z[idx], tom, dow_m, dow_f]])
+                X_sub[k_i] = np.concatenate([
+                    tgt_t1[idx],
+                    cross_mat[c_idx],
+                    [gap_ret[idx], gap_z[idx], tom, dow_m, dow_f],
+                    micro_t1[idx],
+                ])
             ref_sig_dt = b["dates"][-1] if d_s == "next_open" else d_s
             rb_sub[k_i] = rb_by_mkt_date[mkt].get(d_s, rb_by_mkt_date[mkt].get(ref_sig_dt, False))
             if mkt in ("spy", "qqq"):
+                vok_sub[k_i] = vok_by_mkt_date[mkt].get(d_s, vok_by_mkt_date[mkt].get(ref_sig_dt, False))
                 both_sub[k_i] = bool(rb_by_mkt_date["spy"].get(ref_sig_dt, False) and rb_by_mkt_date["qqq"].get(ref_sig_dt, False))
+
+            # Build BSQ candlestick input strictly from closed bars `< end_closed` + `Open[idx]` gap
+            end_closed = min(idx, n_b)
+            gz_bsq = float(np.clip(gap_z[idx], -5.0, 5.0)) if idx < n_b else 0.0
+            if end_closed >= 21:
+                if mkt in ("spy", "qqq"):
+                    w_o = log_o[end_closed - 5 : end_closed]
+                    w_h = log_h[end_closed - 5 : end_closed]
+                    w_l = log_l[end_closed - 5 : end_closed]
+                    w_c = log_c[end_closed - 5 : end_closed]
+                    if np.all(np.isfinite(w_c)) and np.all(np.isfinite(w_h)) and np.all(np.isfinite(w_l)):
+                        p_stack = np.concatenate([w_o, w_h, w_l, w_c])
+                        p_mean = float(np.mean(p_stack))
+                        s_prev = float(sig20[end_closed - 1]) if np.isfinite(sig20[end_closed - 1]) else 1e-3
+                        p_std = max(float(np.std(p_stack)), s_prev, 1e-4)
+                        w_a20 = log_amt[end_closed - 20 : end_closed]
+                        w_a5 = log_amt[end_closed - 5 : end_closed]
+                        if np.all(np.isfinite(w_a5)) and np.sum(np.isfinite(w_a20)) >= 10:
+                            na = np.clip((w_a5 - float(np.nanmean(w_a20))) / max(float(np.nanstd(w_a20)), 1e-3), -5.0, 5.0)
+                        else:
+                            na = np.zeros(5, dtype=np.float64)
+                        K_bsq_sub[k_i] = np.concatenate([
+                            np.clip((w_o - p_mean) / p_std, -5.0, 5.0),
+                            np.clip((w_h - p_mean) / p_std, -5.0, 5.0),
+                            np.clip((w_l - p_mean) / p_std, -5.0, 5.0),
+                            np.clip((w_c - p_mean) / p_std, -5.0, 5.0),
+                            na,
+                            [gz_bsq],
+                        ])
+                else:
+                    s_prev = float(sig20[end_closed - 1]) if np.isfinite(sig20[end_closed - 1]) else 0.0
+                    if s_prev > 1e-8 and np.all(np.isfinite(log_c[end_closed - 5 : end_closed])):
+                        s5_z = float(np.clip((log_c[end_closed - 1] - log_c[end_closed - 6]) / (math.sqrt(5.0) * s_prev), -5.0, 5.0)) if np.isfinite(log_c[end_closed - 6]) else 0.0
+                        K_bsq_sub[k_i] = np.concatenate([
+                            np.nan_to_num(ret_z_k[end_closed - 3 : end_closed], nan=0.0),
+                            body_bar[end_closed - 3 : end_closed] * 2.0,
+                            clv[end_closed - 3 : end_closed] * 1.5,
+                            (lower_wick[end_closed - 3 : end_closed] - upper_wick[end_closed - 3 : end_closed]) * 2.5,
+                            np.clip(rng_z20_k[end_closed - 3 : end_closed], -4.0, 4.0),
+                            np.clip(amt_z20[end_closed - 3 : end_closed], -4.0, 4.0),
+                            [s5_z, vwap5_z[end_closed - 1], range_comp5[end_closed - 1], gz_bsq],
+                        ])
+
+        if mkt in ("spy", "qqq"):
+            rsi2_sub = np.nan_to_num(X_sub[:, idx_all["rsi2"]], nan=0.0)
+            s5_sub = np.nan_to_num(X_sub[:, idx_all["s5"]], nan=0.0)
+            cand_sub = rb_sub | (vok_sub & ((rsi2_sub <= -0.85) | (s5_sub <= -1.40)))
+        else:
+            cand_sub = rb_sub
 
         cols = hw["us_meta_cols"] if mkt in ("spy", "qqq") else hw["cn_meta_cols"]
         X_meta = X_sub[:, [idx_all[col] for col in cols]]
         col_map = {col: j for j, col in enumerate(cols)}
-        prior_b = _stationary_prior(mkt, X_meta, col_map, rb_sub, both_sub if mkt in ("spy", "qqq") else None)
+        prior_b = _stationary_prior(mkt, X_meta, col_map, cand_sub if mkt == "spy" else rb_sub, both_sub if mkt in ("spy", "qqq") else None)
         mm = hw["mkt_models"][mkt]
-        pv5_arr, ptp_arr = _eval_v5_model(mkt, X_meta, prior_b, mm)
+        pv6_arr, ptp_arr, mstd_arr = _eval_v5_model(mkt, X_meta, prior_b, mm)
+        pbsq_arr = _eval_bsq_tokens(K_bsq_sub, mm.get("bsq"), mm.get("live_bsq_base", 0.55))
 
         mkt_map: dict[str, dict[str, Any]] = {}
         for k_i, idx in enumerate(eval_indices):
@@ -658,20 +793,28 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
             srec = sw["oos_lookup"].get((mkt, d_s)) or v4_live.get(mkt, {}).get(d_s)
             v4_pb = srec["p_sniper_buy"] if srec is not None else 0.57
             v3_p5 = crec["p_up_5d"] if crec is not None else 0.59
-            pv5 = float(pv5_arr[k_i])
+            pv6 = float(pv6_arr[k_i])
+            pbsq = float(pbsq_arr[k_i])
+            mstd = float(mstd_arr[k_i])
+            bsq_edge = pbsq - mm.get("live_bsq_base", 0.55)
+            mstd_cent = mstd - mm.get("live_med_mstd", 0.02)
 
             if mkt == "spy":
-                phf = 0.35 * pv5 + 0.40 * v4_pb + 0.25 * v3_p5
+                p_core = 0.80 * pv6 + 0.20 * pbsq
+                sub_s = float(np.std([pv6, pbsq, v4_pb, v3_p5])) + 0.50 * mstd
+                phf = 0.35 * p_core + 0.40 * v4_pb + 0.25 * v3_p5 - 0.25 * sub_s
             elif mkt == "qqq":
-                phf = 0.65 * v4_pb + 0.35 * v3_p5
+                phf = 0.65 * v4_pb + 0.35 * v3_p5 + 0.04 * bsq_edge - 0.01 * mstd_cent
             else:
-                phf = pv5
+                hstd_cent = float(np.std([pv6, v4_pb, v3_p5])) - mm.get("live_med_hstd", 0.04)
+                v6_mod = pv6 + 0.15 * bsq_edge - 0.50 * mstd_cent - 0.25 * hstd_cent
+                phf = 0.88 * v6_mod + 0.12 * v4_pb
 
             tb = mm["live_thr_buy"]
             ts = mm["live_thr_strong"]
             dg_now = float(np.nan_to_num(X_sub[k_i, idx_all["div_growth_r20"]], nan=0.0)) if "div_growth_r20" in idx_all else 0.0
             dg_ok = True if mkt in ("spy", "qqq") else (dg_now <= mm.get("live_dg_veto", 999.0))
-            is_b = 1 if (rb_sub[k_i] and dg_ok and phf >= tb) else 0
+            is_b = 1 if (cand_sub[k_i] and dg_ok and phf >= tb) else 0
 
             v3_s_ok = bool(crec is not None and crec.get("p_v3", crec["p_up_5d"]) <= crec.get("thr_03", crec["thr_05"]))
             v4_sm = (srec["p_sniper_sell"] - srec["sell_q985"]) if srec is not None else -1.0
@@ -688,13 +831,13 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
             ptp_blend = 0.55 * float(ptp_arr[k_i]) + 0.45 * (srec["p_tp_5d"] if srec is not None else float(ptp_arr[k_i]))
             mkt_map[d_s] = {
                 "p_hf": float(phf),
-                "p_v5": pv5,
+                "p_v5": pv6,
                 "p_tp_hf": ptp_blend,
                 "thr_buy": tb,
                 "thr_strong": ts,
                 "buy_flag": is_b,
                 "sell_flag": is_s,
-                "source": "live_numpy_highfreq_v5",
+                "source": "live_numpy_highfreq_v6",
             }
         out_by_mkt[mkt] = mkt_map
     return out_by_mkt
@@ -713,7 +856,7 @@ def get_highfreq_live_map(root: Path) -> dict[str, dict[str, dict[str, Any]]]:
         sig_row = conn.execute("SELECT MAX(date), COUNT(*) FROM signals").fetchone()
     finally:
         conn.close()
-    key = (str(root.resolve()), f"hf_v5:{fp_row}:{sig_row}")
+    key = (str(root.resolve()), f"hf_v6:{fp_row}:{sig_row}")
     cached = _HIGHFREQ_LIVE_CACHE.get(key)
     if cached is not None:
         return cached

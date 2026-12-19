@@ -1120,8 +1120,13 @@ async function chatContext(db, market) {
     const crossLine = assetParts.length
       ? `3. 开盘前跨资产(5因子已收盘前值)：${assetParts.join(" · ")}`
       : "";
+    const mechScan = scanKeywords(recentNews.map((n) => String(n.title || "")));
+    const cleanRecent = recentNews.filter((n) => !isPureNoiseHeadline(String(n.title || "")));
     const newsLine = recentNews.length
-      ? `4. 最新新闻参考：` + recentNews.map((n) => `[${String(n.published_at || "").slice(0, 10)}] ${String(n.title || "").slice(0, 80)}`).join("；")
+      ? `4. 隔夜事件机制归因（四大家族：${(mechScan.active_families_cn || []).join("、") || "无被迫交易机制"} · 已筛除 ${mechScan.noise_filtered || 0} 条常规杂讯）：` +
+        (cleanRecent.length
+          ? cleanRecent.map((n) => `[${String(n.published_at || "").slice(0, 10)}] ${String(n.title || "").slice(0, 80)}`).join("；")
+          : "近期无明确被迫交易对手方的结构性冲击")
       : "";
     return {
       market,
@@ -1689,18 +1694,80 @@ function parseRssXml(name, url, xml) {
   return docs;
 }
 
+const NON_MARKET_NOISE_RE = /\b(gunmen|hostage|kidnap|murder|archaeolog|dinosaur|asteroid|fifa|world cup|olympic|grammy|oscar|celebrity|box office|train derail|ferry sinks|bus crash|wildfire kills)\b/i;
+const PURE_CRYPTO_RE = /\b(bitcoin|btc|ethereum|dogecoin|solana|memecoin|altcoin|nft)\b/i;
+const SYSTEMIC_RE = /\b(fed|sec|treasury|bank|banking|contagion|systemic|liquidity|margin call|nasdaq|s&p)\b/i;
+const TAUTOLOGICAL_RECAP_RE = /\b(stocks (rise|fall|slip|gain|mixed|little changed)|futures (dip|edge|await|mixed|little changed)|wall street (awaits|eyes|watches|mixed)|investors (await|digest|weigh|eye))\b/i;
+const HARD_CATALYST_RE = /\b(unexpectedly|emergency|surprise|shock|default|bankrupt|liquidat|margin call|short squeeze|intervention|rate cut|rate hike|tariff|sanction|cpi|payrolls|fomc|powell|pboc|stimulus|beat estimates|missed estimates|guidance|auction|credit spread)\b|(超预期|紧急|降准|降息|汇金|平准|强平|爆仓|跌停潮|关税|违约)/i;
+
+const MECHANISM_FAMILY_RULES = [
+  ["forced_flow", "被迫成交·刚性资金流", "高杠杆融资盘 / 拥挤空头 / 刚性护盘资金", "反向ETF做空比 Z20 / 宽基ETF成交 Z20", /\b(margin call|liquidat|forced sell|short squeeze|rebalanc|intervention|bailout|sovereign fund|tariff|sanction|redemption)\b|(汇金|国家队|宽基护盘|强平|平仓|逼空|赎回潮|被动调仓|两融|关税)/i],
+  ["underreaction", "反应不足·预期差漂移", "滞后修正预期的主动机构盘", "CPI/NFP窗口 + 开盘跳空 GapZ + 10Y美债5d变动", /\b(unexpectedly|beat estimates|missed estimates|raises guidance|cuts guidance|emergency|surprise cut|surprise hike|hotter than expected|cooler than expected|fomc|powell|press conference|earnings call)\b|(超预期|不及预期|业绩暴雷|上调指引|紧急降息|央行发布会)/i],
+  ["microstructure", "微观结构·流动性失衡", "撤单避险的做市商与交易商", "HYG/TLT 信用风险比 + 10Y美债急升(>=15bp)", /\b(liquidity crisis|credit spread|repo|treasury auction|bid-to-cover|bank run|default|insolven|bankrupt|halted|circuit breaker|funding stress)\b|(流动性枯竭|信用利差|国债拍卖|违约|破产|熔断|挤兑)/i],
+  ["volatility_regime", "波动率扎堆·风控调仓", "Vol-Target / CTA 被动风控盘", "VIX Z20 / ^SKEW(>=145) / ATR20", /\b(vix|volatility spike|tail risk|put buying|panic sell-?off|capitulation|de-?risking|risk parity|cta selling|flash crash)\b|(恐慌抛售|波动率飙升|尾部风险|风控砍仓|情绪冰点)/i],
+];
+
+const FAMILY_LABELS_CN = {
+  forced_flow: "被迫成交·刚性资金流",
+  underreaction: "反应不足·预期差漂移",
+  microstructure: "微观结构·流动性失衡",
+  volatility_regime: "波动率扎堆·风控调仓",
+  noise: "常规噪音·无被迫对手方",
+};
+
+function isPureNoiseHeadline(raw) {
+  const t = String(raw || "").trim();
+  if (!t) return true;
+  const hasCat = HARD_CATALYST_RE.test(t);
+  if (NON_MARKET_NOISE_RE.test(t) && !hasCat) return true;
+  if (PURE_CRYPTO_RE.test(t) && !SYSTEMIC_RE.test(t)) return true;
+  if (TAUTOLOGICAL_RECAP_RE.test(t) && !hasCat) return true;
+  return false;
+}
+
 function scanKeywords(titles) {
   const joined = titles.join(" ");
   const hits = KEYWORD_RULES.filter(([, re]) => re.test(joined)).map(([k]) => k);
   const riskOff = hits.filter((k) => RISK_OFF_KEYS.has(k));
   const riskOn = hits.filter((k) => RISK_ON_KEYS.has(k));
+  const kept = [];
+  let noiseFiltered = 0;
+  for (const t of titles) {
+    if (isPureNoiseHeadline(t)) noiseFiltered += 1;
+    else kept.push(t);
+  }
+  const activeFamilies = [];
+  const activeFamiliesCn = [];
+  let forcedActor = "无（常规媒体噪音）";
+  let verifyMetric = "无需验证（以纯量价模型为准）";
+  for (const [fam, famCn, actor, metric, re] of MECHANISM_FAMILY_RULES) {
+    if (kept.some((t) => re.test(t))) {
+      activeFamilies.push(fam);
+      activeFamiliesCn.push(famCn);
+      if (forcedActor.startsWith("无")) {
+        forcedActor = actor;
+        verifyMetric = metric;
+      }
+    }
+  }
+  const primary = activeFamilies[0] || "noise";
   return {
     items: titles.length,
+    kept_items: kept.length,
+    noise_filtered: noiseFiltered,
     hits,
     risk_off_hits: riskOff,
     risk_on_hits: riskOn,
     tone: rnd((riskOn.length - riskOff.length) / Math.max(titles.length, 1), 4),
-    veto_watch: riskOff.length >= 2,
+    actionable: activeFamilies.length > 0,
+    primary_family: primary,
+    primary_family_cn: FAMILY_LABELS_CN[primary],
+    active_families: activeFamilies,
+    active_families_cn: activeFamiliesCn,
+    forced_actor: forcedActor,
+    verify_metric: verifyMetric,
+    mechanism_watch: activeFamilies.length >= 1,
+    veto_watch: activeFamilies.length >= 2,
   };
 }
 
@@ -2764,28 +2831,66 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
         try { parsed = JSON.parse(parsed); } catch { parsed = null; }
       }
       if (!parsed || typeof parsed !== "object") continue;
-      if (lr.prompt_version === "surprise-v1") {
+      if (lr.prompt_version === "inefficiency-v2") {
+        const fam = FAMILY_LABELS_CN[parsed.primary_family] ? parsed.primary_family : "noise";
+        const actionable = Boolean(parsed.actionable && fam !== "noise");
+        const shock = actionable ? Number(parsed.shock_score || 0) : 0;
+        const norm = {
+          model: lr.model || "deepseek-chat",
+          prompt_version: "inefficiency-v2",
+          actionable,
+          primary_family: actionable ? fam : "noise",
+          primary_family_cn: FAMILY_LABELS_CN[actionable ? fam : "noise"],
+          forced_actor: actionable ? String(parsed.forced_actor || "刚性交易盘") : "无（常规媒体噪音）",
+          verify_metric: String(parsed.verify_metric || "纯量价因子"),
+          shock_score: rnd(shock, 3),
+          structural_alert: actionable && shock >= 0.65,
+          veto: actionable && shock >= 0.65,
+          evidence: String(parsed.evidence || ""),
+          note: String(parsed.note || ""),
+        };
+        if (String(lr.model || "").toLowerCase().includes("qwen")) qwLabel = norm;
+        else dsLabel = norm;
+      } else if (lr.prompt_version === "surprise-v1" && (!dsLabel || dsLabel.prompt_version !== "inefficiency-v2")) {
         const sur = String(parsed.surprise || "none");
-        const direc = String(parsed.direction || "ambiguous");
+        const ev = String(parsed.evidence || "");
+        const isNoise = sur === "none" || isPureNoiseHeadline(ev);
+        const cat = String(parsed.category || "");
+        const fam = isNoise ? "noise" : (cat === "trade" ? "forced_flow" : cat === "credit" ? "microstructure" : ["monetary", "inflation", "growth"].includes(cat) ? "underreaction" : "volatility_regime");
+        const shock = isNoise ? 0 : (sur === "strong" ? 0.72 : 0.42);
         dsLabel = {
           model: lr.model || "deepseek-chat",
-          surprise: sur,
-          direction: direc,
-          category: String(parsed.category || ""),
-          evidence: String(parsed.evidence || ""),
-          veto: sur === "strong" && direc === "bearish",
-          boost: sur === "strong" && direc === "bullish",
+          prompt_version: "surprise-v1",
+          actionable: !isNoise,
+          primary_family: fam,
+          primary_family_cn: FAMILY_LABELS_CN[fam],
+          forced_actor: isNoise ? "无（常规媒体噪音）" : "历史旧记录映射",
+          verify_metric: "跨资产5因子与开盘跳空",
+          shock_score: shock,
+          structural_alert: !isNoise && shock >= 0.65,
+          veto: !isNoise && shock >= 0.65,
+          evidence: ev,
+          note: `[旧版记录映射] ${cat || "other"} / ${sur}`,
+          legacy: true,
         };
-      } else if (lr.prompt_version === "news-label-v1" && String(lr.model || "").includes("qwen")) {
+      } else if (lr.prompt_version === "news-label-v1" && String(lr.model || "").includes("qwen") && (!qwLabel || qwLabel.prompt_version !== "inefficiency-v2")) {
         const sev = Number(parsed.severity || 0);
-        const mult = sev < 0.3 ? 1.0 : sev < 0.6 ? 0.5 : 0.0;
+        const noteTxt = String(parsed.note || "");
+        const isNoise = sev < 0.45 || isPureNoiseHeadline(noteTxt);
+        const fam = isNoise ? "noise" : "volatility_regime";
         qwLabel = {
           model: lr.model || "qwen3.8-flash",
-          regime: String(parsed.regime || "neutral"),
-          severity: rnd(sev, 3),
-          size_multiplier: mult,
-          veto: sev >= 0.6,
-          note: String(parsed.note || ""),
+          prompt_version: "news-label-v1",
+          actionable: !isNoise,
+          primary_family: fam,
+          primary_family_cn: FAMILY_LABELS_CN[fam],
+          forced_actor: isNoise ? "无（常规媒体噪音）" : "历史旧记录映射",
+          verify_metric: "波动率 VIX/ATR 与信用利差",
+          shock_score: isNoise ? 0 : rnd(sev, 3),
+          structural_alert: !isNoise && sev >= 0.65,
+          veto: !isNoise && sev >= 0.65,
+          note: noteTxt,
+          legacy: true,
         };
       }
     }

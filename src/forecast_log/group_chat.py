@@ -129,7 +129,9 @@ def build_market_context(root: Path, market: str) -> dict:
             lf_sig = ch_lat.get("low_freq_signal") or ("BUY" if ch_lat.get("sniper_signal") == "SNIPER_BUY" else "SELL" if ch_lat.get("sniper_signal") == "SNIPER_SELL" else "HOLD")
             p5_val = ch_lat.get("p_up_5d")
             p5_txt = f"，5d看涨概率 {p5_val * 100:.1f}%" if p5_val is not None else ""
-            sig_line += f"；AI 模型：高频模式={hf_sig} / 低频模式={lf_sig}{p5_txt}"
+            rw = ch_lat.get("risk_wall") or {}
+            rw_txt = f" | {rw['summary_cn']}" if rw.get("summary_cn") else ""
+            sig_line += f"；AI 模型：高频模式={hf_sig} / 低频模式={lf_sig}{p5_txt}{rw_txt}"
 
     w5 = _window_stats(bars, 5)
     w30 = _window_stats(bars, 22)   # 最近约 30 个自然日 ≈ 22 个交易日
@@ -253,22 +255,30 @@ def build_market_context(root: Path, market: str) -> dict:
         ds_ind = llm_ind.get("deepseek")
         if ds_ind:
             llm_bits.append(
-                f"DeepSeek({ds_ind['as_of']}): surprise={ds_ind['surprise']}/{ds_ind['direction']}"
-                + (" [强利空否决]" if ds_ind.get("veto") else " [强利多补点]" if ds_ind.get("boost") else "")
+                f"DeepSeek({ds_ind['as_of']}): {ds_ind.get('primary_family_cn', '常规噪音')}"
+                + (f" [被迫方: {ds_ind['forced_actor']} · 验证: {ds_ind['verify_metric']}]" if ds_ind.get("actionable") else "")
             )
         qw_ind = llm_ind.get("qwen")
         if qw_ind:
             llm_bits.append(
-                f"Qwen({qw_ind['as_of']}): regime={qw_ind['regime']}, severity={qw_ind['severity']:.2f}, 波动倍数={qw_ind['size_multiplier']}x"
-                + (" [高严重度否决]" if qw_ind.get("veto") else "")
+                f"Qwen({qw_ind['as_of']}): {qw_ind.get('primary_family_cn', '常规噪音')} (冲击度 {float(qw_ind.get('shock_score') or 0.0):.2f})"
             )
         if news_items or llm_bits:
+            from forecast_log.inefficiency import filter_actionable_titles
+
             kw = bundle.get("keywords") or {}
-            kw_note = f"风险词：{','.join(kw.get('risk_off_hits') or []) or '无'} / 偏多词：{','.join(kw.get('risk_on_hits') or []) or '无'}"
-            llm_prefix = ("AI新闻指标：" + "；".join(llm_bits) + " | ") if llm_bits else ""
-            headlines_str = "；".join(
-                f"[{str(it.get('published_at') or '')[:10]}] {it['title'][:90]}"
-                for it in news_items[:5]
+            kept_titles, dropped_titles = filter_actionable_titles([it["title"] for it in news_items[:15]])
+            mech_fams = "、".join(kw.get("active_families_cn") or []) or "无被迫交易机制（纯媒体噪音）"
+            kw_note = f"四大家族机制：{mech_fams}（已过滤 {len(dropped_titles)} 条常规股评/杂讯）"
+            llm_prefix = ("AI被迫交易归因：" + "；".join(llm_bits) + " | ") if llm_bits else ""
+            kept_set = set(kept_titles)
+            clean_items = [it for it in news_items[:12] if " ".join(str(it.get("title") or "").split()).strip() in kept_set]
+            headlines_str = (
+                "；".join(
+                    f"[{str(it.get('published_at') or '')[:10]}] {it['title'][:90]}"
+                    for it in clean_items[:4]
+                )
+                or "近期无具明确被迫交易对手方的结构性事件"
             )
             lines.append(f"6. 最新新闻参考（{llm_prefix}{kw_note}）：{headlines_str}")
 
@@ -345,8 +355,10 @@ def _build_llm_messages(
         "讨论目标：结合【当前、最近5天、最近30天、最近3个月】行情上下文以及群内消息，真正评判今天操作上**买入**好还是**卖出**好（若风险收益极不对称也可判**观望**，但请优先给出明确倾向）。\n"
         "发言要求：\n"
         "1. 开头必须用 `【买入】`、`【卖出】` 或 `【观望】` 标明你本轮的明确立场。\n"
-        f"2. 这是第 {round_idx}/{total_rounds} 轮发言：直接回应 {peer_name} 或用户的最新观点（赞同点、分歧点或补充证据），不要重复抄写原始数据，控制在 100～180 字以内，干脆利落像真实交易台群聊。"
-        + ("\n3. 本轮是最后一轮，请给出你最终拍板的操作结论、触发条件或止损/止盈锚点。" if is_final else "")
+        "2. 严禁泛泛引用媒体标题猜涨跌！若提及新闻，必须指出属于哪类定价偏差（被迫平仓/逼空、硬数据预期差、流动性失衡、波动率风控调仓）以及谁在被迫交易；说不出被迫对手方的标题一律视为噪音忽略。\n"
+        "3. 仓位与止损必须严格服从上下文中确定性【风控墙】给出的 1/4 凯利/波动率上限与 2×ATR20 止损线，绝不允许主观喊超限仓位。\n"
+        f"4. 这是第 {round_idx}/{total_rounds} 轮发言：直接回应 {peer_name} 或用户的最新观点，控制在 100～180 字以内，干脆利落像真实量化交易台。"
+        + ("\n5. 本轮是最后一轮，请给出你最终拍板的操作结论、风控墙仓位上限与止损/止盈锚点。" if is_final else "")
     )
 
     transcript_lines = []

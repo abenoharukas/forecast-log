@@ -526,39 +526,28 @@ def _calendar_as_of(root: Path, sig_day: date) -> list[dict[str, Any]]:
 
 
 def _llm_labels_on_day(root: Path, day_iso: str) -> dict[str, Any]:
+    from forecast_log import inefficiency
     from forecast_log.db import load_news_labels
 
     ds_rec: dict[str, Any] | None = None
     qw_rec: dict[str, Any] | None = None
-    env = merged_env(root)
-    qw_model = env.get("QWEN_MODEL") or "qwen3.8-flash"
-    qw_slug = news_ab.slug_of(qw_model)
 
-    for row in load_news_labels(root, as_of=day_iso):
-        pv = row["prompt_version"]
-        lbl = row["label"]
-        if pv == surprise.PROMPT_VERSION and ds_rec is None:
-            sur = str(lbl.get("surprise") or "none")
-            direc = str(lbl.get("direction") or "ambiguous")
-            ds_rec = {
-                "model": row["model"] or "deepseek-chat",
-                "surprise": sur,
-                "direction": direc,
-                "category": str(lbl.get("category") or ""),
-                "evidence": str(lbl.get("evidence") or ""),
-                "veto": sur == "strong" and direc == "bearish",
-                "boost": sur == "strong" and direc == "bullish",
-            }
-        elif pv == news_labels.PROMPT_VERSION and (row["model"] == qw_slug or "qwen" in row["model"]):
-            sev = float(lbl.get("severity") or 0.0)
-            qw_rec = {
-                "model": row["model"] or qw_model,
-                "regime": str(lbl.get("regime") or "neutral"),
-                "severity": round(sev, 3),
-                "size_multiplier": news_labels.size_multiplier(sev),
-                "veto": sev >= 0.6,
-                "note": str(lbl.get("note") or ""),
-            }
+    # 优先读取 `inefficiency-v2`（四大定价偏差与被迫交易归因），无记录时自动兼容映射旧版历史行
+    rows = load_news_labels(root, as_of=day_iso)
+    for target_pv in (inefficiency.PROMPT_VERSION, surprise.PROMPT_VERSION, news_labels.PROMPT_VERSION):
+        for row in rows:
+            if row["prompt_version"] != target_pv:
+                continue
+            model_l = str(row.get("model") or "").lower()
+            norm = inefficiency.normalize_label_record(day_iso, row)
+            norm["veto"] = bool(norm.get("structural_alert"))
+            norm["size_multiplier"] = float(norm.get("size_haircut", 1.0))
+            if "qwen" in model_l:
+                if qw_rec is None:
+                    qw_rec = norm
+            else:
+                if ds_rec is None:
+                    ds_rec = norm
 
     return {"deepseek": ds_rec, "qwen": qw_rec}
 

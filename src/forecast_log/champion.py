@@ -851,11 +851,24 @@ def enrich_cross_doc(
             ptp_now = active_srec["p_tp_5d"] if active_srec is not None else None
             src_now = active_rec["source"]
 
+        lf_sig_now = "BUY" if sb_now else ("SELL" if ss_now else "HOLD")
+        try:
+            from forecast_log.risk_wall import evaluate_risk_wall
+
+            rw_summary = evaluate_risk_wall(
+                root,
+                eff_mkt,
+                high_freq_signal=hf_sig,
+                low_freq_signal=lf_sig_now,
+            )
+        except Exception:
+            rw_summary = None
+
         latest_summary = {
             "signal": sig,
             "sniper_signal": sniper_sig,
             "high_freq_signal": hf_sig,
-            "low_freq_signal": "BUY" if sb_now else ("SELL" if ss_now else "HOLD"),
+            "low_freq_signal": lf_sig_now,
             "p_up_5d": round(p5_now, 4),
             "p_v3_cal": round(pv3, 4),
             "p_up_3d": round(active_rec["p_up_3d"], 4),
@@ -868,6 +881,7 @@ def enrich_cross_doc(
             "thr_buy_92": round(meta_thr[0.92], 4),
             "thr_sell_03": round(meta_thr.get(0.03, meta_thr[0.05]), 4),
             "source": src_now,
+            "risk_wall": rw_summary,
         }
 
     return {

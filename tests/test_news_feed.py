@@ -307,16 +307,20 @@ def test_end_to_end_llm_news_scoring_reads_sqlite_and_feeds_cross(tmp_path: Path
     kw_map = cross._keyword_features(tmp_path, [day_iso])
     assert kw_map[day_iso] >= 3
 
-    # 2. DeepSeek & Qwen score straight from SQLite news table
+    # 2. DeepSeek & Qwen perform 4-family forced-flow attribution (`inefficiency-v2`) straight from SQLite news table
     ds_reply = json.dumps(
         {
             "days": [
                 {
                     "as_of": day_iso,
-                    "surprise": "strong",
-                    "direction": "bearish",
-                    "category": "trade",
+                    "actionable": True,
+                    "primary_family": "forced_flow",
+                    "forced_actor": "高杠杆跨国进口商与银行信用违约互换对冲盘",
+                    "verify_metric": "HYG/TLT 信用风险比 + 反向ETF做空比 Z20",
+                    "shock_score": 0.78,
+                    "noise_ratio": 0.20,
                     "evidence": "Emergency tariff shock triggers bank sell-off",
+                    "note": "紧急关税冲击迫使跨境头寸与银行信用保护被动平仓。",
                 }
             ]
         }
@@ -326,18 +330,14 @@ def test_end_to_end_llm_news_scoring_reads_sqlite_and_feeds_cross(tmp_path: Path
             "days": [
                 {
                     "as_of": day_iso,
-                    "regime": "risk_off",
-                    "severity": 0.78,
-                    "novelty": 0.85,
-                    "events": [
-                        {
-                            "type": "trade",
-                            "direction": "adverse",
-                            "severity": 0.8,
-                            "evidence": "Emergency tariff shock",
-                        }
-                    ],
-                    "note": "Severe tariff shock and banking stress.",
+                    "actionable": True,
+                    "primary_family": "microstructure",
+                    "forced_actor": "撤单避险的银行间做市商",
+                    "verify_metric": "HYG/TLT 信用风险比 + VIX Z20",
+                    "shock_score": 0.80,
+                    "noise_ratio": 0.15,
+                    "evidence": "Emergency tariff shock triggers bank sell-off",
+                    "note": "关税引发银行业流动性与信用利差失衡。",
                 }
             ]
         }
@@ -362,20 +362,23 @@ def test_end_to_end_llm_news_scoring_reads_sqlite_and_feeds_cross(tmp_path: Path
     assert result["qwen_scored"] == 1
     assert result["errors"] == []
 
-    # 3. cross._news_labels and cross._news_providers both pick up the newly scored day
+    # 3. cross._news_labels and cross._news_providers both pick up the newly scored `inefficiency-v2` day
     ds_labels, _ = cross._news_labels(tmp_path)
-    assert ds_labels[day_iso]["surprise"] == "strong"
-    assert ds_labels[day_iso]["direction"] == "bearish"
+    assert ds_labels[day_iso]["primary_family"] == "forced_flow"
+    assert ds_labels[day_iso]["prompt_version"] == "inefficiency-v2"
     cols, _ = cross._news_providers(tmp_path, [day_iso])
     assert cols["news_qwen3.8-flash"] == [1]
 
-    # 4. load_llm_indicators exposes both models cleanly from SQLite without creating JSON files
+    # 4. load_llm_indicators exposes 4-family forced-flow attribution cleanly from SQLite without creating JSON files
     ind = news_feed.load_llm_indicators(tmp_path)
+    assert ind["schema_version"] == "inefficiency-v2"
     assert ind["deepseek"]["as_of"] == day_iso
-    assert ind["deepseek"]["veto"] is True
+    assert ind["deepseek"]["primary_family"] == "forced_flow"
+    assert ind["deepseek"]["structural_alert"] is True
     assert ind["qwen"]["as_of"] == day_iso
-    assert ind["qwen"]["veto"] is True
-    assert ind["qwen"]["severity"] == 0.78
+    assert ind["qwen"]["primary_family"] == "microstructure"
+    assert ind["qwen"]["shock_score"] == 0.80
+    assert ind["consensus_shock"] is True
     assert not (tmp_path / "artifacts" / "news_ab").exists()
     assert not (tmp_path / "artifacts" / "surprise").exists()
     assert not (tmp_path / "artifacts" / "surprise.jsonl").exists()

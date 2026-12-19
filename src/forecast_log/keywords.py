@@ -45,12 +45,17 @@ COMPILED = {name: re.compile(pattern, re.I) for name, pattern in LEXICON.items()
 
 
 def scan(titles: list[str]) -> dict:
-    """当天标题 → 命中的关键字、两边桶的计数、归一化后的净调子。
+    """当天标题 → 四大定价偏差被迫交易机制扫描 + 兼容历史关键字桶。
 
-    这些数**不进模型**：三层检验（单词、分档、否决）都没有过线，唯一接近的是
-    「risk-off 词命中 ≥2 个时信号精确率低 6 个点」，只有 1.4 个标准误。所以现在只记录，
-    不改信号；攒够样本再谈。见 README「新闻关键字」一节。
+    升级说明（2026-12-19）：
+    - 先通过 `inefficiency.filter_actionable_titles` 剔除无催化剂的事后股评、纯币圈行情与百科社会杂讯；
+    - 统计四大真实定价偏差家族（被迫成交、反应不足、微观结构失衡、波动率风控调仓），仅当命中明确被迫交易机制时
+      才置 `mechanism_watch = True`，彻底告别以往每天见到 `bank`/`stocks fall` 就误报风险预警的高噪模式；
+    - 保留 `hits` / `risk_off_hits` / `risk_on_hits` / `tone` 字段以兼容既有测试与历史快照。
     """
+    from forecast_log.inefficiency import scan_forced_mechanisms
+
+    mech = scan_forced_mechanisms(titles)
     text = " ".join(titles)
     hits = [name for name, pattern in COMPILED.items() if pattern.search(text)]
     off = [name for name in hits if name in RISK_OFF]
@@ -61,4 +66,16 @@ def scan(titles: list[str]) -> dict:
         "risk_off_hits": off,
         "risk_on_hits": on,
         "tone": round((len(on) - len(off)) / max(len(titles), 1), 4),
+        "kept_items": mech["kept_titles"],
+        "noise_filtered": mech["noise_filtered"],
+        "noise_ratio": mech["noise_ratio"],
+        "actionable": mech["actionable"],
+        "primary_family": mech["primary_family"],
+        "primary_family_cn": mech["primary_family_cn"],
+        "active_families": mech["active_families"],
+        "active_families_cn": mech["active_families_cn"],
+        "forced_actor": mech["forced_actor"],
+        "verify_metric": mech["verify_metric"],
+        "family_evidence": mech["family_evidence"],
+        "mechanism_watch": bool(mech["actionable"] and len(mech["active_families"]) >= 1),
     }

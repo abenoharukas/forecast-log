@@ -310,9 +310,14 @@ def _news_providers(root: Path, dates: list[str]) -> tuple[dict[str, list[int]],
     for row in load_news_labels(root, prompt_version="news-label-v1"):
         slug = row["model"]
         if slug.startswith("deepseek"):
-            # DeepSeek 已由全量的 news_bearish (deepseek-chat) 代表，避免列表中重复出现两个 DeepSeek
             continue
         by_model.setdefault(slug, {})[row["as_of"]] = float(row["label"].get("severity", 0.0))
+    for row in load_news_labels(root, prompt_version="inefficiency-v2"):
+        slug = row["model"]
+        if slug.startswith("deepseek"):
+            continue
+        lbl = row["label"] or {}
+        by_model.setdefault(slug, {})[row["as_of"]] = float(lbl.get("shock_score", 0.0)) if lbl.get("actionable") else 0.0
 
     if not by_model:
         base = root / "artifacts" / "news_ab"
@@ -450,7 +455,7 @@ def _news_labels(root: Path) -> tuple[dict[str, dict], dict]:
     labels: dict[str, dict] = {}
     provenance: dict = {"source": None, "days": 0, "veto_days": 0}
 
-    from forecast_log import surprise as surprise_module
+    from forecast_log import inefficiency, surprise as surprise_module
 
     loaded = surprise_module.load(root)
     if loaded:
@@ -461,7 +466,28 @@ def _news_labels(root: Path) -> tuple[dict[str, dict], dict]:
                 "prompt_version": label.get("prompt_version", "surprise-v1"),
                 "model": label.get("model", "deepseek-chat"),
             }
-        provenance.update(source="forecast.db:news_labels (LLM: surprise x direction)", days=len(labels))
+        provenance.update(source="forecast.db:news_labels (4-family forced-flow attribution + legacy)", days=len(labels))
+
+    from forecast_log.db import load_news_labels
+
+    for row in load_news_labels(root, prompt_version=inefficiency.PROMPT_VERSION):
+        if "qwen" in str(row.get("model") or "").lower():
+            continue
+        lbl = row.get("label") or {}
+        act = bool(lbl.get("actionable"))
+        sh = float(lbl.get("shock_score") or 0.0)
+        labels[row["as_of"]] = {
+            "surprise": "strong" if (act and sh >= 0.65) else ("mild" if act else "none"),
+            "direction": "structural" if act else "noise",
+            "primary_family": lbl.get("primary_family", "noise"),
+            "forced_actor": lbl.get("forced_actor", ""),
+            "prompt_version": inefficiency.PROMPT_VERSION,
+            "model": row.get("model", "deepseek-chat"),
+        }
+    if labels and provenance["source"] is None:
+        provenance.update(source="forecast.db:news_labels (inefficiency-v2)", days=len(labels))
+    else:
+        provenance["days"] = len(labels)
     provenance["veto_days"] = sum(
         1 for label in labels.values() if label["surprise"] == "strong" and label["direction"] == "bearish"
     )

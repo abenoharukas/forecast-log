@@ -28,7 +28,7 @@ from typing import Any
 from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
 
-from forecast_log import daily, events, fuyao, keywords, news_ab, news_labels, polymarket, providers, surprise, wiki_news
+from forecast_log import daily, events, fuyao, inefficiency, keywords, news_ab, news_labels, polymarket, providers, surprise, wiki_news
 from forecast_log.agent.env import merged_env
 from forecast_log.db import (
     existing_news_dates,
@@ -713,10 +713,12 @@ def _pending_llm_days(
     ds_model, qw_model, env = _resolve_llm_models(root)
     candidates = _recent_news_dates(root, today, days_back=days_back)
     today_iso = today.isoformat()
+    ds_slug = news_ab.slug_of(ds_model)
+    qw_slug = news_ab.slug_of(qw_model)
 
     ds_todo: list[date] = []
     if env.get("DEEPSEEK_API_KEY"):
-        ds_done = existing_news_label_dates(root, prompt_version=surprise.PROMPT_VERSION)
+        ds_done = existing_news_label_dates(root, prompt_version=inefficiency.PROMPT_VERSION, model=ds_slug)
         for day in candidates:
             iso = day.isoformat()
             if (force_today and iso == today_iso) or iso not in ds_done:
@@ -724,8 +726,7 @@ def _pending_llm_days(
 
     qw_todo: list[date] = []
     if env.get("QWEN_API_KEY"):
-        qw_slug = news_ab.slug_of(qw_model)
-        qw_done = existing_news_label_dates(root, prompt_version=news_labels.PROMPT_VERSION, model=qw_slug)
+        qw_done = existing_news_label_dates(root, prompt_version=inefficiency.PROMPT_VERSION, model=qw_slug)
         for day in candidates:
             iso = day.isoformat()
             if (force_today and iso == today_iso) or iso not in qw_done:
@@ -751,9 +752,9 @@ def score_recent_news_with_llms(
     root: Path,
     days_back: int = MAX_GAP_BACKFILL_DAYS,
     force_today: bool = False,
-    recompute_signals: bool = True,
+    recompute_signals: bool = False,
 ) -> dict[str, Any]:
-    """用 DeepSeek（surprise × direction）与 Qwen（regime / severity / events）并发解读近期新闻并重算信号。"""
+    """用 DeepSeek × Qwen 并发执行四大定价偏差与被迫交易机制归因（`inefficiency-v2`），绝不泛泛猜涨跌。"""
     now_sh = datetime.now(SHANGHAI)
     today_bj = now_sh.date()
     today_iso = today_bj.isoformat()
@@ -765,26 +766,36 @@ def score_recent_news_with_llms(
     ds_scored = 0
     qw_scored = 0
     overwrite = {today_iso} if force_today else set()
+    ds_slug = news_ab.slug_of(ds_model)
+    qw_slug = news_ab.slug_of(qw_model)
 
     def _run_ds() -> tuple[int, list[str]]:
         if not ds_todo:
             return 0, []
         llm = providers.build(ds_model, root, env=env)
-        st = surprise.run(root, ds_todo, llm=llm, workers=2, overwrite_days=overwrite)
+        st = inefficiency.run_attribution(
+            root,
+            ds_todo,
+            ds_slug,
+            llm=llm,
+            role="deepseek",
+            workers=2,
+            overwrite_days=overwrite,
+        )
         return int(st.get("days", 0)), list(st.get("errors") or [])
 
     def _run_qw() -> tuple[int, list[str]]:
         if not qw_todo:
             return 0, []
         llm = providers.build(qw_model, root, env=env)
-        st = news_ab.label(
+        st = inefficiency.run_attribution(
             root,
             qw_todo,
-            qw_model,
-            llm,
+            qw_slug,
+            llm=llm,
+            role="qwen",
             workers=2,
             overwrite_days=overwrite,
-            batch_days=4,
         )
         return int(st.get("days", 0)), list(st.get("errors") or [])
 
@@ -862,12 +873,12 @@ def trigger_llm_news_scoring(
         }
 
     if sync:
-        score_recent_news_with_llms(root, days_back=days_back, force_today=force_today, recompute_signals=True)
+        score_recent_news_with_llms(root, days_back=days_back, force_today=force_today, recompute_signals=False)
         return _get_llm_state(root)
 
     def _worker() -> None:
         try:
-            score_recent_news_with_llms(root, days_back=days_back, force_today=force_today, recompute_signals=True)
+            score_recent_news_with_llms(root, days_back=days_back, force_today=force_today, recompute_signals=False)
         except Exception as exc:
             with _LLM_STATE_LOCK:
                 st = _LLM_SCORING_STATE.get(key) or {}
@@ -880,76 +891,68 @@ def trigger_llm_news_scoring(
 
 
 def load_llm_indicators(root: Path) -> dict[str, Any]:
-    """读取 DeepSeek 与 Qwen 的最新新闻打分指标及近 7 日对比。"""
+    """读取 DeepSeek × Qwen 的四大定价偏差与被迫交易归因（优先 `inefficiency-v2`，兼容旧记录映射）。"""
     ds_model, qw_model, _ = _resolve_llm_models(root)
     state = _get_llm_state(root)
 
-    # DeepSeek & Qwen: 直接从 SQLite `news_labels` 表读取
-    ds_map: dict[str, dict] = {}
-    try:
-        ds_map = surprise.load(root)
-    except Exception:
-        pass
+    ds_map = inefficiency.load_model_attributions(root, "deepseek")
+    qw_map = inefficiency.load_model_attributions(root, "qwen")
 
-    qw_slug = news_ab.slug_of(qw_model)
-    qw_raw: dict[str, dict] = {}
-    try:
-        qw_raw = news_ab.load_labeler(root, qw_slug)
-    except Exception:
-        pass
-
-    def _fmt_ds(day: str, row: dict) -> dict:
-        sur = str(row.get("surprise") or "none")
-        direction = str(row.get("direction") or "ambiguous")
-        return {
-            "as_of": day,
-            "model": row.get("model") or ds_model,
-            "surprise": sur,
-            "direction": direction,
-            "category": str(row.get("category") or "other"),
-            "evidence": str(row.get("evidence") or ""),
-            "veto": sur == "strong" and direction == "bearish",
-            "boost": sur == "strong" and direction == "bullish",
-        }
-
-    def _fmt_qw(day: str, rec: dict) -> dict:
-        lbl = rec.get("label") or {}
-        sev = float(lbl.get("severity") or 0.0)
-        return {
-            "as_of": day,
-            "model": rec.get("model") or qw_model,
-            "regime": str(lbl.get("regime") or "neutral"),
-            "severity": round(sev, 3),
-            "novelty": round(float(lbl.get("novelty") or 0.0), 3),
-            "size_multiplier": news_labels.size_multiplier(sev),
-            "veto": sev >= 0.6,
-            "note": str(lbl.get("note") or ""),
-            "events": list(lbl.get("events") or [])[:3],
-        }
+    def _enrich(rec: dict[str, Any] | None, default_model: str) -> dict[str, Any] | None:
+        if rec is None:
+            return None
+        out = dict(rec)
+        out["model"] = out.get("model") or default_model
+        # 兼容前端/测试旧字段名，语义升级为「是否存在被迫交易结构性冲击」而非猜涨跌否决
+        out["veto"] = bool(out.get("structural_alert"))
+        out["size_multiplier"] = float(out.get("size_haircut", 1.0))
+        return out
 
     latest_ds_day = max(ds_map) if ds_map else None
-    latest_qw_day = max(qw_raw) if qw_raw else None
+    latest_qw_day = max(qw_map) if qw_map else None
 
-    all_days = sorted(set(ds_map) | set(qw_raw), reverse=True)[:7]
-    recent_days = [
-        {
-            "as_of": d,
-            "deepseek": _fmt_ds(d, ds_map[d]) if d in ds_map else None,
-            "qwen": _fmt_qw(d, qw_raw[d]) if d in qw_raw else None,
-        }
-        for d in all_days
-    ]
+    all_days = sorted(set(ds_map) | set(qw_map), reverse=True)[:7]
+    recent_days = []
+    for d in all_days:
+        ds_d = _enrich(ds_map.get(d), ds_model)
+        qw_d = _enrich(qw_map.get(d), qw_model)
+        both_actionable = bool(ds_d and qw_d and ds_d["actionable"] and qw_d["actionable"])
+        recent_days.append(
+            {
+                "as_of": d,
+                "deepseek": ds_d,
+                "qwen": qw_d,
+                "consensus_actionable": both_actionable,
+                "consensus_family_cn": (
+                    ds_d["primary_family_cn"]
+                    if (both_actionable and ds_d["primary_family"] == qw_d["primary_family"])
+                    else ("双模型分歧/待验证" if both_actionable else "常规噪音已过滤")
+                ),
+            }
+        )
 
     latest_date = max(d for d in (latest_ds_day, latest_qw_day) if d) if (latest_ds_day or latest_qw_day) else None
+    ds_latest = _enrich(ds_map.get(latest_ds_day), ds_model) if latest_ds_day else None
+    qw_latest = _enrich(qw_map.get(latest_qw_day), qw_model) if latest_qw_day else None
+    if ds_latest is not None:
+        ds_latest["total_days"] = len(ds_map)
+    if qw_latest is not None:
+        qw_latest["total_days"] = len(qw_map)
+
     return {
+        "schema_version": inefficiency.PROMPT_VERSION,
         "running": bool(state.get("running")),
         "signals_recomputed": bool(state.get("signals_recomputed")),
         "last_updated_at": state.get("last_updated_at") or "",
         "pending_deepseek": int(state.get("pending_deepseek") or 0),
         "pending_qwen": int(state.get("pending_qwen") or 0),
         "latest_date": latest_date,
-        "deepseek": ({**_fmt_ds(latest_ds_day, ds_map[latest_ds_day]), "total_days": len(ds_map)} if latest_ds_day else None),
-        "qwen": ({**_fmt_qw(latest_qw_day, qw_raw[latest_qw_day]), "total_days": len(qw_raw)} if latest_qw_day else None),
+        "deepseek": ds_latest,
+        "qwen": qw_latest,
+        "consensus_shock": bool(
+            ds_latest and qw_latest and ds_latest["as_of"] == qw_latest["as_of"]
+            and ds_latest["structural_alert"] and qw_latest["structural_alert"]
+        ),
         "recent_days": recent_days,
         "errors": list(state.get("errors") or []),
     }
@@ -969,10 +972,10 @@ def load_news_bundle(
     raw_items = load_recent_news(root, limit=limit, days=14)
     items = [_classify_item(item) for item in raw_items]
 
-    # 对最近的新闻标题跑关键字风险扫描
+    # 对最近的新闻标题跑四大家族被迫交易机制扫描（剔除常规股评与非市场噪音）
     scan_titles = [item["title"] for item in items[:40]]
     kw = keywords.scan(scan_titles)
-    kw["veto_watch"] = len(kw["risk_off_hits"]) >= 2
+    kw["veto_watch"] = bool(kw.get("mechanism_watch") and len(kw.get("active_families") or []) >= 2)
 
     sources_seen: list[str] = []
     for item in items:

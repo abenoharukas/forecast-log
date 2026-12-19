@@ -1270,39 +1270,38 @@
           const llm = dayNews.llm || {};
           if (llm.deepseek) {
             const p = document.createElement("span");
-            p.className =
-              "kw-pill" +
-              (llm.deepseek.veto ? " risk-off" : llm.deepseek.boost ? " risk-on" : llm.deepseek.direction === "bearish" ? " watch" : "");
-            p.textContent = "DS: " + llm.deepseek.surprise + "/" + llm.deepseek.direction;
-            if (llm.deepseek.evidence) p.title = llm.deepseek.evidence;
+            const dsFam = llm.deepseek.primary_family_cn || (llm.deepseek.surprise ? llm.deepseek.surprise + "/" + llm.deepseek.direction : "常规噪音");
+            p.className = "kw-pill" + (llm.deepseek.structural_alert || llm.deepseek.veto ? " risk-off" : llm.deepseek.actionable ? " watch" : "");
+            p.textContent = "DS: " + dsFam;
+            if (llm.deepseek.forced_actor || llm.deepseek.evidence) {
+              p.title = [llm.deepseek.forced_actor ? "被迫交易方: " + llm.deepseek.forced_actor : "", llm.deepseek.evidence || ""].filter(Boolean).join(" | ");
+            }
             badgeRow.appendChild(p);
           }
           if (llm.qwen) {
             const p = document.createElement("span");
-            p.className = "kw-pill" + (llm.qwen.veto ? " risk-off" : llm.qwen.regime === "risk_on" ? " risk-on" : "");
-            p.textContent = "Qwen: " + llm.qwen.regime + " (" + Number(llm.qwen.severity || 0).toFixed(2) + ")";
+            const qwFam = llm.qwen.primary_family_cn || llm.qwen.regime || "常规噪音";
+            const qwScore = Number(llm.qwen.shock_score != null ? llm.qwen.shock_score : (llm.qwen.severity || 0)).toFixed(2);
+            p.className = "kw-pill" + (llm.qwen.structural_alert || llm.qwen.veto ? " risk-off" : llm.qwen.actionable ? " watch" : "");
+            p.textContent = "Qwen: " + qwFam + " (" + qwScore + ")";
             if (llm.qwen.note) p.title = llm.qwen.note;
             badgeRow.appendChild(p);
           }
           const kw = dayNews.keywords || {};
-          (kw.risk_off_hits || []).forEach((k) => {
+          (kw.active_families_cn || []).forEach((famCn) => {
             const p = document.createElement("span");
-            p.className = "kw-pill risk-off";
-            p.textContent = "−" + k;
-            badgeRow.appendChild(p);
-          });
-          (kw.risk_on_hits || []).forEach((k) => {
-            const p = document.createElement("span");
-            p.className = "kw-pill risk-on";
-            p.textContent = "+" + k;
+            p.className = "kw-pill watch";
+            p.textContent = famCn;
             badgeRow.appendChild(p);
           });
           if (badgeRow.childNodes.length) step2.appendChild(badgeRow);
 
-          if (llm.deepseek && llm.deepseek.evidence) {
+          if (llm.deepseek && (llm.deepseek.forced_actor || llm.deepseek.evidence)) {
             const evLine = document.createElement("div");
             evLine.className = "llm-ind-note";
-            evLine.textContent = "AI 摘录依据：" + llm.deepseek.evidence;
+            evLine.textContent = llm.deepseek.actionable
+              ? ("被迫交易方：" + (llm.deepseek.forced_actor || "—") + (llm.deepseek.evidence ? " · 依据：" + llm.deepseek.evidence : ""))
+              : "AI 机制审计：当日无明确被迫交易对手方，常规新闻噪音已过滤。";
             step2.appendChild(evLine);
           }
 
@@ -2440,12 +2439,14 @@
         const count = (n.items || []).length;
         const today = bundle.beijing_date || "";
         const kw = bundle.keywords || {};
+        const famCount = (kw.active_families || []).length;
+        const noiseDrop = kw.noise_filtered || 0;
         if (kw.veto_watch) {
           dot.className = "news-dot alert";
-          textEl.textContent = "新闻 " + latestDate + " · 风险词预警(" + (kw.risk_off_hits || []).length + ")";
+          textEl.textContent = "新闻 " + latestDate + " · 被迫交易机制(" + famCount + ")";
         } else if (today && latestDate >= today) {
           dot.className = "news-dot fresh";
-          textEl.textContent = "新闻 " + latestDate + " · " + count + "条";
+          textEl.textContent = "新闻 " + latestDate + (noiseDrop > 0 ? " · 筛除" + noiseDrop + "条噪音" : " · " + count + "条");
         } else {
           dot.className = "news-dot warn";
           textEl.textContent = "新闻 " + latestDate + " · " + count + "条";
@@ -2502,125 +2503,90 @@
         bar.appendChild(inlineBtn);
         container.appendChild(bar);
 
-        // 2. DeepSeek × Qwen 新闻指标（直接进入量化信号与风控）
+        // 2. DeepSeek × Qwen 四大定价偏差与被迫交易归因（绝不泛泛看标题猜涨跌）
         const llmInd = bundle.llm_indicators || {};
         const secLlm = document.createElement("section");
         secLlm.className = "news-section";
         const h2Llm = document.createElement("h2");
-        h2Llm.textContent = "AI 新闻指标（DeepSeek × Qwen → 接入信号因子）";
+        h2Llm.textContent = "AI 隔夜异动机制归因（DeepSeek × Qwen · 四大偏差与被迫交易审计，过滤无对手方噪音）";
         secLlm.appendChild(h2Llm);
 
         if (llmInd.running) {
           const banner = document.createElement("div");
           banner.className = "llm-running-banner";
           banner.textContent =
-            "DeepSeek 与 Qwen 正在后台解读近期新闻（待标 DS:" + (llmInd.pending_deepseek || 0) +
-            "天 / Qwen:" + (llmInd.pending_qwen || 0) + "天），完成后将自动重算买卖信号…";
+            "DeepSeek 与 Qwen 正在后台审计四大定价偏差与被迫交易对手方（待审 DS:" + (llmInd.pending_deepseek || 0) +
+            "天 / Qwen:" + (llmInd.pending_qwen || 0) + "天），无对手方媒体噪音将自动丢弃…";
           secLlm.appendChild(banner);
         }
 
         const indGrid = document.createElement("div");
         indGrid.className = "llm-ind-grid";
 
-        const dsCard = document.createElement("div");
-        dsCard.className = "llm-ind-card deepseek";
-        const ds = llmInd.deepseek;
-        const dsHead = document.createElement("div");
-        dsHead.className = "llm-ind-head";
-        const dsName = document.createElement("span");
-        dsName.className = "llm-ind-name";
-        dsName.textContent = "DeepSeek · 意外度";
-        const dsDate = document.createElement("span");
-        dsDate.className = "llm-ind-date";
-        dsDate.textContent = ds ? ds.as_of : "未打标";
-        dsHead.appendChild(dsName);
-        dsHead.appendChild(dsDate);
-        dsCard.appendChild(dsHead);
+        function buildAttributionCard(modelKey, titleLabel, rec) {
+          const card = document.createElement("div");
+          card.className = "llm-ind-card " + modelKey;
+          const head = document.createElement("div");
+          head.className = "llm-ind-head";
+          const nameEl = document.createElement("span");
+          nameEl.className = "llm-ind-name";
+          nameEl.textContent = titleLabel;
+          const dateEl = document.createElement("span");
+          dateEl.className = "llm-ind-date";
+          dateEl.textContent = rec ? rec.as_of : "未审计";
+          head.appendChild(nameEl);
+          head.appendChild(dateEl);
+          card.appendChild(head);
 
-        const dsVal = document.createElement("div");
-        dsVal.className = "llm-ind-val";
-        if (ds) {
-          const pill = document.createElement("span");
-          pill.className = "kw-pill" + (ds.veto ? " risk-off" : ds.boost ? " risk-on" : ds.direction === "bearish" ? " watch" : "");
-          pill.textContent = ds.surprise + " / " + ds.direction;
-          dsVal.appendChild(pill);
-          if (ds.veto) {
-            const vp = document.createElement("span");
-            vp.className = "kw-pill risk-off";
-            vp.textContent = "触发否决";
-            dsVal.appendChild(vp);
-          } else if (ds.boost) {
-            const bp = document.createElement("span");
-            bp.className = "kw-pill risk-on";
-            bp.textContent = "强利多补点";
-            dsVal.appendChild(bp);
+          const val = document.createElement("div");
+          val.className = "llm-ind-val";
+          if (rec) {
+            const famCn = rec.primary_family_cn || (rec.surprise ? rec.surprise + "/" + rec.direction : rec.regime || "常规噪音");
+            const actionable = Boolean(rec.actionable);
+            const shock = Number(rec.shock_score != null ? rec.shock_score : (rec.severity || 0));
+            const pill = document.createElement("span");
+            pill.className = "kw-pill" + (rec.structural_alert ? " risk-off" : actionable ? " watch" : "");
+            pill.textContent = famCn;
+            val.appendChild(pill);
+
+            const scPill = document.createElement("span");
+            scPill.className = "kw-pill";
+            scPill.textContent = actionable ? ("冲击度 " + shock.toFixed(2)) : "已判噪音丢弃";
+            val.appendChild(scPill);
+          } else {
+            val.textContent = "暂无记录";
           }
-        } else {
-          dsVal.textContent = "暂无记录";
-        }
-        dsCard.appendChild(dsVal);
-        if (ds && ds.evidence) {
-          const dsNote = document.createElement("div");
-          dsNote.className = "llm-ind-note";
-          dsNote.textContent = ds.evidence;
-          dsCard.appendChild(dsNote);
-        }
-        indGrid.appendChild(dsCard);
+          card.appendChild(val);
 
-        const qwCard = document.createElement("div");
-        qwCard.className = "llm-ind-card qwen";
-        const qw = llmInd.qwen;
-        const qwHead = document.createElement("div");
-        qwHead.className = "llm-ind-head";
-        const qwName = document.createElement("span");
-        qwName.className = "llm-ind-name";
-        qwName.textContent = "Qwen · 风险严重度";
-        const qwDate = document.createElement("span");
-        qwDate.className = "llm-ind-date";
-        qwDate.textContent = qw ? qw.as_of : "未打标";
-        qwHead.appendChild(qwName);
-        qwHead.appendChild(qwDate);
-        qwCard.appendChild(qwHead);
-
-        const qwVal = document.createElement("div");
-        qwVal.className = "llm-ind-val";
-        if (qw) {
-          const pill = document.createElement("span");
-          pill.className = "kw-pill" + (qw.veto || qw.regime === "risk_off" ? " risk-off" : qw.regime === "risk_on" ? " risk-on" : "");
-          pill.textContent = qw.regime + " · sev " + Number(qw.severity || 0).toFixed(2);
-          qwVal.appendChild(pill);
-          const mul = document.createElement("span");
-          mul.className = "kw-pill";
-          mul.textContent = "波动 " + Number(qw.size_multiplier || 1).toFixed(2) + "×";
-          qwVal.appendChild(mul);
-          if (qw.veto) {
-            const vp = document.createElement("span");
-            vp.className = "kw-pill risk-off";
-            vp.textContent = "≥0.6 否决";
-            qwVal.appendChild(vp);
+          if (rec) {
+            const actorNote = document.createElement("div");
+            actorNote.className = "llm-ind-note";
+            if (rec.actionable) {
+              actorNote.textContent =
+                "被迫交易方：" + (rec.forced_actor || "—") +
+                " ｜ 验证数据：" + (rec.verify_metric || "—") +
+                (rec.evidence ? " ｜ 摘录：" + rec.evidence : (rec.note ? " ｜ " + rec.note : ""));
+            } else {
+              actorNote.textContent = rec.note || "无明确被迫交易对手方，按常规媒体噪音丢弃（不干扰主模型信号）。";
+            }
+            card.appendChild(actorNote);
           }
-        } else {
-          qwVal.textContent = "暂无记录";
+          return card;
         }
-        qwCard.appendChild(qwVal);
-        if (qw && qw.note) {
-          const qwNote = document.createElement("div");
-          qwNote.className = "llm-ind-note";
-          qwNote.textContent = qw.note;
-          qwCard.appendChild(qwNote);
-        }
-        indGrid.appendChild(qwCard);
+
+        indGrid.appendChild(buildAttributionCard("deepseek", "DeepSeek · 被迫交易对手方审计", llmInd.deepseek));
+        indGrid.appendChild(buildAttributionCard("qwen", "Qwen · 微观结构与噪音复核", llmInd.qwen));
         secLlm.appendChild(indGrid);
 
         if (Array.isArray(llmInd.recent_days) && llmInd.recent_days.length) {
           const tbl = document.createElement("table");
           tbl.className = "ref-table";
           const cap = document.createElement("caption");
-          cap.textContent = "近 7 日双模型新闻打分记录（strong bearish / sev ≥ 0.6 触发否决）";
+          cap.textContent = "近 7 日双模型四大偏差机制审计（说不出被迫交易对手方的一律归为常规噪音）";
           tbl.appendChild(cap);
           const thead = document.createElement("thead");
           const htr = document.createElement("tr");
-          ["日期", "DeepSeek", "Qwen regime", "sev"].forEach((t) => {
+          ["日期", "DeepSeek 机制家族", "Qwen 机制复核", "冲击度"].forEach((t) => {
             const th = document.createElement("th");
             th.scope = "col";
             th.textContent = t;
@@ -2635,16 +2601,14 @@
             th.scope = "row";
             th.textContent = row.as_of.slice(5);
             const tdDs = document.createElement("td");
-            tdDs.textContent = row.deepseek ? (row.deepseek.surprise + "/" + row.deepseek.direction) : "—";
-            if (row.deepseek && row.deepseek.veto) tdDs.className = "down";
-            else if (row.deepseek && row.deepseek.boost) tdDs.className = "up";
+            tdDs.textContent = row.deepseek ? (row.deepseek.primary_family_cn || "常规噪音") : "—";
+            if (row.deepseek && row.deepseek.structural_alert) tdDs.className = "down";
             const tdQwR = document.createElement("td");
-            tdQwR.textContent = row.qwen ? row.qwen.regime : "—";
-            if (row.qwen && row.qwen.regime === "risk_off") tdQwR.className = "down";
-            else if (row.qwen && row.qwen.regime === "risk_on") tdQwR.className = "up";
+            tdQwR.textContent = row.qwen ? (row.qwen.primary_family_cn || "常规噪音") : "—";
+            if (row.qwen && row.qwen.structural_alert) tdQwR.className = "down";
             const tdQwS = document.createElement("td");
-            tdQwS.textContent = row.qwen ? Number(row.qwen.severity).toFixed(2) : "—";
-            if (row.qwen && row.qwen.veto) tdQwS.className = "down";
+            const shVal = row.qwen && row.qwen.shock_score != null ? row.qwen.shock_score : (row.deepseek ? row.deepseek.shock_score : null);
+            tdQwS.textContent = shVal != null ? Number(shVal).toFixed(2) : "—";
             tr.appendChild(th);
             tr.appendChild(tdDs);
             tr.appendChild(tdQwR);
@@ -2983,59 +2947,36 @@
           container.appendChild(secPoly);
         }
 
-        // 4. 新闻关键字风险扫描 + LLM 日报摘要
+        // 4. 四大定价偏差确定性扫描 + 噪音筛除统计
         const secKw = document.createElement("section");
         secKw.className = "news-section";
         const h2Kw = document.createElement("h2");
-        h2Kw.textContent = "新闻情绪关键字扫描（近 " + (kw.items ?? 0) + " 条标题）";
+        h2Kw.textContent =
+          "四大定价偏差机制扫描（近 " + (kw.items ?? 0) + " 条标题 · 已剔除 " + (kw.noise_filtered ?? 0) + " 条常规股评/杂讯）";
         secKw.appendChild(h2Kw);
 
         const kwBar = document.createElement("div");
         kwBar.className = "kw-bar";
-        if (kw.veto_watch) {
-          const watch = document.createElement("span");
-          watch.className = "kw-pill watch";
-          watch.textContent = "⚠ 风险词 ≥2（否决观察）";
-          kwBar.appendChild(watch);
-        }
-        (kw.risk_off_hits || []).forEach((tag) => {
+        (kw.active_families_cn || []).forEach((famCn) => {
           const pill = document.createElement("span");
-          pill.className = "kw-pill risk-off";
-          pill.textContent = "− " + tag;
-          kwBar.appendChild(pill);
-        });
-        (kw.risk_on_hits || []).forEach((tag) => {
-          const pill = document.createElement("span");
-          pill.className = "kw-pill risk-on";
-          pill.textContent = "+ " + tag;
-          kwBar.appendChild(pill);
-        });
-        const neutralTags = (kw.hits || []).filter(
-          (t) => !(kw.risk_off_hits || []).includes(t) && !(kw.risk_on_hits || []).includes(t)
-        );
-        neutralTags.slice(0, 8).forEach((tag) => {
-          const pill = document.createElement("span");
-          pill.className = "kw-pill";
-          pill.textContent = tag;
+          pill.className = "kw-pill watch";
+          pill.textContent = famCn;
           kwBar.appendChild(pill);
         });
         if (!kwBar.childNodes.length) {
           const none = document.createElement("span");
           none.className = "note";
-          none.textContent = "近期标题未命中特定宏观风险/利好关键字。";
+          none.textContent = "近期标题未检出明确被迫交易机制（常规涨跌复盘与非市场杂讯已静默过滤）。";
           kwBar.appendChild(none);
         }
         secKw.appendChild(kwBar);
 
-        if (bundle.daily_llm) {
-          const llmNote = document.createElement("div");
-          llmNote.className = "note";
-          llmNote.textContent =
-            "LLM 日报（" + (bundle.daily_llm.as_of || "—") + "）：" +
-            (bundle.daily_llm.tone || "neutral") +
-            " · 置信度 " + Number(bundle.daily_llm.confidence || 0).toFixed(2) +
-            (bundle.daily_llm.note ? " — " + bundle.daily_llm.note : "");
-          secKw.appendChild(llmNote);
+        if (kw.actionable && kw.forced_actor) {
+          const mechNote = document.createElement("div");
+          mechNote.className = "note";
+          mechNote.textContent =
+            "潜在被迫交易方：" + kw.forced_actor + " ｜ 盘面检验数据：" + (kw.verify_metric || "跨资产因子");
+          secKw.appendChild(mechNote);
         }
         container.appendChild(secKw);
 
@@ -3522,25 +3463,30 @@
           ? " (依据美股 " + data.latest.us_date + ")"
           : "";
         const chLatest = data.champion && data.champion.latest ? data.champion.latest : null;
+        const rw = chLatest && chLatest.risk_wall ? chLatest.risk_wall : null;
         const tpTag = chLatest && chLatest.p_tp_5d != null
           ? " · 5d止盈概率 " + (Number(chLatest.p_tp_5d) * 100).toFixed(1) + "%"
           : "";
         const aiTag = chLatest && chLatest.p_up_5d != null
-          ? " · A100 AI 5d看涨 " + (Number(chLatest.p_up_5d) * 100).toFixed(1) + "%" + tpTag
+          ? " · V6 AI 5d看涨 " + (Number(chLatest.p_up_5d) * 100).toFixed(1) + "%" + tpTag
           : "";
+        const rwActiveTag = rw
+          ? (" · 风控仓位 ≤" + Math.round(Number(rw.active_cap_if_triggered_pct || 0)) + "% (止损 -" + Number(rw.stop_loss_pct || 0).toFixed(1) + "%" + (rw.drift_tripped ? " · ⚠DRIFT降级" : "") + ")")
+          : "";
+        const rwWaitTag = (rw && rw.drift_tripped) ? " · [⚠DRIFT回撤保护]" : "";
         const modePrefix = (chLatest && engineMode === "low")
           ? "[低频模式] "
           : (chLatest && engineMode === "high") ? "[高频模式] " : "";
         const waitWord = engineMode === "low" ? "低频待机 (未达极端阈值)" : "观望 (HOLD)";
         if (buySig) {
           el.style.color = "var(--green-text)";
-          el.textContent = modePrefix + day + statusTag + usRef + " → ▲ 今日信号: 买入 (BUY)" + aiTag;
+          el.textContent = modePrefix + day + statusTag + usRef + " → ▲ 今日信号: 买入 (BUY)" + aiTag + rwActiveTag;
         } else if (sellSig) {
           el.style.color = "var(--red)";
-          el.textContent = modePrefix + day + statusTag + usRef + " → ▼ 今日信号: 卖出 (SELL)" + aiTag;
+          el.textContent = modePrefix + day + statusTag + usRef + " → ▼ 今日信号: 卖出 (SELL)" + aiTag + rwActiveTag;
         } else {
           el.style.color = "var(--muted)";
-          el.textContent = modePrefix + day + statusTag + usRef + " → 今日信号: " + waitWord + aiTag;
+          el.textContent = modePrefix + day + statusTag + usRef + " → 今日信号: " + waitWord + aiTag + rwWaitTag;
         }
       }
 

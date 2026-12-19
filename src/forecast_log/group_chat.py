@@ -144,6 +144,26 @@ def build_market_context(root: Path, market: str) -> dict:
         r = (b.close / pc - 1.0) if pc else 0.0
         recent5_parts.append(f"{b.date.isoformat()[5:]} {b.close:.2f}({_fmt_pct(r)})")
 
+    ext_line = None
+    if mkt in ("spy", "qqq"):
+        try:
+            from forecast_log.yahoo import fetch_extended_hours
+
+            ext_data = fetch_extended_hours(symbol, timeout=5.0)
+            ext_price = ext_data.get("extended_price")
+            ext_pct = ext_data.get("extended_change_pct")
+            reg_close = ext_data.get("regular_close")
+            ext_sess = ext_data.get("extended_session")
+            if ext_price is not None and ext_pct is not None and reg_close is not None and ext_sess in ("pre", "post"):
+                sess_cn = "盘后" if ext_sess == "post" else "盘前"
+                t_et = ext_data.get("extended_time_et") or ""
+                ext_line = (
+                    f"   美股{sess_cn}实时情绪（{t_et}）：最新 {ext_price:.2f}"
+                    f"（较正股收盘 {reg_close:.2f} {_fmt_pct(ext_pct)}），仅作情绪与预期跳空参考"
+                )
+        except Exception:
+            pass
+
     lines = [
         f"【标的】{label} · 基准日 {latest.date.isoformat()}（{status_str}）",
         (
@@ -152,6 +172,8 @@ def build_market_context(root: Path, market: str) -> dict:
             + (f"；{sig_line}" if sig_line else "")
         ),
     ]
+    if ext_line:
+        lines.append(ext_line)
     if w5:
         lines.append(
             f"2. 最近 5 天（{w5['from_date']} → {w5['to_date']}，{w5['sessions']} 个交易日）："

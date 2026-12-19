@@ -55,7 +55,7 @@ def test_champion_cross_market_enrichment_and_oos_precision():
     assert status["model_version"] == "v5_highfreq_and_v4_sniper_numpy"
 
     min_hf_buy_n = {"spy": 280, "qqq": 280, "ssec": 170}
-    min_hf_buy_hit = {"spy": 0.705, "qqq": 0.710, "ssec": 0.720}
+    min_hf_buy_hit = {"spy": 0.705, "qqq": 0.710, "ssec": 0.740}
 
     for mkt in ("spy", "qqq", "ssec"):
         assert mkt in status["markets"]

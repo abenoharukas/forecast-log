@@ -592,12 +592,13 @@
         <div class="pane-head">
           <span class="name" id="pane-name">Cross-asset composite → 5-day BUY &amp; SELL signals</span>
           <span class="sub" id="live-call" style="font-weight:500;">—</span>
+          <span class="sub" id="extended-hours-badge" style="font-weight:500;display:none;"></span>
           <span class="sub" id="rule" title="Click to configure context factors">—</span>
           <span class="sub">BUY (below): <b style="color:#00c853">▲ green</b> d3↑ · <b style="color:#ff9100">▲ amber</b> d4-5↑ · <b style="color:#64748b">▲ grey</b> miss · <b style="color:#0091ea">▲ blue</b> pending | SELL (above): <b style="color:#e53935">▼ red</b> d3↓ · <b style="color:#9c27b0">▼ violet</b> d4-5↓ · <b style="color:#64748b">▼ grey</b> miss · <b style="color:#d500f9">▼ pink</b> pending</span>
           <span class="sub" id="readout">hover a candle: open / high / low / close, plus day-3 and day-5 outcomes</span>
           <div class="pane-toggles">
             <span class="group" id="engine-mode" role="group" aria-label="信号频率模式" style="display:inline-flex;gap:4px;">
-              <button class="toggle active" type="button" data-engine="high" aria-pressed="true" title="高频模式（V5 双阶段元集成：2015+ 十年间出手 176–289 次，年均 15–24 次，样本外 5d 胜率 70.6%–72.7% / d3-d5 止盈率 79.6%–81.5% / 买卖总胜率 70.7%–72.2%）">高频模式</button>
+              <button class="toggle active" type="button" data-engine="high" aria-pressed="true" title="高频模式（V5 双阶段元集成：2015+ 十年间出手 175–289 次，年均 15–24 次，样本外 5d 胜率 70.6%–74.3% / d3-d5 止盈率 79.6%–82.3% / 买卖总胜率 70.7%–73.8%）">高频模式</button>
               <button class="toggle" type="button" data-engine="low" aria-pressed="false" title="低频模式（V4 极低频精选模型：2015+ 十年间仅出手 27–38 次极端错杀共振点，年均 ~2–3 次，样本外 5d 胜率 71.4%–81.6% / d3-d5 止盈率 82.9%–92.1%）">低频模式</button>
             </span>
             <span class="group" id="sig-filter" role="group" aria-label="Signal direction" style="display:inline-flex;gap:4px;">
@@ -3543,6 +3544,46 @@
         }
       }
 
+      async function loadExtendedHours(marketKey, { force = false } = {}) {
+        const el = document.querySelector("#extended-hours-badge");
+        if (!el) return;
+        if (marketKey !== "spy" && marketKey !== "qqq") {
+          el.style.display = "none";
+          el.textContent = "";
+          return;
+        }
+        try {
+          const url = "/api/extended-hours?market=" + encodeURIComponent(marketKey) + (force ? "&force=1" : "") + "&t=" + Date.now();
+          const res = await fetch(url);
+          if (!res.ok) { el.style.display = "none"; return; }
+          const d = await res.json();
+          if (activeMarket !== marketKey) return;
+          if (!d || !d.ok || !d.supported) { el.style.display = "none"; return; }
+          if (d.extended_session === "pre" || d.extended_session === "post") {
+            const label = d.extended_session === "post" ? "盘后" : "盘前";
+            const pct = Number(d.extended_change_pct || 0) * 100;
+            const sign = pct >= 0 ? "+" : "−";
+            const clsColor = pct > 0 ? "var(--green-text)" : (pct < 0 ? "var(--red)" : "var(--muted)");
+            const regTxt = d.regular_close != null ? " · 较收盘 " + Number(d.regular_close).toFixed(2) : "";
+            el.style.color = clsColor;
+            el.textContent = label + " " + Number(d.extended_price).toFixed(2) + " (" + sign + Math.abs(pct).toFixed(2) + "%)" + regTxt;
+            const volTxt = d.extended_volume != null ? (" · 成交量 " + Number(d.extended_volume).toLocaleString()) : "";
+            const timeTxt = [d.extended_time_et, d.extended_time_bj].filter(Boolean).join(" / ");
+            el.title = (timeTxt ? timeTxt + volTxt + "\n" : "") + "美股盘前/盘后实时报价，反映最新情绪与预期跳空，不直接改写日线模型。";
+            el.style.display = "inline";
+          } else if (d.session_phase === "regular") {
+            el.style.color = "var(--muted)";
+            el.textContent = "美股盘中交易中";
+            el.title = "当前处于美股正股交易时段（09:30–16:00 ET）";
+            el.style.display = "inline";
+          } else {
+            el.style.display = "none";
+          }
+        } catch (_) {
+          el.style.display = "none";
+        }
+      }
+
       function syncEngineButtons() {
         const grp = document.querySelector("#engine-mode");
         if (!grp) return;
@@ -3691,6 +3732,9 @@
               await loadMarket(activeMarket);
             }
           }
+          if (activeMarket === "spy" || activeMarket === "qqq") {
+            loadExtendedHours(activeMarket, { force });
+          }
         } catch (_) {
           // Static server without /api/refresh: ignore gracefully
         } finally {
@@ -3772,6 +3816,7 @@
           });
 
           renderAside(cfg.key, data);
+          loadExtendedHours(cfg.key);
           if (newsBundle) renderNewsPanel(newsBundle);
           loadMarketChat(cfg.key);
           loadMajorEvents(cfg.key);

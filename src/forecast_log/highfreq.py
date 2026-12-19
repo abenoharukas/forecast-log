@@ -10,7 +10,7 @@ Zero PyTorch / LightGBM / XGBoost / Pandas dependencies at runtime:
 """
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from datetime import date
 import json
 import math
@@ -47,6 +47,7 @@ ALL_V5_COLS = [
     "fxi_r1", "fxi_r5", "ashr_r1", "cny_r20",
     "short_z20_us", "huijin_mean_z20", "huijin_trig",
     "cpi_win", "nfp_win", "fomc_eve", "to_fomc", "fin_sent_z60", "fin_neg_z60",
+    "div_growth_r20", "sh_sz_r20", "sz_vol_z20",
     "gap_ret", "gap_z", "tom_flag", "dow_mon", "dow_fri",
 ]
 
@@ -110,6 +111,7 @@ def load_highfreq_weights() -> dict[str, Any] | None:
             "live_thr_buy": float(lthr[0]),
             "live_thr_strong": float(lthr[1]),
             "live_exp_base": float(lthr[2]),
+            "live_dg_veto": float(lthr[3]) if len(lthr) >= 4 else 999.0,
         }
 
     _HIGHFREQ_CACHE = {
@@ -175,6 +177,9 @@ def _stationary_prior(mkt: str, X_meta: np.ndarray, col_map: dict[str, int], rb9
             + 0.25 * np.clip(g("vol_z20"), -0.5, 2.2)
             - 0.20 * np.clip(g("fin_neg_z60"), -1.0, 2.5)
             - 0.50 * np.clip(g("gap_z") - 0.5, 0.0, 3.0)
+            - (5.5 * np.clip(g("div_growth_r20"), -0.14, 0.14) if "div_growth_r20" in col_map else 0.0)
+            - (3.0 * np.clip(g("sh_sz_r20"), -0.10, 0.10) if "sh_sz_r20" in col_map else 0.0)
+            + (0.20 * np.clip(g("sz_vol_z20"), -1.0, 2.2) if "sz_vol_z20" in col_map else 0.0)
         )
     return 1.0 / (1.0 + np.exp(-np.clip(sc, -10.0, 10.0)))
 
@@ -421,6 +426,61 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
     vix_revert1 = -slret(vix, 1)
     hyg_tlt_r5 = slret(hyg / np.where(tlt > 0, tlt, np.nan), 5)
 
+    ss_dates = ssec_b["dates"]
+    n_ss = len(ss_dates)
+    ss_close = np.array(ssec_b["c"], dtype=np.float64)
+
+    def _cn_align_on_ssec(sym: str, use_vol: bool = False) -> np.ndarray:
+        arr = np.full(n_ss, np.nan)
+        eb = bars.get(sym)
+        if not eb or not eb["dates"]:
+            return arr
+        ed = eb["dates"]
+        ev = eb["v"] if use_vol else eb["c"]
+        for i_s, d_s in enumerate(ss_dates):
+            j_e = bisect_right(ed, d_s) - 1
+            if j_e >= 0 and math.isfinite(ev[j_e]) and ev[j_e] > 0:
+                arr[i_s] = float(ev[j_e])
+        return arr
+
+    def _cn_lret20(a: np.ndarray) -> np.ndarray:
+        out_r = np.full(n_ss, np.nan)
+        if n_ss <= 20:
+            return out_r
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ok = (a[20:] > 0) & (a[:-20] > 0) & np.isfinite(a[20:]) & np.isfinite(a[:-20])
+            sl = np.full(n_ss - 20, np.nan)
+            sl[ok] = np.log(a[20:][ok] / a[:-20][ok])
+            out_r[20:] = sl
+        return out_r
+
+    def _map_ss_to_all(vals_ss: np.ndarray) -> np.ndarray:
+        out_a = np.full(n_all, np.nan)
+        for d_s, val_v in zip(ss_dates, vals_ss):
+            pos = d_idx_map.get(d_s)
+            if pos is not None and math.isfinite(val_v):
+                out_a[pos] = float(val_v)
+        last_v = math.nan
+        for i_a in range(n_all):
+            if math.isfinite(out_a[i_a]):
+                last_v = out_a[i_a]
+            else:
+                out_a[i_a] = last_v
+        return out_a
+
+    div_r20 = _cn_lret20(_cn_align_on_ssec("510880.SS"))
+    cyb_r20 = _cn_lret20(_cn_align_on_ssec("159915.SZ"))
+    sz_r20 = _cn_lret20(_cn_align_on_ssec("399001.SZ"))
+    sz_v_ss = _cn_align_on_ssec("399001.SZ", use_vol=True)
+    dg_ss = div_r20 - np.where(np.isfinite(cyb_r20), cyb_r20, sz_r20)
+    shsz_ss = _cn_lret20(ss_close) - sz_r20
+    with np.errstate(divide="ignore", invalid="ignore"):
+        szvol_ss = _roll_z(np.where(sz_v_ss > 0, np.log(sz_v_ss), np.nan), 20, 15)
+
+    div_growth_r20 = _map_ss_to_all(dg_ss)
+    sh_sz_r20 = _map_ss_to_all(shsz_ss)
+    sz_vol_z20 = _map_ss_to_all(szvol_ss)
+
     cross_mat = np.column_stack([
         comp5, comp5_pct, f1, f2, f3, f4, f5,
         sdiff(tnx, 5), _roll_z(tnx - fvx, 252, 40),
@@ -438,6 +498,7 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
         ((to_nfp >= 3.0) & (to_nfp <= 7.0) & (comp5_pct >= 0.5)).astype(np.float64),
         (to_fomc <= 1.0).astype(np.float64), to_fomc,
         _roll_z(fs, 60, 20), _roll_z(fn, 60, 20),
+        div_growth_r20, sh_sz_r20, sz_vol_z20,
     ]).astype(np.float64)
 
     idx_all = {c: i for i, c in enumerate(ALL_V5_COLS)}
@@ -608,7 +669,9 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
 
             tb = mm["live_thr_buy"]
             ts = mm["live_thr_strong"]
-            is_b = 1 if (rb_sub[k_i] and phf >= tb) else 0
+            dg_now = float(np.nan_to_num(X_sub[k_i, idx_all["div_growth_r20"]], nan=0.0)) if "div_growth_r20" in idx_all else 0.0
+            dg_ok = True if mkt in ("spy", "qqq") else (dg_now <= mm.get("live_dg_veto", 999.0))
+            is_b = 1 if (rb_sub[k_i] and dg_ok and phf >= tb) else 0
 
             v3_s_ok = bool(crec is not None and crec.get("p_v3", crec["p_up_5d"]) <= crec.get("thr_03", crec["thr_05"]))
             v4_sm = (srec["p_sniper_sell"] - srec["sell_q985"]) if srec is not None else -1.0
@@ -620,7 +683,7 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
             elif mkt == "qqq":
                 is_s = 1 if (not is_b and v3_s_ok and d200_now <= 0.50) else 0
             else:
-                is_s = 1 if (not is_b and (v4_sm >= 0.0 or (v3_s_ok and (not tom_now) and v4_sm >= -0.010))) else 0
+                is_s = 1 if (not is_b and (v4_sm >= 0.0 or (v3_s_ok and (not tom_now) and v4_sm >= -0.005))) else 0
 
             ptp_blend = 0.55 * float(ptp_arr[k_i]) + 0.45 * (srec["p_tp_5d"] if srec is not None else float(ptp_arr[k_i]))
             mkt_map[d_s] = {

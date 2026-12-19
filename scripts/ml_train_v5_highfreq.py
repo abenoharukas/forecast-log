@@ -13,7 +13,7 @@ Strictly Point-in-Time & Zero Lookahead Leakage:
 """
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from datetime import UTC, date, datetime
 import json
 import math
@@ -58,6 +58,7 @@ CN_META_COLS = [
     "r60", "dd60", "dist200_z", "s5", "s10", "vol_z20",
     "tom_flag", "qqq_spy_r20", "f4_hygtlt20", "f3_dxy20",
     "huijin_mean_z20", "fxi_r1", "cny_r20", "clv", "gap_z", "fin_neg_z60", "to_fomc", "comp5",
+    "div_growth_r20", "sh_sz_r20", "sz_vol_z20",
 ]
 
 ALL_V5_COLS = [
@@ -72,6 +73,7 @@ ALL_V5_COLS = [
     "fxi_r1", "fxi_r5", "ashr_r1", "cny_r20",
     "short_z20_us", "huijin_mean_z20", "huijin_trig",
     "cpi_win", "nfp_win", "fomc_eve", "to_fomc", "fin_sent_z60", "fin_neg_z60",
+    "div_growth_r20", "sh_sz_r20", "sz_vol_z20",
     "gap_ret", "gap_z", "tom_flag", "dow_mon", "dow_fri",
 ]
 
@@ -475,6 +477,9 @@ def compute_stationary_prior(mkt: str, X_meta: np.ndarray, col_map: dict[str, in
             + 0.25 * np.clip(g("vol_z20"), -0.5, 2.2)
             - 0.20 * np.clip(g("fin_neg_z60"), -1.0, 2.5)
             - 0.50 * np.clip(g("gap_z") - 0.5, 0.0, 3.0)
+            - (5.5 * np.clip(g("div_growth_r20"), -0.14, 0.14) if "div_growth_r20" in col_map else 0.0)
+            - (3.0 * np.clip(g("sh_sz_r20"), -0.10, 0.10) if "sh_sz_r20" in col_map else 0.0)
+            + (0.20 * np.clip(g("sz_vol_z20"), -1.0, 2.2) if "sz_vol_z20" in col_map else 0.0)
         )
     return 1.0 / (1.0 + np.exp(-np.clip(sc, -10.0, 10.0)))
 
@@ -657,6 +662,61 @@ def build_datasets() -> dict[str, dict[str, Any]]:
     vix_revert1 = -slret(vix, 1)
     hyg_tlt_r5 = slret(hyg / np.where(tlt > 0, tlt, np.nan), 5)
 
+    ss_dates = ssec_b["dates"]
+    n_ss = len(ss_dates)
+    ss_close = np.array(ssec_b["c"], dtype=np.float64)
+
+    def _cn_align_on_ssec(sym: str, use_vol: bool = False) -> np.ndarray:
+        arr = np.full(n_ss, np.nan)
+        eb = bars.get(sym)
+        if not eb or not eb["dates"]:
+            return arr
+        ed = eb["dates"]
+        ev = eb["v"] if use_vol else eb["c"]
+        for i_s, d_s in enumerate(ss_dates):
+            j_e = bisect_right(ed, d_s) - 1
+            if j_e >= 0 and math.isfinite(ev[j_e]) and ev[j_e] > 0:
+                arr[i_s] = float(ev[j_e])
+        return arr
+
+    def _cn_lret20(a: np.ndarray) -> np.ndarray:
+        out_r = np.full(n_ss, np.nan)
+        if n_ss <= 20:
+            return out_r
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ok = (a[20:] > 0) & (a[:-20] > 0) & np.isfinite(a[20:]) & np.isfinite(a[:-20])
+            sl = np.full(n_ss - 20, np.nan)
+            sl[ok] = np.log(a[20:][ok] / a[:-20][ok])
+            out_r[20:] = sl
+        return out_r
+
+    def _map_ss_to_all(vals_ss: np.ndarray) -> np.ndarray:
+        out_a = np.full(n_all, np.nan)
+        for d_s, val_v in zip(ss_dates, vals_ss):
+            pos = d_idx_map.get(d_s)
+            if pos is not None and math.isfinite(val_v):
+                out_a[pos] = float(val_v)
+        last_v = math.nan
+        for i_a in range(n_all):
+            if math.isfinite(out_a[i_a]):
+                last_v = out_a[i_a]
+            else:
+                out_a[i_a] = last_v
+        return out_a
+
+    div_r20 = _cn_lret20(_cn_align_on_ssec("510880.SS"))
+    cyb_r20 = _cn_lret20(_cn_align_on_ssec("159915.SZ"))
+    sz_r20 = _cn_lret20(_cn_align_on_ssec("399001.SZ"))
+    sz_v_ss = _cn_align_on_ssec("399001.SZ", use_vol=True)
+    dg_ss = div_r20 - np.where(np.isfinite(cyb_r20), cyb_r20, sz_r20)
+    shsz_ss = _cn_lret20(ss_close) - sz_r20
+    with np.errstate(divide="ignore", invalid="ignore"):
+        szvol_ss = _roll_z(np.where(sz_v_ss > 0, np.log(sz_v_ss), np.nan), 20, 15)
+
+    div_growth_r20 = _map_ss_to_all(dg_ss)
+    sh_sz_r20 = _map_ss_to_all(shsz_ss)
+    sz_vol_z20 = _map_ss_to_all(szvol_ss)
+
     cross_mat = np.column_stack([
         comp5, comp5_pct, f1, f2, f3, f4, f5,
         sdiff(tnx, 5), _roll_z(tnx - fvx, 252, 40),
@@ -674,13 +734,14 @@ def build_datasets() -> dict[str, dict[str, Any]]:
         ((to_nfp >= 3.0) & (to_nfp <= 7.0) & (comp5_pct >= 0.5)).astype(np.float64),
         (to_fomc <= 1.0).astype(np.float64), to_fomc,
         _roll_z(fs, 60, 20), _roll_z(fn, 60, 20),
+        div_growth_r20, sh_sz_r20, sz_vol_z20,
     ]).astype(np.float64)
 
     idx_all = {c: i for i, c in enumerate(ALL_V5_COLS)}
     out: dict[str, dict[str, Any]] = {}
 
     for mkt, sym in (("spy", "SPY"), ("qqq", "QQQ"), ("ssec", "000001.SS")):
-        doc = load_cross_market(ROOT, mkt)
+        doc = load_cross_market(ROOT, mkt, _include_cross_ref=False)
         assert doc is not None
         comp_doc = doc["components"]
         b = bars[sym]
@@ -1054,10 +1115,14 @@ def train_and_export() -> None:
         oos_indices = np.where(oos_mask_all)[0]
         v5_oos = np.full(n, np.nan)
         tp_oos = np.full(n, np.nan)
+        rb_q12_oos = np.full(n, np.nan)
         rb_q20_oos = np.full(n, np.nan)
         rb_q25_oos = np.full(n, np.nan)
         rb_q35_oos = np.full(n, np.nan)
         rb_q55_oos = np.full(n, np.nan)
+        dg_veto_oos = np.full(n, np.inf)
+        dg_raw = X_meta[:, col_map["div_growth_r20"]] if "div_growth_r20" in col_map else np.zeros(n)
+        dg_arr = np.nan_to_num(dg_raw, nan=0.0)
 
         for year in range(2015, 2027):
             s0, s1_dt = f"{year}-01-01", f"{year + 1}-01-01"
@@ -1079,7 +1144,14 @@ def train_and_export() -> None:
 
             v5_oos[te] = pv5_te
             tp_oos[te] = ptp_te
-            tr_rb_vals = pv5_tr[rb9[tr_c]]
+            if mkt == "ssec":
+                tr_dg_fin = dg_raw[tr_c][np.isfinite(dg_raw[tr_c])]
+                v_thr = float(np.quantile(tr_dg_fin, 0.75)) if len(tr_dg_fin) >= 50 else 0.06
+                dg_veto_oos[te] = v_thr
+                tr_rb_vals = pv5_tr[rb9[tr_c] & (dg_arr[tr_c] <= v_thr)]
+            else:
+                tr_rb_vals = pv5_tr[rb9[tr_c]]
+            rb_q12_oos[te] = float(np.quantile(tr_rb_vals, 0.12))
             rb_q20_oos[te] = float(np.quantile(tr_rb_vals, 0.20))
             rb_q25_oos[te] = float(np.quantile(tr_rb_vals, 0.25))
             rb_q35_oos[te] = float(np.quantile(tr_rb_vals, 0.35))
@@ -1124,12 +1196,12 @@ def train_and_export() -> None:
                 is_b = 1 if (rb9[idx] and p_hf[idx] >= tb) else 0
                 is_s = 1 if (not is_b and v3_s_ok[idx] and d200_arr[idx] <= 0.50) else 0
             else:
-                # SSEC: 9-Switch + V5 Meta >= ex-ante q35 (`183` BUY + `29` SELL = `212` OOS calls, `72.68%` 5d, `80.33%` d3/d5)
-                tb = float(rb_q35_oos[idx])
+                # SSEC: 9-Switch + Causal Defensive-Huddle Veto (div_growth_r20 <= ex-ante q75) + V5 Meta >= ex-ante q12
+                tb = float(rb_q12_oos[idx])
                 ts = float(rb_q55_oos[idx])
-                is_b = 1 if (rb9[idx] and p_hf[idx] >= tb) else 0
+                is_b = 1 if (rb9[idx] and (dg_arr[idx] <= float(dg_veto_oos[idx])) and p_hf[idx] >= tb) else 0
                 v4_hit_s = np.isfinite(v4_s_margin[idx]) and v4_s_margin[idx] >= 0.0
-                v3_hit_s = v3_s_ok[idx] and (not tom_arr[idx]) and np.isfinite(v4_s_margin[idx]) and v4_s_margin[idx] >= -0.010
+                v3_hit_s = v3_s_ok[idx] and (not tom_arr[idx]) and np.isfinite(v4_s_margin[idx]) and v4_s_margin[idx] >= -0.005
                 is_s = 1 if (not is_b and (v4_hit_s or v3_hit_s)) else 0
 
             buy_flag[idx] = is_b
@@ -1158,6 +1230,7 @@ def train_and_export() -> None:
 
         # Store live reference distribution & thresholds in `.npz`
         past_rb_oos = oos_mask_all & np.isfinite(y5) & rb9 & np.isfinite(p_hf)
+        live_dg_veto = 999.0
         if mkt == "spy":
             live_tb = float(np.quantile(p_hf[past_rb_oos], 0.20))
             live_ts = float(np.quantile(p_hf[past_rb_oos], 0.55))
@@ -1166,8 +1239,11 @@ def train_and_export() -> None:
             live_tb = live_base + 0.012
             live_ts = live_base + 0.035
         else:
-            live_tb = float(np.quantile(pv5_live_tr[rb9[tr_live]], 0.35))
-            live_ts = float(np.quantile(pv5_live_tr[rb9[tr_live]], 0.55))
+            live_dg_fin = dg_raw[tr_live][np.isfinite(dg_raw[tr_live])]
+            live_dg_veto = float(np.quantile(live_dg_fin, 0.75)) if len(live_dg_fin) >= 50 else 0.06
+            rb_live_eff = rb9[tr_live] & (dg_arr[tr_live] <= live_dg_veto)
+            live_tb = float(np.quantile(pv5_live_tr[rb_live_eff], 0.12))
+            live_ts = float(np.quantile(pv5_live_tr[rb_live_eff], 0.55))
 
         pfx = f"mkt_{mkt}"
         npz_payload[f"{pfx}.med"] = prod_m["med"]
@@ -1180,7 +1256,7 @@ def train_and_export() -> None:
         for mi, mw in enumerate(prod_m["mlps"]):
             for wk, wv in mw.items():
                 npz_payload[f"{pfx}.mlp{mi}.{wk}"] = wv
-        npz_payload[f"{pfx}.live_thr"] = np.array([live_tb, live_ts, float(exp_base[-1])], dtype=np.float32)
+        npz_payload[f"{pfx}.live_thr"] = np.array([live_tb, live_ts, float(exp_base[-1]), live_dg_veto], dtype=np.float32)
 
         # Compute exact OOS benchmark report (2015-2026 & 2020-2026) matching `web/points.html::computeOosModeStats`
         def summarize_slice(start_dt: str) -> dict[str, Any]:

@@ -413,6 +413,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._handle_refresh(force="force=1" in query)
             return
 
+        if path.rstrip("/") == "/api/extended-hours":
+            from urllib.parse import parse_qs
+            from forecast_log.yahoo import fetch_extended_hours
+
+            qs = parse_qs(query)
+            market = (qs.get("market") or ["spy"])[0].lower()
+            force = (qs.get("force") or ["0"])[0] == "1"
+            us_symbols = {"spy": "SPY", "qqq": "QQQ", "ndx": "QQQ"}
+            sym = us_symbols.get(market)
+            if not sym:
+                self._send_json({"ok": True, "supported": False, "market": market}, "unsupported")
+                return
+            try:
+                ext = fetch_extended_hours(sym, timeout=10.0, force=force)
+                self._send_json({"ok": True, "supported": True, "market": market, **ext}, "unavailable")
+            except Exception as exc:
+                self._send_json({"ok": False, "supported": True, "market": market, "error": str(exc)}, "unavailable")
+            return
+
         if path.rstrip("/") == "/api/news":
             from urllib.parse import parse_qs
             from forecast_log.news_feed import load_news_bundle

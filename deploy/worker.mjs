@@ -197,6 +197,11 @@ export default {
         return await loadSignalDetail(db, env, url, { market, dateStr, usDateStr });
       }
 
+      if (clean === "/api/extended-hours") {
+        const market = (url.searchParams.get("market") || "spy").toLowerCase();
+        return await fetchExtendedHoursResponse(market);
+      }
+
       return env.ASSETS.fetch(request);
     } finally {
       const closing = db.close();
@@ -1285,6 +1290,8 @@ const FUYAO_SYMBOL_MAP = {
   "510050.SS": ["etf", "510050.SH"],
   "510500.SS": ["etf", "510500.SH"],
   "159919.SZ": ["etf", "159919.SZ"],
+  "510880.SS": ["etf", "510880.SH"],
+  "159915.SZ": ["etf", "159915.SZ"],
 };
 
 function resolveFuyaoApiKey(env) {
@@ -2818,5 +2825,116 @@ async function loadSignalDetail(db, env, url, { market = "ndx", dateStr, usDateS
     });
   } catch (err) {
     return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);
+  }
+}
+
+async function fetchExtendedHoursResponse(market) {
+  const usSymbols = { spy: "SPY", qqq: "QQQ", ndx: "QQQ" };
+  const symbol = usSymbols[market];
+  if (!symbol) return json({ ok: true, supported: false, market });
+  try {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1m&range=1d&includePrePost=true`;
+    const res = await fetch(url, { headers: { "User-Agent": "forecast-log" } });
+    if (!res.ok) return json({ ok: false, supported: true, market, error: `Yahoo HTTP ${res.status}` });
+    const payload = await res.json();
+    const result = payload?.chart?.result?.[0];
+    if (!result) return json({ ok: false, supported: true, market, error: "Empty Yahoo chart result" });
+    const meta = result.meta || {};
+    const periods = meta.currentTradingPeriod || {};
+    const preP = periods.pre || {};
+    const regP = periods.regular || {};
+    const postP = periods.post || {};
+    const inPeriod = (ts, p, incEnd = false) => p.start != null && p.end != null && (incEnd ? (ts >= p.start && ts <= p.end) : (ts >= p.start && ts < p.end));
+    const stamps = result.timestamp || [];
+    const q = result.indicators?.quote?.[0] || {};
+    const closes = q.close || [];
+    const vols = q.volume || [];
+    const nyPartsFmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/New_York",
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
+    });
+    const parseNy = (ts) => {
+      const parts = nyPartsFmt.formatToParts(new Date(ts * 1000));
+      const get = (t) => parts.find((p) => p.type === t).value;
+      return {
+        day: `${get("year")}-${get("month")}-${get("day")}`,
+        hm: Number(get("hour")) * 60 + Number(get("minute")),
+      };
+    };
+    const valid = [];
+    for (let i = 0; i < stamps.length; i++) {
+      const ts = stamps[i];
+      const c = closes[i];
+      if (ts == null || c == null || c <= 0) continue;
+      const ny = parseNy(Number(ts));
+      valid.push([Number(ts), ny.day, ny.hm, Math.round(Number(c) * 10000) / 10000, Math.max(0, Number(vols[i] || 0))]);
+    }
+    const latestDay = valid.length ? valid[valid.length - 1][1] : null;
+    const buckets = { pre: [], regular: [], post: [] };
+    for (const [ts, day, hm, c, v] of valid) {
+      if (day !== latestDay) continue;
+      const item = [ts, c, v];
+      if (hm >= 240 && hm < 570) buckets.pre.push(item);
+      else if (hm >= 570 && hm < 960) buckets.regular.push(item);
+      else if (hm >= 960 && hm <= 1200) buckets.post.push(item);
+    }
+    const nowEpoch = Math.floor(Date.now() / 1000);
+    let sessionPhase = "closed";
+    if (inPeriod(nowEpoch, preP)) sessionPhase = "pre";
+    else if (inPeriod(nowEpoch, regP)) sessionPhase = "regular";
+    else if (inPeriod(nowEpoch, postP, true)) sessionPhase = "post";
+
+    const regClose = buckets.regular.length
+      ? buckets.regular[buckets.regular.length - 1][1]
+      : (meta.regularMarketPrice > 0 ? Math.round(Number(meta.regularMarketPrice) * 10000) / 10000
+        : (meta.chartPreviousClose > 0 ? Math.round(Number(meta.chartPreviousClose) * 10000) / 10000 : null));
+
+    const summarize = (items) => {
+      if (!items.length) return null;
+      const [ts, price] = items[items.length - 1];
+      const volume = items.reduce((a, b) => a + b[2], 0);
+      const dt = new Date(ts * 1000);
+      const etStr = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(dt) + " ET";
+      const bjStr = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(dt) + " BJT";
+      return {
+        price,
+        change: regClose ? Math.round((price - regClose) * 10000) / 10000 : null,
+        change_pct: regClose ? Math.round((price / regClose - 1) * 1e6) / 1e6 : null,
+        volume,
+        timestamp: ts,
+        time_et: etStr,
+        time_bj: bjStr,
+      };
+    };
+    const preInfo = summarize(buckets.pre);
+    const postInfo = summarize(buckets.post);
+    let extSession = "none";
+    let extInfo = null;
+    if (sessionPhase === "pre" && preInfo) { extSession = "pre"; extInfo = preInfo; }
+    else if (sessionPhase === "post" || sessionPhase === "closed") {
+      if (postInfo) { extSession = "post"; extInfo = postInfo; }
+      else if (preInfo) { extSession = "pre"; extInfo = preInfo; }
+    } else if (sessionPhase === "regular") {
+      extSession = "regular";
+    }
+    return json({
+      ok: true,
+      supported: true,
+      market,
+      symbol,
+      session_phase: sessionPhase,
+      regular_close: regClose,
+      extended_session: extSession,
+      extended_price: extInfo ? extInfo.price : null,
+      extended_change: extInfo ? extInfo.change : null,
+      extended_change_pct: extInfo ? extInfo.change_pct : null,
+      extended_volume: extInfo ? extInfo.volume : null,
+      extended_time_et: extInfo ? extInfo.time_et : null,
+      extended_time_bj: extInfo ? extInfo.time_bj : null,
+      pre: preInfo,
+      post: postInfo,
+    });
+  } catch (err) {
+    return json({ ok: false, supported: true, market, error: String(err && err.message ? err.message : err) });
   }
 }

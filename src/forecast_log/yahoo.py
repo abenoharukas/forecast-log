@@ -190,3 +190,174 @@ def _add_years(day: date, years: int) -> date:
 
 def _unix(day: date) -> int:
     return int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp())
+
+
+_EXTENDED_CACHE: dict[str, tuple[float, dict]] = {}
+_EXTENDED_CACHE_TTL = 60.0
+
+
+def _parse_extended_hours(symbol: str, payload: dict, now_ts: float | None = None) -> dict:
+    """Parse Yahoo 1m includePrePost=true chart payload into pre/regular/post session summary."""
+    chart = payload.get("chart") or {}
+    if chart.get("error"):
+        raise RuntimeError(f"Yahoo chart error for {symbol}: {chart['error']}")
+    results = chart.get("result") or []
+    if not results:
+        raise RuntimeError(f"Yahoo returned empty result for {symbol}")
+    result = results[0]
+    meta = result.get("meta") or {}
+    tz_name = meta.get("exchangeTimezoneName") or "America/New_York"
+    zone = ZoneInfo(tz_name)
+    now_epoch = time.time() if now_ts is None else float(now_ts)
+
+    periods = meta.get("currentTradingPeriod") or {}
+    pre_p = periods.get("pre") or {}
+    reg_p = periods.get("regular") or {}
+    post_p = periods.get("post") or {}
+
+    def _in_period(ts: int, p: dict, inclusive_end: bool = False) -> bool:
+        s, e = p.get("start"), p.get("end")
+        if s is None or e is None:
+            return False
+        return (s <= ts <= e) if inclusive_end else (s <= ts < e)
+
+    stamps = result.get("timestamp") or []
+    quotes = (result.get("indicators") or {}).get("quote") or [{}]
+    quote = quotes[0] if quotes else {}
+    closes = quote.get("close") or []
+    volumes = quote.get("volume") or [None] * len(stamps)
+
+    # Note: Yahoo `currentTradingPeriod` rolls over to the *next* trading day overnight,
+    # while `stamps` still hold the most recent session's 1m bars. Partition bars by
+    # NY wall-clock time on the latest bar date so overnight/Asia-daytime reads still work.
+    valid_points: list[tuple[int, datetime, float, int]] = []
+    for stamp, close, vol in zip(stamps, closes, volumes):
+        if stamp is None or close is None or close <= 0:
+            continue
+        ts = int(stamp)
+        dt_ny = datetime.fromtimestamp(ts, zone)
+        c_val = round(float(close), 4)
+        v_val = int(vol) if (vol is not None and vol >= 0) else 0
+        valid_points.append((ts, dt_ny, c_val, v_val))
+
+    latest_bar_date = valid_points[-1][1].date() if valid_points else None
+    buckets: dict[str, list[tuple[int, float, int]]] = {"pre": [], "regular": [], "post": []}
+    for ts, dt_ny, c_val, v_val in valid_points:
+        if dt_ny.date() != latest_bar_date:
+            continue
+        hm = (dt_ny.hour, dt_ny.minute)
+        if (4, 0) <= hm < (9, 30):
+            buckets["pre"].append((ts, c_val, v_val))
+        elif (9, 30) <= hm < (16, 0):
+            buckets["regular"].append((ts, c_val, v_val))
+        elif (16, 0) <= hm <= (20, 0):
+            buckets["post"].append((ts, c_val, v_val))
+
+    if _in_period(int(now_epoch), pre_p):
+        session_phase = "pre"
+    elif _in_period(int(now_epoch), reg_p):
+        session_phase = "regular"
+    elif _in_period(int(now_epoch), post_p, inclusive_end=True):
+        session_phase = "post"
+    else:
+        session_phase = "closed"
+
+    reg_meta = meta.get("regularMarketPrice")
+    prev_close = meta.get("chartPreviousClose")
+    if buckets["regular"]:
+        regular_close = buckets["regular"][-1][1]
+        regular_ts = buckets["regular"][-1][0]
+    elif reg_meta is not None and float(reg_meta) > 0:
+        regular_close = round(float(reg_meta), 4)
+        regular_ts = meta.get("regularMarketTime")
+    elif prev_close is not None and float(prev_close) > 0:
+        regular_close = round(float(prev_close), 4)
+        regular_ts = None
+    else:
+        regular_close = None
+        regular_ts = None
+
+    def _summarize(items: list[tuple[int, float, int]]) -> dict | None:
+        if not items:
+            return None
+        last_ts, last_price, _ = items[-1]
+        total_vol = sum(v for _, _, v in items)
+        dt_et = datetime.fromtimestamp(last_ts, zone)
+        dt_bj = dt_et.astimezone(SHANGHAI)
+        chg = round(last_price - regular_close, 4) if regular_close else None
+        chg_pct = round(last_price / regular_close - 1.0, 6) if regular_close else None
+        return {
+            "price": last_price,
+            "change": chg,
+            "change_pct": chg_pct,
+            "volume": total_vol,
+            "timestamp": last_ts,
+            "time_et": dt_et.strftime("%Y-%m-%d %H:%M %Z"),
+            "time_bj": dt_bj.strftime("%Y-%m-%d %H:%M BJT"),
+        }
+
+    pre_info = _summarize(buckets["pre"])
+    post_info = _summarize(buckets["post"])
+
+    # 选择当前最能代表盘前/盘后情绪的报价：
+    # - 盘前阶段 -> pre
+    # - 盘后或盘后休市阶段 -> 优先 post，没有则退回 pre
+    # - 正股盘中 -> regular（同时仍附带 pre 供参考）
+    if session_phase == "pre" and pre_info:
+        ext_session, ext_info = "pre", pre_info
+    elif session_phase in ("post", "closed"):
+        if post_info:
+            ext_session, ext_info = "post", post_info
+        elif pre_info:
+            ext_session, ext_info = "pre", pre_info
+        else:
+            ext_session, ext_info = "none", None
+    else:
+        ext_session, ext_info = ("regular", None) if session_phase == "regular" else ("none", None)
+
+    ref_ts = (
+        (ext_info["timestamp"] if ext_info else None)
+        or regular_ts
+        or reg_p.get("start")
+        or pre_p.get("start")
+        or int(now_epoch)
+    )
+    session_date = datetime.fromtimestamp(int(ref_ts), zone).date().isoformat()
+
+    return {
+        "symbol": symbol,
+        "timezone": tz_name,
+        "session_date": session_date,
+        "session_phase": session_phase,
+        "regular_close": regular_close,
+        "extended_session": ext_session,
+        "extended_price": ext_info["price"] if ext_info else None,
+        "extended_change": ext_info["change"] if ext_info else None,
+        "extended_change_pct": ext_info["change_pct"] if ext_info else None,
+        "extended_volume": ext_info["volume"] if ext_info else None,
+        "extended_time_et": ext_info["time_et"] if ext_info else None,
+        "extended_time_bj": ext_info["time_bj"] if ext_info else None,
+        "pre": pre_info,
+        "post": post_info,
+        "fetched_at": datetime.fromtimestamp(now_epoch, NY).isoformat(timespec="seconds"),
+    }
+
+
+def fetch_extended_hours(
+    symbol: str,
+    timeout: float = 10.0,
+    now_ts: float | None = None,
+    force: bool = False,
+) -> dict:
+    """Fetch latest US pre-market / after-hours quote & phase via Yahoo 1m includePrePost=true."""
+    now_mono = time.monotonic()
+    if not force:
+        cached = _EXTENDED_CACHE.get(symbol)
+        if cached and (now_mono - cached[0]) < _EXTENDED_CACHE_TTL:
+            return cached[1]
+    quoted = urllib.parse.quote(symbol, safe="")
+    query = CHART.format(symbol=quoted) + "?interval=1m&range=1d&includePrePost=true"
+    payload = _load(query, symbol, timeout)
+    parsed = _parse_extended_hours(symbol, payload, now_ts=now_ts)
+    _EXTENDED_CACHE[symbol] = (now_mono, parsed)
+    return parsed

@@ -46,6 +46,8 @@ FUYAO_SYMBOL_MAP: dict[str, tuple[str, str]] = {
     "510050.SS": ("etf", "510050.SH"),
     "510500.SS": ("etf", "510500.SH"),
     "159919.SZ": ("etf", "159919.SZ"),
+    "510880.SS": ("etf", "510880.SH"),
+    "159915.SZ": ("etf", "159915.SZ"),
 }
 
 

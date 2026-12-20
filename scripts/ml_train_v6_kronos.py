@@ -48,7 +48,14 @@ if str(ROOT / "scripts") not in sys.path:
 import ml_train_v5_highfreq as v5t
 from forecast_log.artifacts_db import load_cross_market
 from forecast_log.db import connect, db_path
-from forecast_log.highfreq import _stationary_prior as compute_v61_prior, compute_ssec_rzrq_features
+from forecast_log.highfreq import (
+    CN_REGIME_BASKET,
+    US_REGIME_BASKET,
+    _stationary_prior as compute_v61_prior,
+    compute_qlib_vsumd5,
+    compute_ssec_rzrq_features,
+    compute_vibe_fused_regime,
+)
 
 OUT_MODEL_PATH = ROOT / "src" / "forecast_log" / "models" / "highfreq_v6.npz"
 OUT_REPORT_PATH = ROOT / "artifacts" / "ml_champion" / "v6_kronos_report.json"
@@ -501,10 +508,28 @@ def train_and_export() -> None:
         rz_rows = conn_rz.execute(
             "SELECT date, close FROM bars WHERE symbol = 'CN_RZRQ.EM' AND is_closed = 1 AND close > 0 ORDER BY date"
         ).fetchall()
+        all_regime_syms = tuple(sorted(set(US_REGIME_BASKET).union(CN_REGIME_BASKET)))
+        qm_reg = ",".join("?" for _ in all_regime_syms)
+        reg_rows = conn_rz.execute(
+            f"SELECT symbol, date, close, volume FROM bars WHERE symbol IN ({qm_reg}) AND is_closed = 1 AND close > 0 ORDER BY symbol, date",
+            all_regime_syms,
+        ).fetchall()
     finally:
         conn_rz.close()
     rz_dates = [str(r[0]) for r in rz_rows]
     rz_bal = np.array([float(r[1]) for r in rz_rows], dtype=np.float64)
+
+    reg_raw: dict[str, dict[str, list]] = {}
+    for sym_r, dt_r, cl_r, vl_r in reg_rows:
+        rb = reg_raw.setdefault(str(sym_r), {"dates": [], "c": [], "v": []})
+        rb["dates"].append(str(dt_r))
+        rb["c"].append(float(cl_r))
+        vv_r = v5t._norm_ssec_vol(vl_r) if str(sym_r) == "000001.SS" else (float(vl_r) if vl_r is not None else math.nan)
+        rb["v"].append(vv_r)
+    basket_series_all: dict[str, tuple[list[str], np.ndarray]] = {
+        k_s: (v_s["dates"], np.array(v_s["c"], dtype=np.float64))
+        for k_s, v_s in reg_raw.items()
+    }
 
     npz_payload: dict[str, np.ndarray] = {
         "us_meta_cols": np.array(US_V6_META_COLS, dtype="U24"),
@@ -697,6 +722,13 @@ def train_and_export() -> None:
         thr_strong = np.full(n, 0.65)
 
         short_z_arr = np.nan_to_num(d["X"][:, d["idx"]["short_z20_us"]], nan=0.0) if "short_z20_us" in d["idx"] else np.zeros(n)
+        sym_r_entry = reg_raw[mkt_sym[mkt]]
+        vsumd5_d = compute_qlib_vsumd5(sym_r_entry["dates"], np.array(sym_r_entry["v"], dtype=np.float64), dates)
+        _, fused_d = compute_vibe_fused_regime(
+            dates,
+            basket_series_all,
+            US_REGIME_BASKET if mkt in ("spy", "qqq") else CN_REGIME_BASKET,
+        )
 
         for idx in oos_indices:
             cur_d = dates[idx]
@@ -710,17 +742,20 @@ def train_and_export() -> None:
                     ts = float(np.quantile(p_hf[past], 0.65))
                 prev_cand = bool((idx >= 1 and cand_b[idx - 1]) or (idx >= 2 and cand_b[idx - 2]))
                 day1_ok = bool(prev_cand or short_z_arr[idx] >= 0.30 or p_hf[idx] >= 0.5 * (tb + ts))
-                is_b = 1 if (cand_b[idx] and p_hf[idx] >= tb and day1_ok) else 0
+                fused_ok = bool(not (fused_d[idx] > 0.5 and vsumd5_d[idx] <= -0.15 and p_hf[idx] < 0.5 * (tb + ts)))
+                is_b = 1 if (cand_b[idx] and p_hf[idx] >= tb and day1_ok and fused_ok) else 0
                 is_s = 1 if (not is_b and v3_s_ok[idx] and (not tom_arr[idx]) and np.isfinite(v4_s_margin[idx]) and v4_s_margin[idx] >= -0.025) else 0
             elif mkt == "qqq":
                 tb = float(exp_base[idx] + 0.0144)
                 ts = float(exp_base[idx] + 0.0350)
-                is_b = 1 if (cand_b[idx] and p_hf[idx] >= tb) else 0
+                fused_ok = bool(not (fused_d[idx] > 0.5 and vsumd5_d[idx] <= -0.15 and p_hf[idx] < 0.5 * (tb + ts)))
+                is_b = 1 if (cand_b[idx] and p_hf[idx] >= tb and fused_ok) else 0
                 is_s = 1 if (not is_b and v3_s_ok[idx] and d200_arr[idx] <= 0.50) else 0
             else:
                 tb = float(q_buy_fold[idx])
                 ts = float(q_strong_fold[idx])
-                is_b = 1 if (rb9[idx] and (dg_arr[idx] <= float(dg_veto_oos[idx])) and p_hf[idx] >= tb) else 0
+                fused_ok = bool(not (fused_d[idx] > 0.5 and vsumd5_d[idx] <= -0.15 and p_hf[idx] < ts))
+                is_b = 1 if (rb9[idx] and (dg_arr[idx] <= float(dg_veto_oos[idx])) and p_hf[idx] >= tb and fused_ok) else 0
                 v4_hit_s = np.isfinite(v4_s_margin[idx]) and v4_s_margin[idx] >= 0.0
                 v3_hit_s = v3_s_ok[idx] and (not tom_arr[idx]) and np.isfinite(v4_s_margin[idx]) and v4_s_margin[idx] >= -0.005
                 is_s = 1 if (not is_b and (v4_hit_s or v3_hit_s)) else 0
@@ -836,7 +871,7 @@ def train_and_export() -> None:
         s_2020 = summarize_slice("2020-01-01")
         report_markets[mkt] = {"2015_2026": s_2015, "2020_2026": s_2020}
         print(
-            f"[{mkt.upper()} V6.1 2015-2026 OOS] "
+            f"[{mkt.upper()} V6.2 2015-2026 OOS] "
             f"BUY n={s_2015['buy_n']} ({s_2015['buy_per_year']}/yr) "
             f"5d={s_2015['buy_hit_5d_pct']:.2f}% (vs V3 {s_2015['v3_baseline_buy_hit_5d_pct']:.2f}%) "
             f"d3/d5={s_2015['buy_hit_d3d5_pct']:.2f}% avg5d={s_2015['buy_avg_ret5_pct']:+.3f}% | "
@@ -860,8 +895,8 @@ def train_and_export() -> None:
 
     OUT_REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     report_doc = {
-        "release": "v6.1",
-        "version": "v6.1_zero_news_forced_flow_kronos_meta_ensemble",
+        "release": "v6.2",
+        "version": "v6.2_vibe_fused_regime_forced_flow_kronos_meta_ensemble",
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "runtime": "pure_numpy_vectorized",
         "elapsed_sec": round(time.time() - t0, 2),

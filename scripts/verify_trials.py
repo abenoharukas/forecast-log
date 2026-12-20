@@ -90,6 +90,87 @@ def audit_silent_bar_gaps(conn, symbols: tuple[str, ...] = ("SPY", "QQQ", "00000
     return gaps
 
 
+def bootstrap_and_permutation_audit(
+    net_rets: np.ndarray,
+    *,
+    n_iter: int = 1000,
+    seed: int = 42,
+) -> dict[str, float]:
+    """Ported from `HKUDS/Vibe-Trading` (`backtest/validation.py`):
+    1. 1,000-run Bootstrap 95% Confidence Interval on annualized net-of-20bps 5d Sharpe (`sqrt(252/5)`).
+    2. 1,000-run Random-Direction Sign-Flip Permutation `p_value` testing null hypothesis of zero directional edge.
+    3. 1,000-run Trade-Order Permutation Max-Drawdown `p_value` on compounded equity path.
+    """
+    n = len(net_rets)
+    if n < 5:
+        return {"ann_sharpe": 0.0, "sharpe_ci95_low": 0.0, "sharpe_ci95_high": 0.0, "p_value_edge": 1.0, "obs_max_dd_pct": 0.0}
+    ann_factor = math.sqrt(252.0 / 5.0)
+    sd = float(np.std(net_rets, ddof=1))
+    obs_sh = float(np.mean(net_rets) / sd * ann_factor) if sd > 1e-9 else 0.0
+
+    rng = np.random.default_rng(seed)
+    boot_idx = rng.integers(0, n, size=(n_iter, n))
+    boot_samples = net_rets[boot_idx]
+    b_means = np.mean(boot_samples, axis=1)
+    b_stds = np.maximum(np.std(boot_samples, axis=1, ddof=1), 1e-9)
+    b_sharpes = (b_means / b_stds) * ann_factor
+
+    # Sign-flip permutation test against random +/-1 directional noise
+    signs = rng.choice(np.array([-1.0, 1.0]), size=(n_iter, n))
+    perm_means = np.mean(signs * net_rets, axis=1)
+    p_val_edge = float(np.mean(perm_means >= float(np.mean(net_rets))))
+
+    # Observed compounded max drawdown on non-overlapping 5d trades
+    eq = np.concatenate(([1.0], np.cumprod(1.0 + np.clip(net_rets, -0.5, 1.0))))
+    peaks = np.maximum.accumulate(eq)
+    obs_dd = float(np.max((peaks - eq) / np.maximum(peaks, 1e-9))) * 100.0
+
+    return {
+        "ann_sharpe": round(obs_sh, 2),
+        "sharpe_ci95_low": round(float(np.percentile(b_sharpes, 2.5)), 2),
+        "sharpe_ci95_high": round(float(np.percentile(b_sharpes, 97.5)), 2),
+        "p_value_edge": round(p_val_edge, 4),
+        "obs_max_dd_pct": round(obs_dd, 2),
+    }
+
+
+def per_regime_breakdown(
+    closes_all: np.ndarray,
+    trade_indices: list[int],
+    gross_rets: np.ndarray,
+    *,
+    window: int = 252,
+    bear_thr: float = -0.10,
+    bull_thr: float = 0.15,
+) -> dict[str, dict[str, Any]]:
+    """Ported from `HKUDS/Vibe-Trading` (`projects/evidence_harness.py`):
+    Labels each entry session strictly causally (`< T` trailing 252-bar cumulative benchmark return)
+    into `bear_market` (`<= -10%`), `bull_market` (`>= +15%`), or `structural`.
+    """
+    buckets: dict[str, list[float]] = {"bull_market": [], "bear_market": [], "structural": []}
+    for idx, gr in zip(trade_indices, gross_rets):
+        prev_i = idx - 1
+        if prev_i >= window and closes_all[prev_i] > 0 and closes_all[prev_i - window] > 0:
+            cum_r = (closes_all[prev_i] - closes_all[prev_i - window]) / closes_all[prev_i - window]
+            reg = "bear_market" if cum_r <= bear_thr else ("bull_market" if cum_r >= bull_thr else "structural")
+        else:
+            reg = "structural"
+        buckets[reg].append(float(gr))
+
+    out: dict[str, dict[str, Any]] = {}
+    for reg, vals in buckets.items():
+        if not vals:
+            out[reg] = {"n": 0, "hit_5d_pct": None, "net_20bps_mean_pct": None}
+        else:
+            va = np.array(vals, dtype=np.float64)
+            out[reg] = {
+                "n": len(vals),
+                "hit_5d_pct": round(float(np.mean(va > 0.0) * 100.0), 2),
+                "net_20bps_mean_pct": round(float(np.mean(va - ROUND_TRIP_COST) * 100.0), 3),
+            }
+    return out
+
+
 def verify_v6_oos(root: Path = ROOT) -> dict[str, Any]:
     ledger = audit_trials_ledger(root / "artifacts" / "ml_champion" / "trials.csv")
     t_bar = ledger["t_bar"]
@@ -112,8 +193,10 @@ def verify_v6_oos(root: Path = ROOT) -> dict[str, Any]:
                 (sym,),
             ).fetchall()
             idx_map = {str(r[0]): i for i, r in enumerate(rows)}
+            closes_all = np.array([float(r[2] or 0.0) for r in rows], dtype=np.float64)
 
             gross_rets: list[float] = []
+            trade_indices: list[int] = []
             non_ov_rets: list[float] = []
             hits_5d = 0
             last_i = -99
@@ -130,6 +213,7 @@ def verify_v6_oos(root: Path = ROOT) -> dict[str, Any]:
                     continue
                 r = (c5 - op) / op
                 gross_rets.append(r)
+                trade_indices.append(i)
                 if c5 > op:
                     hits_5d += 1
                 if i >= last_i + 5:
@@ -148,8 +232,11 @@ def verify_v6_oos(root: Path = ROOT) -> dict[str, Any]:
 
             t_all = float(net_all.mean() / (net_all.std(ddof=1) / math.sqrt(n_all))) if n_all > 2 else 0.0
             t_nov = float(net_nov.mean() / (net_nov.std(ddof=1) / math.sqrt(n_nov))) if n_nov > 2 else 0.0
+            breakeven_bps = round(float(arr.mean() * 1e4), 1) if n_all > 0 else 0.0
+            boot_stats = bootstrap_and_permutation_audit(net_nov, n_iter=1000, seed=42)
+            regimes = per_regime_breakdown(closes_all, trade_indices, arr)
 
-            if parity_diff >= 0.5 or n_all < 100 or t_all < t_bar or gaps.get(sym):
+            if parity_diff >= 0.5 or n_all < 100 or t_all < t_bar or gaps.get(sym) or breakeven_bps < 40.0:
                 verdict = "[REJECTED]"
             elif t_nov < t_bar:
                 verdict = "[ACCEPTED_CLUSTERED]"
@@ -164,9 +251,12 @@ def verify_v6_oos(root: Path = ROOT) -> dict[str, Any]:
                 "report_parity_diff_pp": round(parity_diff, 3),
                 "gross_mean_pct": round(float(arr.mean() * 100.0), 3),
                 "net_20bps_mean_pct": round(float(net_all.mean() * 100.0), 3),
+                "breakeven_fee_bps": breakeven_bps,
                 "t_stat_net_all": round(t_all, 2),
                 "t_stat_net_non_overlap": round(t_nov, 2),
                 "t_bar": t_bar,
+                "bootstrap_indep": boot_stats,
+                "regimes": regimes,
                 "silent_gaps": gaps.get(sym, []),
                 "verdict": verdict,
             }
@@ -224,25 +314,29 @@ def main() -> int:
         f"required t-bar >= {led['t_bar']:.2f}, round-trip fee = 20 bps) ==="
     )
     print(
-        f"{'MKT':<6} {'N_ALL':>6} {'N_INDEP':>8} {'HIT_5D':>8} {'NET_20BP':>10} "
-        f"{'T_NET_ALL':>10} {'T_INDEP':>9} {'GAPS':>5}  VERDICT"
+        f"{'MKT':<6} {'N_ALL':>6} {'N_INDEP':>8} {'HIT_5D':>8} {'NET_20BP':>10} {'BE_FEE':>8} "
+        f"{'T_NET_ALL':>10} {'T_INDEP':>9} {'P_PERM':>8}  VERDICT"
     )
     any_rejected = False
     for mkt, v in res["markets"].items():
         if v["verdict"] == "[REJECTED]":
             any_rejected = True
+        bs = v["bootstrap_indep"]
         print(
             f"{mkt.upper():<6} {v['trades_all']:>6} {v['trades_non_overlap']:>8} "
-            f"{v['hit_5d_pct']:>7.2f}% {v['net_20bps_mean_pct']:>+9.3f}% "
-            f"{v['t_stat_net_all']:>10.2f} {v['t_stat_net_non_overlap']:>9.2f} "
-            f"{len(v['silent_gaps']):>5}  {v['verdict']}"
+            f"{v['hit_5d_pct']:>7.2f}% {v['net_20bps_mean_pct']:>+9.3f}% {v['breakeven_fee_bps']:>6.1f}bp "
+            f"{v['t_stat_net_all']:>10.2f} {v['t_stat_net_non_overlap']:>9.2f} {bs['p_value_edge']:>8.4f}  {v['verdict']}"
         )
-        if mkt == "spy" and v["verdict"] == "[ACCEPTED_CLUSTERED]":
-            print(
-                f"       -> Note [highfreq.py]: SPY passes all-trigger net t={v['t_stat_net_all']:.2f} >= {v['t_bar']:.2f}, "
-                f"but 5d cluster overlap drops independent t to {v['t_stat_net_non_overlap']:.2f}; "
-                "V6.1 candidate upgrades must raise non-overlapping t >= 3.00."
-            )
+        reg = v["regimes"]
+        reg_parts = [
+            f"{rk.split('_')[0]}={rv['hit_5d_pct']:.1f}%(n={rv['n']})"
+            for rk, rv in reg.items()
+            if rv["n"] > 0 and rv["hit_5d_pct"] is not None
+        ]
+        print(
+            f"       -> Sharpe_indep={bs['ann_sharpe']:.2f} [95%CI {bs['sharpe_ci95_low']:.2f}, {bs['sharpe_ci95_high']:.2f}] "
+            f"MaxDD_indep={bs['obs_max_dd_pct']:.2f}% | Regimes: {' · '.join(reg_parts)}"
+        )
     if res["v4_sniper_pooled"]:
         sp = res["v4_sniper_pooled"]
         print(

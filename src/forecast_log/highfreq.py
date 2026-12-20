@@ -53,6 +53,147 @@ ALL_V5_COLS = [
 
 ALL_V6_COLS = ALL_V5_COLS + ["vwap5_z", "vwap20_z", "vol_wick_diff", "range_comp5", "rz_chg5_z", "rz_chg20_z"]
 
+US_REGIME_BASKET: tuple[str, ...] = ("SPY", "QQQ", "RSP", "HYG", "TLT", "DX-Y.NYB", "GC=F", "USO")
+CN_REGIME_BASKET: tuple[str, ...] = ("000001.SS", "399001.SZ", "510300.SS", "510880.SS", "159915.SZ", "FXI", "CNY=X", "GC=F")
+
+
+def compute_qlib_vsumd5(
+    sym_dates: list[str],
+    sym_vol: np.ndarray,
+    eval_dates: list[str] | np.ndarray,
+) -> np.ndarray:
+    """Strictly `< T` (`T-1` closed bars) Qlib158 `VSUMD5` 5-day volume-expansion imbalance in `[-1, 1]`.
+    `VSUMD5 = sum(V_t - V_{t-1}, 5) / sum(|V_t - V_{t-1}|, 5)`. Negative values during a selloff indicate
+    shrinking-volume apathy / absence of institutional dip-buying turnover.
+    """
+    n_s = len(sym_dates)
+    n_ev = len(eval_dates)
+    out = np.zeros(n_ev, dtype=np.float64)
+    if n_s < 7:
+        return out
+    vs_closed = np.zeros(n_s, dtype=np.float64)
+    for i in range(5, n_s):
+        dv5 = sym_vol[i - 4 : i + 1] - sym_vol[i - 5 : i]
+        if np.all(np.isfinite(dv5)):
+            den = float(np.sum(np.abs(dv5)))
+            if den > 1e-9:
+                vs_closed[i] = float(np.sum(dv5)) / den
+    for k, d_raw in enumerate(eval_dates):
+        d_s = str(d_raw)
+        q_d = "9999-12-31" if d_s == "next_open" else d_s
+        idx_prev = bisect_left(sym_dates, q_d) - 1
+        if idx_prev >= 0:
+            out[k] = vs_closed[idx_prev]
+    return out
+
+
+def compute_vibe_fused_regime(
+    eval_dates: list[str] | np.ndarray,
+    basket_series: dict[str, tuple[list[str], np.ndarray]],
+    basket_order: tuple[str, ...],
+    *,
+    corr_window: int = 20,
+    edge_threshold: float = 0.50,
+    smooth_window: int = 5,
+    enter_threshold: float = 0.65,
+    exit_threshold: float = 0.45,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Pure-NumPy causal implementation of Cross-Asset Correlation Edge-Density + Schmitt-Trigger Hysteresis
+    (`FUSED` systemic lockup regime), adapted zero-leakage (`< T` closed bars) from `HKUDS/Vibe-Trading`:
+      - `edge_density`: fraction of cross-asset pairs with 20-bar `|corr| >= 0.50`, causally smoothed over 5 bars.
+      - `fused_regime`: `1.0` once smoothed density `>= 0.65`, staying `1.0` until falling `<= 0.45`.
+    """
+    n_ev = len(eval_dates)
+    out_dens = np.full(n_ev, 0.25, dtype=np.float64)
+    out_fused = np.zeros(n_ev, dtype=np.float64)
+
+    all_d_set: set[str] = set()
+    for sym in basket_order:
+        pair = basket_series.get(sym)
+        if pair and pair[0]:
+            all_d_set.update(pair[0])
+    if len(all_d_set) < corr_window + 5:
+        return out_dens, out_fused
+
+    all_d = sorted(all_d_set)
+    real_eval = [str(d) for d in eval_dates if str(d) != "next_open"]
+    if real_eval:
+        first_idx = bisect_left(all_d, min(real_eval))
+        trim_start = max(0, first_idx - 320)
+    else:
+        trim_start = max(0, len(all_d) - 320)
+    if trim_start > 0:
+        all_d = all_d[trim_start:]
+    n_d = len(all_d)
+    d_idx = {d: i for i, d in enumerate(all_d)}
+    m = len(basket_order)
+    mat = np.full((n_d, m), np.nan, dtype=np.float64)
+    for j, sym in enumerate(basket_order):
+        pair = basket_series.get(sym)
+        if not pair:
+            continue
+        dts_j, cls_j = pair
+        start_j = max(0, bisect_left(dts_j, all_d[0]) - 1)
+        prev_val = math.nan
+        for k_j in range(start_j, len(dts_j)):
+            dt_s = dts_j[k_j]
+            cl_v = cls_j[k_j]
+            if not (math.isfinite(cl_v) and cl_v > 0):
+                continue
+            if dt_s < all_d[0]:
+                prev_val = float(cl_v)
+            else:
+                pos = d_idx.get(dt_s)
+                if pos is not None:
+                    mat[pos, j] = float(cl_v)
+        last = prev_val
+        for i in range(n_d):
+            if math.isfinite(mat[i, j]):
+                last = mat[i, j]
+            else:
+                mat[i, j] = last
+
+    lret = np.full_like(mat, np.nan)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lret[1:] = np.log(mat[1:] / mat[:-1])
+
+    density = np.full(n_d, np.nan, dtype=np.float64)
+    for i in range(max(25, corr_window), n_d):
+        win = lret[i - corr_window + 1 : i + 1]
+        ok_cols = np.all(np.isfinite(win), axis=0) & (np.std(win, axis=0) > 1e-8)
+        k_ok = int(np.sum(ok_cols))
+        if k_ok < 4:
+            continue
+        c_mat = np.corrcoef(win[:, ok_cols], rowvar=False)
+        up = np.triu(np.ones((k_ok, k_ok), dtype=bool), k=1)
+        vals = c_mat[up]
+        if np.all(np.isfinite(vals)):
+            density[i] = float(np.mean(np.abs(vals) >= edge_threshold))
+
+    smoothed = np.full(n_d, np.nan, dtype=np.float64)
+    fused = np.zeros(n_d, dtype=np.float64)
+    state = False
+    for i in range(n_d):
+        if np.isfinite(density[i]):
+            w_s = density[max(0, i - smooth_window + 1) : i + 1]
+            w_s = w_s[np.isfinite(w_s)]
+            smoothed[i] = float(np.mean(w_s))
+            if (not state) and smoothed[i] >= enter_threshold:
+                state = True
+            elif state and smoothed[i] <= exit_threshold:
+                state = False
+        fused[i] = 1.0 if state else 0.0
+
+    dens_clean = np.nan_to_num(smoothed, nan=0.25)
+    for k, d_raw in enumerate(eval_dates):
+        d_s = str(d_raw)
+        q_d = "9999-12-31" if d_s == "next_open" else d_s
+        idx_prev = bisect_left(all_d, q_d) - 1
+        if idx_prev >= 0:
+            out_dens[k] = float(dens_clean[idx_prev])
+            out_fused[k] = float(fused[idx_prev])
+    return out_dens, out_fused
+
 
 def compute_ssec_rzrq_features(
     eval_dates: list[str] | np.ndarray,
@@ -556,6 +697,11 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
     ]).astype(np.float64)
 
     idx_all = {c: i for i, c in enumerate(ALL_V6_COLS)}
+    basket_series_live: dict[str, tuple[list[str], np.ndarray]] = {
+        bsym: (bars[bsym]["dates"], np.array(bars[bsym]["c"], dtype=np.float64))
+        for bsym in set(US_REGIME_BASKET).union(CN_REGIME_BASKET)
+        if bsym in bars
+    }
     out_by_mkt: dict[str, dict[str, dict[str, Any]]] = {}
 
     for mkt, sym in (("spy", "SPY"), ("qqq", "QQQ"), ("ssec", "000001.SS")):
@@ -726,6 +872,12 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
         n_ev = len(eval_indices)
         eval_date_strs = [dates[idx] for idx in eval_indices]
         rz5_sub, rz20_sub = compute_ssec_rzrq_features(eval_date_strs, rz_dates_sorted, rz_bal_sorted)
+        vsumd5_sub = compute_qlib_vsumd5(b["dates"], np.array(b["v"], dtype=np.float64), eval_date_strs)
+        _, fused_sub = compute_vibe_fused_regime(
+            eval_date_strs,
+            basket_series_live,
+            US_REGIME_BASKET if mkt in ("spy", "qqq") else CN_REGIME_BASKET,
+        )
         X_sub = np.full((n_ev, len(ALL_V6_COLS)), np.nan, dtype=np.float64)
         rb_sub = np.zeros(n_ev, dtype=bool)
         vok_sub = np.zeros(n_ev, dtype=bool)
@@ -844,9 +996,14 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
                 prev_cand = bool((k_i >= 1 and cand_sub[k_i - 1]) or (k_i >= 2 and cand_sub[k_i - 2]))
                 short_z_now = float(np.nan_to_num(X_sub[k_i, idx_all["short_z20_us"]], nan=0.0))
                 day1_ok = bool(prev_cand or short_z_now >= 0.30 or phf >= 0.5 * (tb + ts))
+                fused_ok = bool(not (fused_sub[k_i] > 0.5 and vsumd5_sub[k_i] <= -0.15 and phf < 0.5 * (tb + ts)))
+            elif mkt == "qqq":
+                day1_ok = True
+                fused_ok = bool(not (fused_sub[k_i] > 0.5 and vsumd5_sub[k_i] <= -0.15 and phf < 0.5 * (tb + ts)))
             else:
                 day1_ok = True
-            is_b = 1 if (cand_sub[k_i] and dg_ok and phf >= tb and day1_ok) else 0
+                fused_ok = bool(not (fused_sub[k_i] > 0.5 and vsumd5_sub[k_i] <= -0.15 and phf < ts))
+            is_b = 1 if (cand_sub[k_i] and dg_ok and phf >= tb and day1_ok and fused_ok) else 0
 
             v3_s_ok = bool(crec is not None and crec.get("p_v3", crec["p_up_5d"]) <= crec.get("thr_03", crec["thr_05"]))
             v4_sm = (srec["p_sniper_sell"] - srec["sell_q985"]) if srec is not None else -1.0

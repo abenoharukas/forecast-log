@@ -18,8 +18,12 @@ if str(ROOT / "scripts") not in sys.path:
 from forecast_log import inefficiency
 from forecast_log.bars import Bar, Series
 from forecast_log.db import save_news_fetch, upsert_series
-from forecast_log.highfreq import _eval_bsq_tokens as runtime_eval_bsq
-from forecast_log.risk_wall import evaluate_risk_wall
+from forecast_log.highfreq import (
+    _eval_bsq_tokens as runtime_eval_bsq,
+    compute_qlib_vsumd5,
+    compute_vibe_fused_regime,
+)
+from forecast_log.risk_wall import classify_sharpe_decay, evaluate_risk_wall
 import ml_train_v6_kronos as v6t
 import verify_trials
 
@@ -119,6 +123,21 @@ def test_deterministic_risk_wall_quarter_kelly_and_vol_spike_gate(tmp_path: Path
     assert rw_wild_buy["vol_spike_tripped"] is True
     assert rw_wild_buy["recommended_size_pct"] <= 30.0
     assert rw_wild_buy["recommended_size_pct"] < rw_calm_buy["recommended_size_pct"]
+    assert rw_wild_buy["decay_signal"] in ("HEALTHY", "WARNING", "DECAYED", "CRITICAL")
+
+    # 3. Verify DecayEvaluator thresholds & FUSED cross-asset correlation Schmitt-trigger hysteresis
+    assert classify_sharpe_decay(0.85, 1.0)[0] == "HEALTHY"
+    assert classify_sharpe_decay(0.55, 1.0)[0] == "WARNING"
+    assert classify_sharpe_decay(0.35, 1.0)[0] == "DECAYED"
+    assert classify_sharpe_decay(0.15, 1.0)[0] == "CRITICAL"
+
+    dts = [(start + timedelta(days=i)).isoformat() for i in range(45)]
+    base_path = 100.0 * np.exp(np.cumsum(np.where(np.arange(45) % 2 == 0, 0.02, -0.018)))
+    fused_basket = {f"A{k}": (dts, base_path * (1.0 + 0.0001 * k)) for k in range(5)}
+    ed_arr, fu_arr = compute_vibe_fused_regime(["9999-12-31"], fused_basket, ("A0", "A1", "A2", "A3", "A4"))
+    assert ed_arr[0] >= 0.90 and fu_arr[0] == 1.0
+    vs_neg = compute_qlib_vsumd5(dts[:10], np.array([100, 95, 90, 85, 80, 75, 70, 65, 60, 55], dtype=float), ["9999-12-31"])
+    assert abs(vs_neg[0] - (-1.0)) < 1e-9
 
 
 def test_fuzz_parity_100_random_paths_training_vs_runtime_bsq():
@@ -174,6 +193,9 @@ def test_read_only_verifier_passes_ledger_and_v6_oos():
         v = res["markets"][mkt]
         assert v["verdict"] in ("[ACCEPTED]", "[ACCEPTED_CLUSTERED]")
         assert v["t_stat_net_all"] >= res["ledger"]["t_bar"]
+        assert v["breakeven_fee_bps"] >= 60.0
+        assert v["bootstrap_indep"]["p_value_edge"] < 0.03
+        assert set(v["regimes"].keys()) == {"bull_market", "bear_market", "structural"}
         assert v["report_parity_diff_pp"] < 0.25
         assert v["silent_gaps"] == []
     assert res["markets"]["qqq"]["t_stat_net_non_overlap"] >= 3.00

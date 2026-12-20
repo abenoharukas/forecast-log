@@ -27,10 +27,10 @@ from forecast_log.db import connect, db_path, get_series
 
 # 2015-2026 严格盘前盲测扣除双边 20bps 交易成本后的真实单笔 5d 期望收益（用于 1/4 凯利分子）
 OOS_NET20BPS_EDGE: dict[str, float] = {
-    "spy": 0.00653,   # V6.1 gross +0.853% - 0.20%
-    "qqq": 0.01246,   # V6.1 gross +1.446% - 0.20%
-    "ndx": 0.01246,
-    "ssec": 0.00886,  # V6.1 gross +1.086% - 0.20%
+    "spy": 0.00653,   # V6.2 gross +0.853% - 0.20%
+    "qqq": 0.01277,   # V6.2 gross +1.477% - 0.20%
+    "ndx": 0.01277,
+    "ssec": 0.00896,  # V6.2 gross +1.096% - 0.20%
 }
 
 TARGET_ANN_VOL: dict[str, float] = {
@@ -52,18 +52,47 @@ MAX_SELL_RISK_BUDGET = 0.006  # 单笔看跌/对冲信号最多承担账户 0.6%
 STOP_ATR_MULT = 2.0
 
 
+def classify_sharpe_decay(rolling_sharpe: float, baseline_sharpe: float) -> tuple[str, float]:
+    """Ported from `HKUDS/Vibe-Trading` (`projects/decay.py: DecayEvaluator`):
+    Compares recent rolling net-of-20bps Sharpe against historical baseline Sharpe:
+      - `>= 0.70` -> `HEALTHY`
+      - `>= 0.50` -> `WARNING`
+      - `>= 0.30` -> `DECAYED`
+      - `<  0.30` -> `CRITICAL`
+    """
+    if baseline_sharpe <= 1e-6:
+        sig = "HEALTHY" if rolling_sharpe >= 0.5 else ("WARNING" if rolling_sharpe >= 0.0 else "DECAYED")
+        return sig, 1.0
+    ratio = rolling_sharpe / baseline_sharpe
+    if ratio >= 0.70:
+        return "HEALTHY", round(ratio, 3)
+    if ratio >= 0.50:
+        return "WARNING", round(ratio, 3)
+    if ratio >= 0.30:
+        return "DECAYED", round(ratio, 3)
+    return "CRITICAL", round(ratio, 3)
+
+
 def _audit_historical_drift(root: Path, eff_mkt: str) -> dict[str, Any]:
-    """基于已结算 V6.0 OOS 信号的扣费净值曲线，确定性核查模型是否处于回撤漂移期（DRIFT）。"""
+    """基于已结算 V6.2 OOS 信号的扣费净值曲线，确定性核查回撤漂移（DRIFT）与滚动夏普衰减状态机（DecayEvaluator）。"""
     from forecast_log.highfreq import load_highfreq_weights
 
+    empty_res = {
+        "drift_tripped": False,
+        "recent5_hits": "—",
+        "current_dd_pct": 0.0,
+        "max_hist_dd_pct": 0.0,
+        "decay_signal": "HEALTHY",
+        "sharpe_ratio_vs_baseline": 1.0,
+    }
     hw = load_highfreq_weights()
     if hw is None:
-        return {"drift_tripped": False, "recent5_hits": "—", "current_dd_pct": 0.0, "max_hist_dd_pct": 0.0}
+        return empty_res
 
     sym = MARKET_SYMBOL_MAP.get(eff_mkt, "SPY")
     db_file = db_path(root)
     if not db_file.is_file():
-        return {"drift_tripped": False, "recent5_hits": "—", "current_dd_pct": 0.0, "max_hist_dd_pct": 0.0}
+        return empty_res
 
     conn = connect(db_file)
     try:
@@ -75,7 +104,7 @@ def _audit_historical_drift(root: Path, eff_mkt: str) -> dict[str, Any]:
         conn.close()
 
     if len(rows) < 30:
-        return {"drift_tripped": False, "recent5_hits": "—", "current_dd_pct": 0.0, "max_hist_dd_pct": 0.0}
+        return empty_res
 
     idx_map = {str(r[0]): i for i, r in enumerate(rows)}
     oos = hw["oos_lookup"]
@@ -101,9 +130,10 @@ def _audit_historical_drift(root: Path, eff_mkt: str) -> dict[str, Any]:
 
     if len(non_ov_net) < 10:
         r5_str = f"{sum(recent_hits[-5:])}/{len(recent_hits[-5:])}" if recent_hits else "—"
-        return {"drift_tripped": False, "recent5_hits": r5_str, "current_dd_pct": 0.0, "max_hist_dd_pct": 0.0}
+        return {**empty_res, "recent5_hits": r5_str}
 
-    eq = np.cumprod(1.0 + np.clip(np.array(non_ov_net, dtype=np.float64), -0.5, 1.0))
+    nov_arr = np.array(non_ov_net, dtype=np.float64)
+    eq = np.cumprod(1.0 + np.clip(nov_arr, -0.5, 1.0))
     peaks = np.maximum.accumulate(eq)
     dds = (peaks - eq) / np.maximum(peaks, 1e-9)
 
@@ -113,15 +143,28 @@ def _audit_historical_drift(root: Path, eff_mkt: str) -> dict[str, Any]:
     cur_dd = float(dds[-1])
     last5 = recent_hits[-5:]
     r5_hits = sum(last5)
+
+    # Rolling Sharpe Decay State Machine (trailing 20 non-overlapping periods vs prior baseline)
+    decay_sig, sh_ratio = "HEALTHY", 1.0
+    if len(nov_arr) >= 35:
+        base_sl = nov_arr[:-20]
+        roll_sl = nov_arr[-20:]
+        b_sh = float(np.mean(base_sl) / max(float(np.std(base_sl, ddof=1)), 1e-6))
+        r_sh = float(np.mean(roll_sl) / max(float(np.std(roll_sl, ddof=1)), 1e-6))
+        decay_sig, sh_ratio = classify_sharpe_decay(r_sh, b_sh)
+
     drift = bool(
         (hist_max_dd > 1e-4 and cur_dd >= max(1.5 * hist_max_dd, 0.06))
         or (len(last5) == 5 and r5_hits <= 1 and cur_dd >= 0.04)
+        or (decay_sig == "CRITICAL" and cur_dd >= 0.04)
     )
     return {
         "drift_tripped": drift,
         "recent5_hits": f"{r5_hits}/{len(last5)}",
         "current_dd_pct": round(cur_dd * 100.0, 2),
         "max_hist_dd_pct": round(hist_max_dd * 100.0, 2),
+        "decay_signal": decay_sig,
+        "sharpe_ratio_vs_baseline": sh_ratio,
     }
 
 
@@ -177,6 +220,33 @@ def evaluate_risk_wall(
     drift_info = _audit_historical_drift(root, eff_mkt)
     drift_tripped = bool(drift_info["drift_tripped"])
 
+    # 跨资产相关性边密度迟滞状态机（FUSED 共振态限仓，源自 Vibe-Trading regime.py，单次轻量 SQL 查询近 2 年收盘序列）
+    from datetime import timedelta
+    from forecast_log.highfreq import CN_REGIME_BASKET, US_REGIME_BASKET, compute_vibe_fused_regime
+    basket_syms = US_REGIME_BASKET if eff_mkt in ("spy", "qqq") else CN_REGIME_BASKET
+    basket_series: dict[str, tuple[list[str], np.ndarray]] = {}
+    db_file_rw = db_path(root)
+    if db_file_rw.is_file():
+        cutoff_iso = (closed[-1].date - timedelta(days=520)).isoformat()
+        qm_rw = ",".join("?" for _ in basket_syms)
+        conn_rw = connect(db_file_rw)
+        try:
+            b_rows_rw = conn_rw.execute(
+                f"SELECT symbol, date, close FROM bars WHERE symbol IN ({qm_rw}) AND is_closed = 1 AND close > 0 AND date >= ? ORDER BY symbol, date",
+                (*basket_syms, cutoff_iso),
+            ).fetchall()
+        finally:
+            conn_rw.close()
+        tmp_rw: dict[str, tuple[list[str], list[float]]] = {}
+        for s_rw, d_rw, c_rw in b_rows_rw:
+            ds_l, cs_l = tmp_rw.setdefault(str(s_rw), ([], []))
+            ds_l.append(str(d_rw))
+            cs_l.append(float(c_rw))
+        basket_series = {k_rw: (v_rw[0], np.array(v_rw[1], dtype=np.float64)) for k_rw, v_rw in tmp_rw.items()}
+    edge_dens_arr, fused_arr = compute_vibe_fused_regime(["next_open"], basket_series, basket_syms)
+    edge_density = round(float(edge_dens_arr[0]), 3)
+    fused_regime = bool(fused_arr[0] > 0.5)
+
     # 三重确定性仓位上限（无杠杆现货 0% ~ 100%）
     target_vol = TARGET_ANN_VOL.get(eff_mkt, 0.15)
     vol_target_sz = min(1.0, max(0.10, target_vol / max(ann_vol, 0.08)))
@@ -199,17 +269,22 @@ def evaluate_risk_wall(
     else:
         cap_sz = min(0.80, cap_sz)
 
+    if fused_regime:
+        cap_sz = min(cap_sz, 0.45)
     if vol_spike:
         cap_sz = min(cap_sz, 0.30)
     if drift_tripped:
         cap_sz = min(cap_sz, 0.20)
 
     rec_sz = cap_sz if active_dir in ("BUY", "SELL") else 0.0
-    verdict = "PAUSED_DRIFT" if drift_tripped else ("CAUTION_VOL_SPIKE" if vol_spike else "OK")
+    verdict = (
+        "PAUSED_DRIFT" if drift_tripped
+        else ("CAUTION_VOL_SPIKE" if vol_spike else ("CAUTION_FUSED_REGIME" if fused_regime else "OK"))
+    )
 
     status_cn = (
         "DRIFT回撤降级保护" if drift_tripped
-        else ("波动/尾部偏度限仓(≤30%)" if vol_spike else "风控闸正常")
+        else ("波动/尾部偏度限仓(≤30%)" if vol_spike else ("跨资产共振FUSED限仓(≤45%)" if fused_regime else "风控闸正常"))
     )
     if active_dir in ("BUY", "SELL"):
         summary_cn = (
@@ -236,6 +311,10 @@ def evaluate_risk_wall(
         "verdict": verdict,
         "drift_tripped": drift_tripped,
         "vol_spike_tripped": vol_spike,
+        "fused_regime_tripped": fused_regime,
+        "cross_asset_edge_density": edge_density,
+        "decay_signal": drift_info["decay_signal"],
+        "sharpe_ratio_vs_baseline": drift_info["sharpe_ratio_vs_baseline"],
         "recent5_hits": drift_info["recent5_hits"],
         "current_dd_pct": drift_info["current_dd_pct"],
         "max_hist_dd_pct": drift_info["max_hist_dd_pct"],

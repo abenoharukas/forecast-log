@@ -1,4 +1,8 @@
-"""跨资产特征能不能预测指数 5 天的涨跌。
+"""[DEPRECATED — Early 5-Factor Cross-Asset Prototype Lab, Archived Only]
+Productionized and expanded into the 9-switch pre-open engine (`src/forecast_log/cross.py` & `china.py`)
+and the `V6.2` + `V4` dual-mode pure-NumPy ensemble (`src/forecast_log/highfreq.py`). See `README.md`.
+
+跨资产特征能不能预测指数 5 天的涨跌。
 
 和 direction_lab 同一套判据，只是把线索换成别的市场：
 美债收益率、美元、信用（高收益债 vs 长债）、广度（等权 vs 市值权）、黄金。

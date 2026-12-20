@@ -1,4 +1,6 @@
-# 招聘帖目标与差距
+# [DEPRECATED — 2026-11 Initial Bootstrap Checklist Archive] 招聘帖目标与差距
+
+> **注意（Deprecated Notice）**：本文为 2026-11 初建仓库时的历史自查草稿（其中多主体模拟 `/sim`、实时财经快讯与 `V6.2` 双模纯 NumPy 引擎均已在后续版本上线），现役完整架构请统一以 **[README.md](../README.md)** 为准。
 
 这份文件把职位页的要求拆成可以打勾的条目，对着仓库逐条标状态，最后回答一个问题：**「更用上 LLM」具体指哪几件事。**
 

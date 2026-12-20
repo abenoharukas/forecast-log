@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""V2 Specialist Stationary Purged-CV Quant-Deep Ensemble on GPU (SSEC, QQQ, SPY).
+"""[DEPRECATED — Historical Trial #02 (V2), Archived Only; DO NOT USE FOR PRODUCTION]
+Replaced by `scripts/ml_train_v6_kronos.py` (`V6.2`) + `scripts/ml_train_v4_sniper.py` (`V4`).
+Its 100% stationarity and Purged Walk-Forward framework were adopted, while its 80-column wide table
+was pruned and superseded by V3–V6.2 pure-NumPy two-stage meta-ensembles. See README.md.
+
+Original docstring:
+V2 Specialist Stationary Purged-CV Quant-Deep Ensemble on GPU (SSEC, QQQ, SPY).
 
 Key upgrades over V1:
   1. 100% Stationary features: replaces all raw levels (TNX, VIX, SKEW, CNY) with

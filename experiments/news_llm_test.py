@@ -1,4 +1,9 @@
-"""LLM 读出来的事件标签，到底有没有预测价值？
+"""[DEPRECATED — Legacy `news-label-v1` Direction/Veto Test (Trials #05/#18), Archived Only]
+Headline direction/severity vetoing was empirically falsified (67.7%-75.0% of vetoed V6 buys were winners)
+and permanently removed from model scoring. Replaced by `src/forecast_log/inefficiency.py` (`inefficiency-v2`
+4-family forced-flow attribution for UI/chat display only). See `README.md`.
+
+LLM 读出来的事件标签，到底有没有预测价值？
 
 三种问法，都按「两段样本 + bootstrap 区间」判：
 

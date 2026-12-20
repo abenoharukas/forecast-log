@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""GPU-accelerated Purged Expanding Walk-Forward Ensemble for SSEC, QQQ, and SPY.
+"""[DEPRECATED — Historical Trial #01 (V1), Archived Only; DO NOT USE FOR PRODUCTION]
+Replaced by `scripts/ml_train_v6_kronos.py` (`V6.2`, `src/forecast_log/highfreq.py`).
+Eliminated because full-sample black-box training across all trading days drowned in daily random-walk
+noise (60.2%-62.8% top-10% OOS precision, underperforming the 68% 9-switch domain baseline). See README.md.
+
+Original docstring:
+GPU-accelerated Purged Expanding Walk-Forward Ensemble for SSEC, QQQ, and SPY.
 
 Models trained per expanding fold (2015..2026 OOS):
   1. CrossAssetTransformer (PyTorch GPU, Multi-Task: 5d/3d/1d dir + 5d/3d return + 5d vol)

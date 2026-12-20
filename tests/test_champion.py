@@ -59,11 +59,11 @@ def test_champion_cross_market_enrichment_and_oos_precision():
     status = champion.champion_status_payload(ROOT)
     assert status["ok"] is True
     assert status["runtime"] == "pure_numpy_stdlib"
-    assert status["model_version"] == "v6_1_zero_news_forced_flow_and_v4_sniper_numpy"
-    assert status["release"] == "v6.1"
+    assert status["model_version"] == "v6_2_vibe_fused_regime_and_v4_sniper_numpy"
+    assert status["release"] == "v6.2"
 
     min_hf_buy_n = {"spy": 280, "qqq": 280, "ssec": 170}
-    min_hf_buy_hit = {"spy": 0.730, "qqq": 0.718, "ssec": 0.750}
+    min_hf_buy_hit = {"spy": 0.730, "qqq": 0.724, "ssec": 0.755}
 
     for mkt in ("spy", "qqq", "ssec"):
         assert mkt in status["markets"]

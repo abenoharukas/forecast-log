@@ -1,4 +1,8 @@
-"""方向题的实验台：先证明「没解」，或找出唯一撑得住的那条。
+"""[DEPRECATED — Early Single-Index Univariate Scratch Lab, Archived Only]
+Superseded by `src/forecast_log/cross.py`, `src/forecast_log/china.py`, and `scripts/ml_train_v6_kronos.py` (`V6.2`).
+See `README.md` and `docs/model_releases.md` for active factors and full ablation history.
+
+方向题的实验台：先证明「没解」，或找出唯一撑得住的那条。
 
 不打点，不画图。只回答两件事：
 

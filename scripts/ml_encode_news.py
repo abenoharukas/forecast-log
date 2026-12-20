@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""GPU-accelerated daily news feature extraction using FinBERT + BGE (strictly keyed by as_of)."""
+"""[DEPRECATED — Historical News FinBERT/BGE Encoder (Trials #18/#19/#23), Archived Only]
+DO NOT USE FOR PREDICTIVE MODELS. Since V6.1/V6.2, all news sentiment/lexicon columns (`fin_neg_z60`,
+`fin_sent_z60`) have been 100% purged from predictive model inference (`highfreq.py`, `champion.py`, `sniper.py`).
+Live news is strictly isolated to 4-family forced-flow attribution (`src/forecast_log/inefficiency.py`) for UI/chat.
+
+Original docstring:
+GPU-accelerated daily news feature extraction using FinBERT + BGE (strictly keyed by as_of)."""
 from __future__ import annotations
 
 import argparse

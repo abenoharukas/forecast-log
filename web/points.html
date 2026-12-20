@@ -598,7 +598,7 @@
           <span class="sub" id="readout">hover a candle: open / high / low / close, plus day-3 and day-5 outcomes</span>
           <div class="pane-toggles">
             <span class="group" id="engine-mode" role="group" aria-label="信号频率模式" style="display:inline-flex;gap:4px;">
-              <button class="toggle active" type="button" data-engine="high" aria-pressed="true" title="高频模式（V6.1 纯量价被迫交易+Kronos离散量化元集成：彻底拔除新闻因子，融合A股两融T-2去杠杆与美股首日做空拥挤确认，2015+ 十年间出手 173–307 次，样本外 5d 胜率 72.0%–75.1% / d3-d5 止盈率 81.8%–83.8% / 买卖总胜率 72.0%–74.5%）">高频模式</button>
+              <button class="toggle active" type="button" data-engine="high" aria-pressed="true" title="高频模式（V6.2 纯量价被迫交易+跨资产共振FUSED门控+Kronos离散量化元集成：100%零新闻因子，融合A股两融T-2去杠杆、跨资产相关性边密度迟滞状态机与Qlib158缩量衰竭门控，2015+ 出手 172–307 次，样本外 5d 胜率 72.5%–75.6% / d3-d5 止盈率 81.8%–84.3% / 买卖总胜率 72.4%–74.9%）">高频模式</button>
               <button class="toggle" type="button" data-engine="low" aria-pressed="false" title="低频模式（V4 极低频精选模型：2015+ 十年间仅出手 27–38 次极端错杀共振点，年均 ~2–3 次，样本外 5d 胜率 71.4%–81.6% / d3-d5 止盈率 82.9%–92.1%）">低频模式</button>
             </span>
             <span class="group" id="sig-filter" role="group" aria-label="Signal direction" style="display:inline-flex;gap:4px;">
@@ -2360,7 +2360,7 @@
         ], ["2015+ 盲测指标", hfHead, lfHead]));
         const note = document.createElement("div");
         note.className = "note";
-        note.textContent = "高频模式采用 V6.1 纯量价被迫交易元集成（100% 剔除新闻因子，融合分层球面 K 线量化 BSQ、VWAP 成交重心、A股两融 T-2 去杠杆 + 红利抱团否决、美股首日做空拥挤确认与 5 路分歧度下界 LCB，2015+ 样本外 5d 胜率全面达 72.0%–75.1%）；低频模式采用 V4 3.2x 假阳性重罚精选（仅在极端错杀共振时出手）。";
+        note.textContent = "高频模式采用 V6.2 纯量价被迫交易与跨资产共振门控元集成（100% 剔除新闻因子，融合分层球面 K 线量化 BSQ、VWAP 成交重心、A股两融 T-2 去杠杆 + 红利抱团否决、跨资产相关性边密度 FUSED 迟滞状态机 + Qlib158 VSUMD5 缩量衰竭过滤与 5 路分歧度下界 LCB，2015+ 样本外 5d 胜率全面达 72.5%–75.6%）；低频模式采用 V4 3.2x 假阳性重罚精选（仅在极端错杀共振时出手）。";
         blk.appendChild(note);
       }
 

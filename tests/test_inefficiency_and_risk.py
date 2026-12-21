@@ -200,3 +200,194 @@ def test_read_only_verifier_passes_ledger_and_v6_oos():
         assert v["silent_gaps"] == []
     assert res["markets"]["qqq"]["t_stat_net_non_overlap"] >= 3.00
     assert res["markets"]["ssec"]["t_stat_net_non_overlap"] >= 3.00
+
+
+def test_staleness_cap_unclosed_rejection_and_post_warmup_factor_renormalization(tmp_path: Path):
+    import json
+    import shutil
+    import subprocess
+    from forecast_log import cross
+
+    start = date(2025, 1, 1)
+    # 1. Unclosed-only bars must NEVER leak through `_aligned`
+    unclosed_only = Series(
+        "^VIX",
+        "America/New_York",
+        "2025-01-05T10:00:00-05:00",
+        (Bar(start, 22.5, is_closed=False),),
+    )
+    al_unclosed = cross._aligned(np.array([np.datetime64(start + timedelta(days=1))]), unclosed_only)
+    assert math.isnan(float(al_unclosed[0]))
+
+    # 2. Staleness cap: <= 14 calendar days (holiday gap) carries prior close; > 14 days expires to NaN
+    closed_one = Series(
+        "^VIX",
+        "America/New_York",
+        "2025-01-05T17:00:00-05:00",
+        (Bar(start, 19.0, is_closed=True),),
+    )
+    q_dates = np.array([
+        np.datetime64(start + timedelta(days=11)),  # 11d Spring Festival / National Day gap -> valid
+        np.datetime64(start + timedelta(days=14)),  # 14d boundary -> valid
+        np.datetime64(start + timedelta(days=15)),  # 15d stale -> NaN (Fail-Closed)
+    ])
+    al_stale = cross._aligned(q_dates, closed_one)
+    assert float(al_stale[0]) == 19.0
+    assert float(al_stale[1]) == 19.0
+    assert math.isnan(float(al_stale[2]))
+
+    # 3. Post-warmup composite renormalization: 1 stale factor -> average remaining 4; >=2 stale -> Fail-Closed NaN
+    n_days = 420
+    days = [start + timedelta(days=i) for i in range(n_days)]
+    rng = np.random.default_rng(7)
+    ndx_bars = tuple(Bar(d, 15000.0 + i * 3.0, open=15000.0 + i * 3.0, is_closed=True) for i, d in enumerate(days))
+    upsert_series(tmp_path, Series("^NDX", "America/New_York", "t", ndx_bars))
+
+    # DXY freezes at day 390 (goes >14d stale by day 406); HYG also freezes at day 400 (goes >14d stale by day 416)
+    freeze_cut = {"^TNX": n_days, "DX-Y.NYB": 390, "HYG": 400, "TLT": n_days, "^VIX": n_days}
+    js_payload: dict[str, list[dict]] = {}
+    for sym, cut in freeze_cut.items():
+        base = 4.2 if sym == "^TNX" else (18.0 if sym == "^VIX" else 100.0)
+        vals = base + np.cumsum(rng.normal(0.0, 0.05 if sym == "^TNX" else 0.4, size=cut))
+        vals = np.maximum(vals, 0.5)
+        b_tup = tuple(Bar(days[i], float(vals[i]), is_closed=True) for i in range(cut))
+        upsert_series(tmp_path, Series(sym, "America/New_York", "t", b_tup))
+        js_payload[sym] = [{"date": days[i].isoformat(), "close": float(vals[i]), "is_closed": 1} for i in range(cut)]
+
+    comp = cross.composite(tmp_path, Series("^NDX", "America/New_York", "t", ndx_bars))
+    # Day 385: all 5 factors fresh -> finite
+    assert math.isfinite(float(comp[385]))
+    # Day 408: DXY is 19d stale (1 of 5 missing), remaining 4 factors fresh -> renormalized finite score!
+    assert math.isfinite(float(comp[408]))
+    # Verify day 408 equals the exact mean of the 4 active z-score legs (not diluted by 0.0 imputation!)
+    dates_np = np.array([np.datetime64(d) for d in days])
+    legs = [
+        sign * cross.expanding_z(cross._leg(cross._prices(tmp_path, s, dates_np, strict_before=True), how))
+        for s, how, sign in cross.FACTORS
+    ]
+    active_408 = [float(leg[408]) for leg in legs if math.isfinite(float(leg[408]))]
+    assert len(active_408) == 4
+    assert abs(float(comp[408]) - float(np.mean(active_408))) < 1e-12
+    # Day 418: both DXY (29d) and HYG (19d) are stale -> only 3/5 factors remain -> Fail-Closed NaN!
+    assert math.isnan(float(comp[418]))
+
+    # 4. Verify Node Worker `deploy/signals.mjs::computeComposite` matches Python bit-for-bit on partial & stale days
+    node_bin = shutil.which("node") or ("/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else None)
+    if node_bin:
+        in_json = tmp_path / "factors.json"
+        in_json.write_text(
+            json.dumps({"dates": [d.isoformat() for d in days], "factors": js_payload}),
+            encoding="utf-8",
+        )
+        proc = subprocess.run(
+            [
+                node_bin,
+                "--input-type=module",
+                "-e",
+                f"""
+                import fs from "node:fs";
+                import {{ computeComposite }} from "./deploy/signals.mjs";
+                const d = JSON.parse(fs.readFileSync({json.dumps(str(in_json))}, "utf8"));
+                const m = new Map(Object.entries(d.factors));
+                const out = computeComposite(d.dates, m);
+                console.log(JSON.stringify([out[385], out[408], Number.isNaN(out[418])]));
+                """,
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        js_385, js_408, js_418_nan = json.loads(proc.stdout.strip())
+        assert abs(float(js_385) - float(comp[385])) < 1e-9
+        assert abs(float(js_408) - float(comp[408])) < 1e-9
+        assert js_418_nan is True
+
+
+def test_blind_sensors_and_stale_feeds_fail_closed_in_risk_wall_and_helpers(tmp_path: Path):
+    from forecast_log.highfreq import compute_ssec_rzrq_features
+
+    start = date(2026, 9, 1)
+    dts = [(start + timedelta(days=i)).isoformat() for i in range(45)]
+
+    # 1. Missing volume -> VSUMD5 is NaN (never fake 0.0)
+    bad_vol = np.array([100.0, 95.0, math.nan, 90.0, 85.0, 80.0, 75.0, math.nan], dtype=float)
+    vs_blind = compute_qlib_vsumd5(dts[:8], bad_vol, ["9999-12-31"])
+    assert math.isnan(float(vs_blind[0]))
+
+    # 2. Cross-asset basket: 6 of 8 active -> renormalizes cleanly; <5 of 8 active or >14d stale -> NaN (never fake 0.25)
+    base_path = 100.0 * np.exp(np.cumsum(np.where(np.arange(45) % 2 == 0, 0.02, -0.018)))
+    order8 = ("A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7")
+    basket6 = {f"A{k}": (dts, base_path * (1.0 + 0.0002 * k)) for k in range(6)}  # 2 missing, 6 active (>=60%)
+    ed6, fu6 = compute_vibe_fused_regime([dts[-1]], basket6, order8)
+    assert math.isfinite(float(ed6[0])) and fu6[0] == 1.0
+
+    basket3 = {f"A{k}": (dts, base_path * (1.0 + 0.0002 * k)) for k in range(3)}  # only 3 of 8 active -> BLIND
+    ed3, _ = compute_vibe_fused_regime([dts[-1]], basket3, order8)
+    assert math.isnan(float(ed3[0]))
+
+    ed_stale, _ = compute_vibe_fused_regime([(start + timedelta(days=70)).isoformat()], basket6, order8)
+    assert math.isnan(float(ed_stale[0]))
+
+    # 3. Stale RZRQ margin balance (>19d behind eval date) -> NaN (never fake 0.0)
+    rz_bal = np.linspace(15000.0, 14000.0, 45)
+    rz5_stale, rz20_stale = compute_ssec_rzrq_features([(start + timedelta(days=80)).isoformat()], dts, rz_bal)
+    assert math.isnan(float(rz5_stale[0])) and math.isnan(float(rz20_stale[0]))
+
+    # 4. Risk Wall: missing High/Low on latest bar triggers CAUTION_BLIND_SENSOR & <=35% cap
+    bars_no_hl = tuple(
+        Bar(
+            start + timedelta(days=i),
+            close=500.0 + (i % 3) * 1.5,
+            open=500.0,
+            high=None if i == 29 else 503.0,
+            low=None if i == 29 else 498.0,
+            volume=10_000_000,
+            is_closed=True,
+        )
+        for i in range(30)
+    )
+    upsert_series(tmp_path, Series("SPY", "America/New_York", "t", bars_no_hl))
+    rw_no_hl = evaluate_risk_wall(tmp_path, "spy", high_freq_signal="BUY", low_freq_signal="BUY")
+    assert rw_no_hl is not None
+    assert rw_no_hl["blind_tripped"] is True
+    assert "ohlc_high_low_missing" in rw_no_hl["blind_reasons"]
+    assert rw_no_hl["verdict"] == "CAUTION_BLIND_SENSOR"
+    assert rw_no_hl["recommended_size_pct"] <= 35.0
+
+    # 5. Risk Wall: stale ^SKEW (>14d behind SPY) triggers CAUTION_BLIND_SENSOR & <=35% cap
+    bars_clean = tuple(
+        Bar(
+            start + timedelta(days=i),
+            close=500.0 + (i % 2) * 1.5,
+            open=500.0,
+            high=502.0,
+            low=498.5,
+            volume=10_000_000,
+            is_closed=True,
+        )
+        for i in range(30)
+    )
+    upsert_series(tmp_path, Series("SPY", "America/New_York", "t", bars_clean))
+    upsert_series(
+        tmp_path,
+        Series("^SKEW", "America/New_York", "t", (Bar(start + timedelta(days=5), 130.0, is_closed=True),)),
+    )
+    rw_stale_skew = evaluate_risk_wall(tmp_path, "spy", high_freq_signal="BUY", low_freq_signal="HOLD")
+    assert rw_stale_skew is not None
+    assert rw_stale_skew["blind_tripped"] is True
+    assert "skew_sensor_stale" in rw_stale_skew["blind_reasons"]
+    assert rw_stale_skew["verdict"] == "CAUTION_BLIND_SENSOR"
+    assert rw_stale_skew["recommended_size_pct"] <= 35.0
+
+    # 6. Risk Wall: stale target series (>14d behind reference_date) freezes recommended size to 0%
+    rw_stale_tgt = evaluate_risk_wall(
+        tmp_path,
+        "spy",
+        high_freq_signal="BUY",
+        low_freq_signal="BUY",
+        reference_date=start + timedelta(days=50),
+    )
+    assert rw_stale_tgt is not None
+    assert rw_stale_tgt["verdict"] == "BLIND_DATA_STALE"
+    assert rw_stale_tgt["recommended_size_pct"] == 0.0

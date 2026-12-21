@@ -1,0 +1,1030 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="Standalone quantitative forecast, block-conformal price cone, and single-stock risk wall for MiniMax Group Inc. (0100.HK · MINIMAX-W).">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23ffd41f'/%3E%3Cpath d='M5 23 13 13l5 5 9-11' fill='none' stroke='%23181c22' stroke-width='3'/%3E%3C/svg%3E">
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+  <title>0100.HK · MINIMAX-W 个股量化预测与风控台 — forecast-log</title>
+  <link rel="preload" href="/fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/ibm-plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/ibm-plex-mono-500.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/theme.css?v=20261221a">
+  <script src="/vendor/lightweight-charts.standalone.production.js" defer></script>
+  <script src="/theme.js?v=20261201a" defer></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font-family: "Newsreader", "PingFang SC", "Hiragino Sans GB", serif;
+    }
+    main {
+      padding-block: 16px 28px;
+      padding-inline: 20px;
+      max-inline-size: 1480px;
+      margin-inline: auto;
+      display: grid;
+      gap: 14px;
+    }
+    header {
+      display: flex;
+      align-items: safe center;
+      gap: 10px 16px;
+      flex-wrap: wrap;
+    }
+    .head-title {
+      display: flex;
+      align-items: baseline;
+      gap: 10px 14px;
+      flex-wrap: wrap;
+      min-inline-size: 0;
+    }
+    h1 {
+      margin: 0;
+      font-weight: 500;
+      font-size: clamp(1.25rem, 1rem + 0.9vw, 1.68rem);
+      letter-spacing: -0.025em;
+    }
+    .route-badge {
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 10.5px;
+      padding-block: 2px;
+      padding-inline: 7px;
+      border-radius: 4px;
+      border: 1px solid var(--rule);
+      background: var(--well);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .head-actions {
+      margin-inline-start: auto;
+      display: flex;
+      align-items: safe center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 11.5px;
+    }
+    .sub-link {
+      color: var(--blue);
+      text-decoration: none;
+    }
+    .sub-link:hover { text-decoration: underline; }
+
+    /* Top KPI grid */
+    .kpi-grid {
+      inline-size: 100%;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 12px;
+    }
+    .card {
+      background: var(--sheet);
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      box-shadow: var(--panel-shadow);
+      display: flex;
+      flex-direction: column;
+      min-inline-size: 0;
+    }
+    .card-head {
+      display: flex;
+      align-items: safe center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-block: 7px;
+      padding-inline: 12px;
+      background: var(--panel-head-bg);
+      border-block-end: 1px solid var(--rule);
+      border-start-start-radius: 7px;
+      border-start-end-radius: 7px;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    .card-body {
+      padding-block: 11px;
+      padding-inline: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 12px;
+    }
+    .price-row {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .spot-price {
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+    }
+    .chg-pos { color: var(--green-text); font-weight: 500; }
+    .chg-neg { color: var(--red); font-weight: 500; }
+    .verdict-banner {
+      padding-block: 6px;
+      padding-inline: 9px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border: 1px solid var(--rule);
+      background: var(--well);
+    }
+    .verdict-buy {
+      color: var(--green-text);
+      background: color-mix(in oklab, var(--green) 11%, var(--sheet));
+      border-color: color-mix(in oklab, var(--green) 36%, var(--rule));
+    }
+    .verdict-trim {
+      color: var(--red);
+      background: color-mix(in oklab, var(--red) 10%, var(--sheet));
+      border-color: color-mix(in oklab, var(--red) 34%, var(--rule));
+    }
+    .verdict-wait {
+      color: var(--amber-text);
+      background: color-mix(in oklab, var(--amber) 12%, var(--sheet));
+      border-color: color-mix(in oklab, var(--amber) 36%, var(--rule));
+    }
+    .kv-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px 12px;
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .kv-item {
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      border-block-end: 1px dashed color-mix(in oklab, var(--rule) 65%, transparent);
+      padding-block-end: 3px;
+    }
+    .kv-label { color: var(--muted); }
+    .tag-row {
+      display: flex;
+      flex-wrap: wrap;
+      flex-wrap: balance;
+      gap: 5px;
+    }
+    .tag {
+      font-size: 10.5px;
+      padding-block: 2px;
+      padding-inline: 6px;
+      border-radius: 4px;
+      border: 1px solid var(--rule);
+      background: var(--well);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .tag.warn {
+      color: var(--red);
+      border-color: color-mix(in oklab, var(--red) 38%, var(--rule));
+      background: color-mix(in oklab, var(--red) 8%, var(--sheet));
+    }
+    .tag.ok {
+      color: var(--green-text);
+      border-color: color-mix(in oklab, var(--green) 38%, var(--rule));
+      background: color-mix(in oklab, var(--green) 9%, var(--sheet));
+    }
+
+    /* Main Workspace Grid: Chart Left + Factor/Cones Right */
+    .workspace {
+      inline-size: 100%;
+      display: grid;
+      grid-template-columns: minmax(0, 1.65fr) minmax(340px, 1fr);
+      gap: 12px;
+      align-items: start;
+    }
+    @media (max-width: 1060px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    .chart-toolbar {
+      display: flex;
+      align-items: safe center;
+      gap: 6px 8px;
+      flex-wrap: wrap;
+      padding-block: 7px;
+      padding-inline: 12px;
+      background: var(--panel-head-bg);
+      border-block-end: 1px solid var(--rule);
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 11px;
+    }
+    .chart-legend {
+      margin-inline-start: auto;
+      color: var(--muted);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+    .chart-box {
+      display: block;
+      inline-size: 100%;
+      block-size: 370px;
+    }
+    .subchart-box {
+      display: block;
+      inline-size: 100%;
+      block-size: 135px;
+      border-block-start: 1px solid var(--rule);
+    }
+
+    /* Factor bars */
+    .factor-list {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .factor-item {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding-block-end: 7px;
+      border-block-end: 1px solid color-mix(in oklab, var(--rule) 55%, transparent);
+    }
+    .factor-item:last-child { border-block-end: 0; padding-block-end: 0; }
+    .factor-top {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-weight: 500;
+      font-size: 11.5px;
+    }
+    .factor-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 10.5px;
+    }
+    .z-track {
+      position: relative;
+      block-size: 7px;
+      background: var(--well);
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+      overflow: clip;
+    }
+    .z-mid {
+      position: absolute;
+      inset-inline-start: 50%;
+      inset-block: 0;
+      inline-size: 1px;
+      background: var(--control);
+    }
+    .z-fill {
+      position: absolute;
+      inset-block: 0;
+    }
+
+    /* Responsive Sticky Tables (modern-web-guidance: responsive-table) */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(430px, 72dvh);
+      container: sigtable / inline-size;
+      scrollbar-gutter: stable;
+      overscroll-behavior: contain;
+    }
+    table {
+      inline-size: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    caption {
+      text-align: left;
+      padding-block: 7px;
+      padding-inline: 12px;
+      font-size: 11px;
+      color: var(--muted);
+      background: color-mix(in oklab, var(--paper) 55%, var(--sheet));
+      border-block-end: 1px solid var(--rule);
+    }
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+    }
+    thead th {
+      background: var(--sheet);
+      color: var(--muted);
+      font-weight: 500;
+      font-size: 10.5px;
+      text-align: right;
+      padding-block: 6px;
+      padding-inline: 10px;
+      border-block-end: 1px solid var(--rule);
+      white-space: nowrap;
+    }
+    thead th:first-child { text-align: left; }
+    tbody th[scope="row"] {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 1;
+      background: var(--sheet);
+      font-weight: 500;
+      text-align: left;
+      padding-block: 6px;
+      padding-inline: 10px;
+      border-block-end: 1px solid color-mix(in oklab, var(--rule) 45%, transparent);
+      white-space: nowrap;
+    }
+    tbody td {
+      text-align: right;
+      padding-block: 6px;
+      padding-inline: 10px;
+      border-block-end: 1px solid color-mix(in oklab, var(--rule) 45%, transparent);
+      white-space: nowrap;
+    }
+    tbody td.reason-cell {
+      text-align: left;
+    }
+    tbody tr:hover th[scope="row"],
+    tbody tr:hover td {
+      background: color-mix(in oklab, var(--ink) 3.5%, var(--sheet));
+    }
+
+    @container sigtable (width < 600px) {
+      table.stackable,
+      table.stackable thead,
+      table.stackable tbody,
+      table.stackable tr,
+      table.stackable th,
+      table.stackable td {
+        display: block;
+      }
+      table.stackable thead {
+        display: none;
+      }
+      table.stackable tr {
+        margin-block: 8px;
+        margin-inline: 8px;
+        border: 1px solid var(--rule);
+        border-radius: 6px;
+        overflow: clip;
+      }
+      table.stackable tbody th[scope="row"] {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 2;
+        background: var(--well);
+      }
+      table.stackable tbody td {
+        text-align: left;
+        white-space: normal;
+      }
+      table.stackable td:nth-child(2)::before { content: var(--label-2) ": "; color: var(--muted); }
+      table.stackable td:nth-child(3)::before { content: var(--label-3) ": "; color: var(--muted); }
+      table.stackable td:nth-child(4)::before { content: var(--label-4) ": "; color: var(--muted); }
+      table.stackable td:nth-child(5)::before { content: var(--label-5) ": "; color: var(--muted); }
+      table.stackable td:nth-child(6)::before { content: var(--label-6) ": "; color: var(--muted); }
+      table.stackable td:nth-child(7)::before { content: var(--label-7) ": "; color: var(--muted); }
+      table.stackable td:nth-child(8)::before { content: var(--label-8) ": "; color: var(--muted); }
+    }
+
+    .pill-kind {
+      display: inline-block;
+      padding-block: 1px;
+      padding-inline: 6px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+    }
+    .pill-buy {
+      color: var(--green-text);
+      background: color-mix(in oklab, var(--green) 14%, var(--sheet));
+    }
+    .pill-trim {
+      color: var(--red);
+      background: color-mix(in oklab, var(--red) 12%, var(--sheet));
+    }
+    .status-note {
+      color: var(--muted);
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 11px;
+      line-height: 1.55;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="head-title">
+        <h1>0100.HK · MINIMAX-W（稀宇科技）量化预测与单股风控</h1>
+        <span class="route-badge">独立路径 /minimax · 不在主看板展示</span>
+      </div>
+      <div class="head-actions">
+        <span id="asof-label" class="status-note">正在读取本地库...</span>
+        <button type="button" id="btn-refresh" class="ctxbar-btn primary">刷新港股最新日线</button>
+        <a class="sub-link" href="/spy">← 返回指数主看板</a>
+      </div>
+    </header>
+
+    <section class="kpi-grid" aria-label="核心预测与风控摘要">
+      <!-- Card 1: Verdict -->
+      <article class="card">
+        <div class="card-head">
+          <span>最新收盘与 5D 战术裁决</span>
+          <span id="hkex-meta">HKEX 00100 · IPO 165.00 HKD</span>
+        </div>
+        <div class="card-body">
+          <div class="price-row">
+            <span class="spot-price" id="spot-price">—</span>
+            <span id="chg-1d">—</span>
+            <span id="chg-10d" class="status-note">—</span>
+          </div>
+          <div id="verdict-banner" class="verdict-banner">加载中...</div>
+          <div class="kv-list">
+            <div class="kv-item"><span class="kv-label">5D 上涨校准概率</span><strong id="prob-5d">—</strong></div>
+            <div class="kv-item"><span class="kv-label">5 因子合成得分</span><strong id="comp-score">—</strong></div>
+            <div class="kv-item"><span class="kv-label">较 165 发售价</span><span id="vs-ipo">—</span></div>
+            <div class="kv-item"><span class="kv-label">RSI(14) / 量比 Z</span><span id="rsi-vol">—</span></div>
+          </div>
+          <div class="tag-row" id="gate-tags"></div>
+        </div>
+      </article>
+
+      <!-- Card 2: Conformal Price Cone -->
+      <article class="card">
+        <div class="card-head">
+          <span>块状共形分位预测锥（无前视校准）</span>
+          <span id="cone-cal-badge">OOS 覆盖率校验</span>
+        </div>
+        <div class="card-body" style="padding: 0;">
+          <div tabindex="0" role="region" aria-labelledby="cone-caption" class="table-wrapper">
+            <table>
+              <caption id="cone-caption">仅用 k ≤ t − H 已完结残差校准的 1D / 5D / 15D 港元价格分位带</caption>
+              <thead>
+                <tr>
+                  <th>周期</th>
+                  <th>P10 悲观</th>
+                  <th>P25 防守</th>
+                  <th>P50 中位</th>
+                  <th>P75 乐观</th>
+                  <th>P90 极强</th>
+                  <th>OOS 80%覆盖</th>
+                </tr>
+              </thead>
+              <tbody id="cone-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </article>
+
+      <!-- Card 3: Single-Stock Risk Wall -->
+      <article class="card">
+        <div class="card-head">
+          <span>单股确定性风控墙（Quarter-Kelly）</span>
+          <span id="gov-badge">V6.2 盲区治理</span>
+        </div>
+        <div class="card-body">
+          <div class="kv-list">
+            <div class="kv-item"><span class="kv-label">建议单股仓位上限</span><strong id="rec-pos">—</strong></div>
+            <div class="kv-item"><span class="kv-label">年化已实现波动</span><span id="ann-vol">—</span></div>
+            <div class="kv-item"><span class="kv-label">18% 波动预算上限</span><span id="vol-cap">—</span></div>
+            <div class="kv-item"><span class="kv-label">Quarter-Kelly</span><span id="kelly-cap">—</span></div>
+            <div class="kv-item"><span class="kv-label">5D P25 参考止损</span><span id="stop-p25">—</span></div>
+            <div class="kv-item"><span class="kv-label">5D P10 极端尾部</span><span id="tail-p10">—</span></div>
+          </div>
+          <div class="status-note" id="lockup-note">—</div>
+        </div>
+      </article>
+
+      <!-- Card 4: Walk-Forward OOS Backtest -->
+      <article class="card">
+        <div class="card-head">
+          <span>样本外滚动实证（2026-01 上市至今）</span>
+          <span id="bt-sessions">—</span>
+        </div>
+        <div class="card-body">
+          <div class="kv-list">
+            <div class="kv-item"><span class="kv-label">无条件 5D 上涨基准</span><span id="bt-base">—</span></div>
+            <div class="kv-item"><span class="kv-label">基准 5D 中位收益</span><span id="bt-base-med">—</span></div>
+            <div class="kv-item"><span class="kv-label">战术低吸 5D 胜率</span><strong class="chg-pos" id="bt-buy-prec">—</strong></div>
+            <div class="kv-item"><span class="kv-label">低吸 5D +3% 冲高率</span><strong class="chg-pos" id="bt-buy-peak">—</strong></div>
+            <div class="kv-item"><span class="kv-label">低吸 5D 中位收益</span><span class="chg-pos" id="bt-buy-med">—</span></div>
+            <div class="kv-item"><span class="kv-label">过热减仓 5D 下跌率</span><strong class="chg-neg" id="bt-trim-prec">—</strong></div>
+          </div>
+          <div class="status-note" id="bt-cluster-note">—</div>
+        </div>
+      </article>
+    </section>
+
+    <section class="workspace" aria-label="K线走势、对标曲线与五因子拆解">
+      <!-- Left: Interactive Chart -->
+      <div class="card">
+        <div class="chart-toolbar">
+          <button type="button" id="tog-candles" class="ctxbar-btn active">K 线 + 买卖标记</button>
+          <button type="button" id="tog-cone" class="ctxbar-btn active">5D 共形目标带</button>
+          <button type="button" id="tog-zai" class="ctxbar-btn">同起点对标 2513.HK 智谱</button>
+          <button type="button" id="tog-hst" class="ctxbar-btn">同起点对标 3033.HK 恒科</button>
+          <span class="chart-legend" id="hover-readout">移动光标查看逐日因子与价格</span>
+        </div>
+        <div id="price-chart" class="chart-box"></div>
+        <div id="score-chart" class="subchart-box"></div>
+      </div>
+
+      <!-- Right: 5-Factor Causal Decomposition & Feed Freshness -->
+      <div class="card">
+        <div class="card-head">
+          <span>5 因子因果合成拆解（V6.2 缺失重归一化）</span>
+          <span id="active-factors-count">5/5 有效</span>
+        </div>
+        <div class="card-body">
+          <div class="factor-list" id="factor-list"></div>
+          <div class="tag-row" id="feed-freshness"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Historical Signal Audit Log -->
+    <section class="card" aria-label="历史战术信号逐笔复盘">
+      <div class="chart-toolbar">
+        <strong style="font-size:11.5px;">历史战术信号逐笔复盘（H = 5 港股交易日）</strong>
+        <button type="button" data-filter="ALL" class="ctxbar-btn sig-filter active">全部信号</button>
+        <button type="button" data-filter="BUY" class="ctxbar-btn sig-filter">只看战术低吸 BUY</button>
+        <button type="button" data-filter="TRIM" class="ctxbar-btn sig-filter">只看过热/解禁减仓 TRIM</button>
+        <span class="chart-legend" id="sig-count-label">—</span>
+      </div>
+      <div tabindex="0" role="region" aria-labelledby="sig-table-caption" class="table-wrapper">
+        <table class="stackable" style="--label-2:'类型'; --label-3:'触发收盘'; --label-4:'合成得分'; --label-5:'RSI(14)'; --label-6:'T+5 收盘'; --label-7:'5D 收益'; --label-8:'触发归因';">
+          <caption id="sig-table-caption">严格无前视（T 日港股收盘后已知数据）生成的全部历史 BUY / TRIM 信号与 T+5 兑现结果</caption>
+          <thead>
+            <tr>
+              <th>交易日</th>
+              <th>信号类型</th>
+              <th>触发收盘 (HKD)</th>
+              <th>合成得分</th>
+              <th>RSI(14)</th>
+              <th>T+5 收盘</th>
+              <th>T+5 涨跌幅</th>
+              <th style="text-align:left;">触发归因与门控</th>
+            </tr>
+          </thead>
+          <tbody id="sig-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      let currentDoc = null;
+      let activeFilter = "ALL";
+      let showConeLines = true;
+      let showZai = false;
+      let showHst = false;
+
+      let priceChart = null;
+      let scoreChart = null;
+      let candleSeries = null;
+      let zaiSeries = null;
+      let hstSeries = null;
+      let scoreSeries = null;
+      let conePriceLines = [];
+
+      const fmtPct = (v, plus = true) => {
+        if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
+        const n = Number(v);
+        return (plus && n > 0 ? "+" : "") + n.toFixed(2) + "%";
+      };
+      const fmtHkd = (v) => (v === null || v === undefined ? "—" : Number(v).toFixed(2) + " HKD");
+
+      function renderSummary(doc) {
+        const L = doc.latest;
+        const R = doc.risk_wall;
+        const B = doc.backtest;
+        const G = doc.governance;
+        const gates = doc.gates;
+
+        document.getElementById("asof-label").textContent =
+          `最新完结日线 ${L.date}` + (doc.intraday_preview ? ` · 盘中预览 ${doc.intraday_preview.close} HKD` : "");
+        document.getElementById("spot-price").textContent = `${L.close.toFixed(2)} HKD`;
+
+        const c1 = document.getElementById("chg-1d");
+        c1.textContent = `1D ${fmtPct(L.chg_1d_pct)}`;
+        c1.className = L.chg_1d_pct >= 0 ? "chg-pos" : "chg-neg";
+        document.getElementById("chg-10d").textContent = `10D ${fmtPct(L.chg_10d_pct)} · 20D ${fmtPct(L.chg_20d_pct)}`;
+
+        const vb = document.getElementById("verdict-banner");
+        vb.textContent = L.verdict_label;
+        vb.className = "verdict-banner " + (
+          L.buy_flag ? "verdict-buy" : (L.sell_flag || G.blind ? "verdict-trim" : "verdict-wait")
+        );
+
+        document.getElementById("prob-5d").textContent =
+          L.prob_up_5d !== null ? `${(L.prob_up_5d * 100).toFixed(1)}%` : "BLIND";
+        document.getElementById("comp-score").textContent =
+          L.composite !== null ? (L.composite >= 0 ? `+${L.composite.toFixed(3)}` : L.composite.toFixed(3)) : "—";
+        const vsIpo = document.getElementById("vs-ipo");
+        vsIpo.textContent = fmtPct(L.vs_ipo_offer_pct);
+        vsIpo.className = L.vs_ipo_offer_pct >= 0 ? "chg-pos" : "chg-neg";
+        document.getElementById("rsi-vol").textContent =
+          `${L.rsi14 !== null ? L.rsi14.toFixed(1) : "—"} / ${L.vol_z20 !== null ? (L.vol_z20 >= 0 ? "+" : "") + L.vol_z20.toFixed(2) + "σ" : "—"}`;
+
+        const gateTags = document.getElementById("gate-tags");
+        gateTags.replaceChildren();
+        const addTag = (txt, cls) => {
+          const s = document.createElement("span");
+          s.className = "tag" + (cls ? ` ${cls}` : "");
+          s.textContent = txt;
+          gateTags.appendChild(s);
+        };
+        if (gates.lockup_veto && gates.next_lockup) {
+          addTag(`解禁门控激活：距 ${gates.next_lockup.date} 仅 ${gates.next_lockup.days_to} 天`, "warn");
+        } else if (gates.next_lockup) {
+          addTag(`下次解禁节点 ${gates.next_lockup.date} (${gates.next_lockup.days_to}天)`, "");
+        }
+        if (gates.overheat_veto) addTag(`短线过热否决 (RSI ${L.rsi14})`, "warn");
+        if (gates.macro_veto) addTag("宏观利率/恒指急挫否决", "warn");
+        if (!gates.lockup_veto && !gates.overheat_veto && !gates.macro_veto) addTag("门控全放行", "ok");
+
+        // Cones table
+        const ctbody = document.getElementById("cone-tbody");
+        ctbody.replaceChildren();
+        for (const [key, label] of [["d1", "1D (次日)"], ["d5", "5D (一周)"], ["d15", "15D (三周)"]]) {
+          const c = doc.cones[key];
+          if (!c) continue;
+          const tr = document.createElement("tr");
+          const cov = c.oos_calibration?.cov_80_pct;
+          const cells = [
+            label,
+            `${c.hkd.p10.toFixed(1)} (${fmtPct(c.ret_pct.p10)})`,
+            `${c.hkd.p25.toFixed(1)} (${fmtPct(c.ret_pct.p25)})`,
+            `${c.hkd.p50.toFixed(1)} (${fmtPct(c.ret_pct.p50)})`,
+            `${c.hkd.p75.toFixed(1)} (${fmtPct(c.ret_pct.p75)})`,
+            `${c.hkd.p90.toFixed(1)} (${fmtPct(c.ret_pct.p90)})`,
+            cov !== null && cov !== undefined ? `${cov.toFixed(1)}% (n=${c.oos_calibration.samples})` : "—",
+          ];
+          cells.forEach((txt, idx) => {
+            const el = document.createElement(idx === 0 ? "th" : "td");
+            if (idx === 0) el.setAttribute("scope", "row");
+            el.textContent = txt;
+            tr.appendChild(el);
+          });
+          ctbody.appendChild(tr);
+        }
+
+        // Risk Wall
+        document.getElementById("gov-badge").textContent =
+          G.blind ? "BLIND 闭锁" : (G.degraded_factors.length ? `降级运行 (${G.active_factor_count}/5)` : `全量在线 (${G.active_factor_count}/5)`);
+        document.getElementById("rec-pos").textContent = `${R.recommended_max_position_pct.toFixed(1)}%`;
+        document.getElementById("ann-vol").textContent = `${L.ann_vol_pct.toFixed(1)}%`;
+        document.getElementById("vol-cap").textContent = `${R.vol_budget_cap_pct.toFixed(1)}% (硬顶 ${R.single_stock_hard_cap_pct.toFixed(0)}%)`;
+        document.getElementById("kelly-cap").textContent = `${R.quarter_kelly_pct.toFixed(1)}%`;
+        document.getElementById("stop-p25").textContent = fmtHkd(R.stop_loss_5d_p25_hkd);
+        document.getElementById("tail-p10").textContent = fmtHkd(R.extreme_tail_5d_p10_hkd);
+        document.getElementById("lockup-note").textContent = gates.next_lockup
+          ? `${gates.next_lockup.label}（${gates.next_lockup.date}，剩余 ${gates.next_lockup.days_to} 自然日）。历史首轮 6M 解禁窗口（2026-06~07）曾出现显著流动性扩容抛压。`
+          : "当前无临近解禁事件。";
+
+        // Backtest
+        document.getElementById("bt-sessions").textContent = `完结评估 ${B.evaluated_sessions} 日 / 共 ${B.total_closed_bars} 日`;
+        document.getElementById("bt-base").textContent = `${B.base_up_rate_pct.toFixed(1)}%`;
+        document.getElementById("bt-base-med").textContent = fmtPct(B.base_median_ret_5d_pct);
+        document.getElementById("bt-buy-prec").textContent =
+          B.buy_precision_5d_pct !== null ? `${B.buy_precision_5d_pct.toFixed(1)}% (n=${B.buy_signals})` : "—";
+        document.getElementById("bt-buy-peak").textContent =
+          B.buy_peak_plus3pct_hit_rate !== null ? `${B.buy_peak_plus3pct_hit_rate.toFixed(1)}%` : "—";
+        document.getElementById("bt-buy-med").textContent = fmtPct(B.buy_median_ret_5d_pct);
+        document.getElementById("bt-trim-prec").textContent =
+          B.trim_down_precision_5d_pct !== null ? `${B.trim_down_precision_5d_pct.toFixed(1)}% (n=${B.trim_signals})` : "—";
+        document.getElementById("bt-cluster-note").textContent =
+          `去重叠独立周期（≥5 交易日间隔）：低吸 ${B.buy_independent_episodes} 段（收盘胜率 ${B.buy_episode_precision_5d_pct ?? "—"}%）；过热减仓 ${B.trim_independent_episodes} 段（5D 下跌兑现率 ${B.trim_episode_down_precision_5d_pct ?? "—"}%，中位 ${fmtPct(B.trim_median_ret_5d_pct)}）。`;
+
+        // Factors
+        document.getElementById("active-factors-count").textContent = `${G.active_factor_count}/${G.total_factor_count} 因子有效`;
+        const flist = document.getElementById("factor-list");
+        flist.replaceChildren();
+        for (const f of doc.factors) {
+          const item = document.createElement("div");
+          item.className = "factor-item";
+          const top = document.createElement("div");
+          top.className = "factor-top";
+          const nameSpan = document.createElement("span");
+          nameSpan.textContent = `${f.label} (${Math.round(f.weight * 100)}%)`;
+          const valSpan = document.createElement("span");
+          if (f.active && f.z !== null) {
+            valSpan.textContent = `Z=${f.z >= 0 ? "+" : ""}${f.z.toFixed(2)} (贡献 ${f.contribution >= 0 ? "+" : ""}${f.contribution.toFixed(3)})`;
+            valSpan.className = f.z >= 0 ? "chg-pos" : "chg-neg";
+          } else {
+            valSpan.textContent = "陈旧超期 → 已重归一化剔除";
+            valSpan.className = "status-note";
+          }
+          top.append(nameSpan, valSpan);
+
+          const track = document.createElement("div");
+          track.className = "z-track";
+          const mid = document.createElement("div");
+          mid.className = "z-mid";
+          track.appendChild(mid);
+          if (f.active && f.z !== null) {
+            const fill = document.createElement("div");
+            fill.className = "z-fill";
+            const pct = Math.min(50, (Math.abs(f.z) / 3.0) * 50);
+            fill.style.inlineSize = `${pct}%`;
+            if (f.z >= 0) {
+              fill.style.insetInlineStart = "50%";
+              fill.style.background = "var(--green)";
+            } else {
+              fill.style.insetInlineStart = `${50 - pct}%`;
+              fill.style.background = "var(--red)";
+            }
+            track.appendChild(fill);
+          }
+
+          const meta = document.createElement("div");
+          meta.className = "factor-meta";
+          meta.textContent = `源: ${f.source} — ${f.desc}`;
+          item.append(top, track, meta);
+          flist.appendChild(item);
+        }
+
+        const ff = document.getElementById("feed-freshness");
+        ff.replaceChildren();
+        for (const [sym, gap] of Object.entries(G.feed_gaps_days || {})) {
+          const sp = document.createElement("span");
+          const stale = gap === null || gap > G.max_staleness_days;
+          sp.className = "tag " + (stale ? "warn" : "ok");
+          sp.textContent = gap === null ? `${sym}: 未入库` : `${sym}: 滞后 ${gap}d${stale ? " (>14d 已过期)" : ""}`;
+          ff.appendChild(sp);
+        }
+      }
+
+      function renderSignalTable(doc) {
+        const tbody = document.getElementById("sig-tbody");
+        tbody.replaceChildren();
+        const rows = (doc.signals_log || []).filter((r) => activeFilter === "ALL" || r.kind === activeFilter);
+        document.getElementById("sig-count-label").textContent = `共 ${rows.length} 条记录`;
+        for (const r of rows) {
+          const tr = document.createElement("tr");
+          const th = document.createElement("th");
+          th.setAttribute("scope", "row");
+          th.textContent = r.date;
+          tr.appendChild(th);
+
+          const tdKind = document.createElement("td");
+          const pill = document.createElement("span");
+          pill.className = "pill-kind " + (r.kind === "BUY" ? "pill-buy" : "pill-trim");
+          pill.textContent = r.kind === "BUY" ? "BUY 低吸" : "TRIM 减仓";
+          tdKind.appendChild(pill);
+          tr.appendChild(tdKind);
+
+          const addTd = (txt, cls) => {
+            const td = document.createElement("td");
+            if (cls) td.className = cls;
+            td.textContent = txt;
+            tr.appendChild(td);
+          };
+          addTd(r.close.toFixed(2));
+          addTd(r.composite !== null ? (r.composite >= 0 ? `+${r.composite.toFixed(3)}` : r.composite.toFixed(3)) : "—");
+          addTd(r.rsi14 !== null ? r.rsi14.toFixed(1) : "—");
+          addTd(r.close_t5 !== null ? r.close_t5.toFixed(2) : "待兑现");
+          if (r.ret_5d_pct !== null) {
+            const good = r.hit === true;
+            addTd(`${fmtPct(r.ret_5d_pct)} ${good ? "✓" : "✗"}`, good ? "chg-pos" : "chg-neg");
+          } else {
+            addTd("进行中", "status-note");
+          }
+          addTd(r.reasons, "reason-cell");
+          tbody.appendChild(tr);
+        }
+      }
+
+      function syncConeLines() {
+        if (!candleSeries || !currentDoc) return;
+        for (const pl of conePriceLines) candleSeries.removePriceLine(pl);
+        conePriceLines = [];
+        const p = window.fcTheme ? window.fcTheme.palette() : { blue: "#1b5fa7", green: "#1f7a3e", red: "#c62828", ochre: "#b37400" };
+
+        // Always keep 165 HKD IPO Offer Anchor line
+        conePriceLines.push(
+          candleSeries.createPriceLine({
+            price: currentDoc.ipo_offer_price,
+            color: p.ochre,
+            lineWidth: 1,
+            lineStyle: LightweightCharts.LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: "IPO 发售价 165",
+          })
+        );
+        if (!showConeLines) return;
+        const c5 = currentDoc.cones?.d5?.hkd;
+        if (!c5) return;
+        const defs = [
+          { price: c5.p75, color: p.green, title: "5D P75" },
+          { price: c5.p50, color: p.blue, title: "5D P50 中位" },
+          { price: c5.p25, color: p.red, title: "5D P25 防守" },
+        ];
+        for (const d of defs) {
+          conePriceLines.push(
+            candleSeries.createPriceLine({
+              price: d.price,
+              color: d.color,
+              lineWidth: 1,
+              lineStyle: LightweightCharts.LineStyle.Dotted,
+              axisLabelVisible: true,
+              title: d.title,
+            })
+          );
+        }
+      }
+
+      function renderCharts(doc) {
+        if (!window.LightweightCharts) return;
+        const p = window.fcTheme ? window.fcTheme.palette() : {
+          sheet: "#ffffff", muted: "#5c6573", grid: "#eceff4", rule: "#d5dae2",
+          blue: "#1b5fa7", red: "#c62828", green: "#1f7a3e", amber: "#d48806",
+        };
+        const baseOpts = window.fcTheme ? window.fcTheme.chartOptions(p) : {};
+        const priceEl = document.getElementById("price-chart");
+        const scoreEl = document.getElementById("score-chart");
+
+        if (!priceChart) {
+          priceChart = LightweightCharts.createChart(priceEl, {
+            ...baseOpts,
+            width: priceEl.clientWidth,
+            height: 370,
+            timeScale: { borderColor: p.rule, timeVisible: false },
+          });
+          candleSeries = priceChart.addCandlestickSeries({
+            upColor: p.green,
+            downColor: p.red,
+            borderUpColor: p.green,
+            borderDownColor: p.red,
+            wickUpColor: p.green,
+            wickDownColor: p.red,
+          });
+          zaiSeries = priceChart.addLineSeries({
+            color: "#7c3aed",
+            lineWidth: 2,
+            visible: showZai,
+            title: "2513.HK 智谱(同起点)",
+          });
+          hstSeries = priceChart.addLineSeries({
+            color: p.blue,
+            lineWidth: 2,
+            visible: showHst,
+            title: "3033.HK 恒科(同起点)",
+          });
+
+          scoreChart = LightweightCharts.createChart(scoreEl, {
+            ...baseOpts,
+            width: scoreEl.clientWidth,
+            height: 135,
+            timeScale: { borderColor: p.rule, timeVisible: false },
+          });
+          scoreSeries = scoreChart.addHistogramSeries({
+            priceFormat: { type: "price", precision: 2, minMove: 0.01 },
+          });
+          scoreSeries.createPriceLine({
+            price: 0.55,
+            color: p.green,
+            lineWidth: 1,
+            lineStyle: LightweightCharts.LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: "BUY +0.55",
+          });
+          scoreSeries.createPriceLine({
+            price: -0.35,
+            color: p.red,
+            lineWidth: 1,
+            lineStyle: LightweightCharts.LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: "TRIM -0.35",
+          });
+
+          let syncing = false;
+          priceChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+            if (syncing || !range) return;
+            syncing = true;
+            scoreChart.timeScale().setVisibleLogicalRange(range);
+            syncing = false;
+          });
+          scoreChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+            if (syncing || !range) return;
+            syncing = true;
+            priceChart.timeScale().setVisibleLogicalRange(range);
+            syncing = false;
+          });
+
+          priceChart.subscribeCrosshairMove((param) => {
+            if (!param || !param.time || !currentDoc) return;
+            const idx = currentDoc.series.time.indexOf(String(param.time));
+            if (idx < 0) return;
+            const S = currentDoc.series;
+            const comp = S.composite[idx];
+            const rsi = S.rsi14[idx];
+            document.getElementById("hover-readout").textContent =
+              `${S.time[idx]} · O ${S.open[idx]} H ${S.high[idx]} L ${S.low[idx]} C ${S.close[idx]} HKD · 合成 ${comp !== null ? comp.toFixed(3) : "—"} · RSI ${rsi !== null ? rsi.toFixed(1) : "—"}`;
+          });
+
+          const ro = new ResizeObserver(() => {
+            if (priceChart) priceChart.applyOptions({ width: priceEl.clientWidth });
+            if (scoreChart) scoreChart.applyOptions({ width: scoreEl.clientWidth });
+          });
+          ro.observe(priceEl);
+        }
+
+        const S = doc.series;
+        const candles = [];
+        const markers = [];
+        const zaiPts = [];
+        const hstPts = [];
+        const scorePts = [];
+
+        for (let i = 0; i < S.time.length; i += 1) {
+          const t = S.time[i];
+          candles.push({ time: t, open: S.open[i], high: S.high[i], low: S.low[i], close: S.close[i] });
+          if (S.peer_zai_norm[i] !== null) zaiPts.push({ time: t, value: S.peer_zai_norm[i] });
+          if (S.hstech_norm[i] !== null) hstPts.push({ time: t, value: S.hstech_norm[i] });
+          const cVal = S.composite[i];
+          scorePts.push({
+            time: t,
+            value: cVal !== null ? cVal : 0,
+            color: cVal === null ? "#cbd5e1" : (cVal >= 0.55 ? p.green : (cVal <= -0.35 ? p.red : "#94a3b8")),
+          });
+          if (S.buy_flag[i] === 1) {
+            markers.push({ time: t, position: "belowBar", color: p.green, shape: "arrowUp", text: "BUY" });
+          } else if (S.sell_flag[i] === 1) {
+            markers.push({ time: t, position: "aboveBar", color: p.red, shape: "arrowDown", text: "TRIM" });
+          }
+        }
+
+        candleSeries.setData(candles);
+        candleSeries.setMarkers(markers);
+        zaiSeries.setData(zaiPts);
+        hstSeries.setData(hstPts);
+        scoreSeries.setData(scorePts);
+        syncConeLines();
+        priceChart.timeScale().fitContent();
+        scoreChart.timeScale().fitContent();
+      }
+
+      async function loadData(refresh = false) {
+        const btn = document.getElementById("btn-refresh");
+        btn.disabled = true;
+        btn.textContent = refresh ? "正在拉取港股日线..." : "加载中...";
+        try {
+          const res = await fetch(`/api/minimax${refresh ? "?refresh=1" : ""}`, {
+            method: refresh ? "POST" : "GET",
+            cache: "no-store",
+          });
+          const doc = await res.json();
+          if (!doc || !doc.ok) throw new Error(doc?.error || `HTTP ${res.status}`);
+          currentDoc = doc;
+          renderSummary(doc);
+          renderSignalTable(doc);
+          renderCharts(doc);
+        } catch (err) {
+          document.getElementById("verdict-banner").textContent = `加载失败：${err.message || err}`;
+          document.getElementById("verdict-banner").className = "verdict-banner verdict-trim";
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "刷新港股最新日线";
+        }
+      }
+
+      document.addEventListener("DOMContentLoaded", () => {
+        document.getElementById("btn-refresh").addEventListener("click", () => loadData(true));
+        document.getElementById("tog-cone").addEventListener("click", (e) => {
+          showConeLines = !showConeLines;
+          e.currentTarget.classList.toggle("active", showConeLines);
+          syncConeLines();
+        });
+        document.getElementById("tog-zai").addEventListener("click", (e) => {
+          showZai = !showZai;
+          e.currentTarget.classList.toggle("active", showZai);
+          if (zaiSeries) zaiSeries.applyOptions({ visible: showZai });
+        });
+        document.getElementById("tog-hst").addEventListener("click", (e) => {
+          showHst = !showHst;
+          e.currentTarget.classList.toggle("active", showHst);
+          if (hstSeries) hstSeries.applyOptions({ visible: showHst });
+        });
+        document.querySelectorAll(".sig-filter").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            activeFilter = btn.dataset.filter || "ALL";
+            document.querySelectorAll(".sig-filter").forEach((b) => b.classList.toggle("active", b === btn));
+            if (currentDoc) renderSignalTable(currentDoc);
+          });
+        });
+        loadData(false);
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -272,6 +272,7 @@ def _compute_sniper_live_tail(root: Path, sw: dict[str, Any], tail_k: int = 25) 
     max_cached_news = max(sent_map.keys()) if sent_map else "1900-01-01"
 
     all_dates = sorted(set(bars["SPY"]["dates"]).union(set(bars["000001.SS"]["dates"])))
+    all_ords = [date.fromisoformat(d).toordinal() for d in all_dates]
     n_all = len(all_dates)
     d_idx_map = {d: i for i, d in enumerate(all_dates)}
 
@@ -285,11 +286,15 @@ def _compute_sniper_live_tail(root: Path, sw: dict[str, Any], tail_k: int = 25) 
             if pos is not None:
                 out[pos] = (c_v * v_v) if dv else c_v
         last = math.nan
+        last_ord = -10**9
         for i in range(n_all):
             if math.isfinite(out[i]):
                 last = out[i]
-            else:
+                last_ord = all_ords[i]
+            elif math.isfinite(last) and (all_ords[i] - last_ord) <= 14:
                 out[i] = last
+            else:
+                out[i] = math.nan
         return out
 
     tnx, fvx, dxy = ffill_arr("^TNX"), ffill_arr("^FVX"), ffill_arr("DX-Y.NYB")
@@ -326,7 +331,13 @@ def _compute_sniper_live_tail(root: Path, sw: dict[str, Any], tail_k: int = 25) 
     f4 = _expanding_z(slret(hyg / np.where(tlt > 0, tlt, np.nan), 20), 90)
     f5 = _expanding_z(vix_off, 90)
     st = np.column_stack([f1, f2, f3, f4, f5])
-    comp5 = np.where(np.isnan(st).any(axis=1), np.nan, st.mean(axis=1))
+    comp5 = np.full(n_all, np.nan)
+    fin_c5 = np.isfinite(st)
+    cnt_c5 = fin_c5.sum(axis=1)
+    warm_c5 = np.flatnonzero(cnt_c5 == 5)
+    if len(warm_c5):
+        ok_c5 = (np.arange(n_all) >= int(warm_c5[0])) & (cnt_c5 >= 4)
+        comp5[ok_c5] = np.where(fin_c5, st, 0.0).sum(axis=1)[ok_c5] / cnt_c5[ok_c5]
     comp5_pct = np.full(n_all, np.nan)
     from bisect import bisect_right, insort
     hc: list[float] = []
@@ -361,11 +372,15 @@ def _compute_sniper_live_tail(root: Path, sw: dict[str, Any], tail_k: int = 25) 
             if pos is not None:
                 hz_mat[pos, j] = z_v
         last = math.nan
+        last_ord = -10**9
         for i in range(n_all):
             if math.isfinite(hz_mat[i, j]):
                 last = hz_mat[i, j]
-            else:
+                last_ord = all_ords[i]
+            elif math.isfinite(last) and (all_ords[i] - last_ord) <= 14:
                 hz_mat[i, j] = last
+            else:
+                hz_mat[i, j] = math.nan
 
     h_act = np.sum(np.isfinite(hz_mat), axis=1)
     h_mean = np.zeros(n_all, dtype=np.float64)
@@ -592,9 +607,19 @@ def _compute_sniper_live_tail(root: Path, sw: dict[str, Any], tail_k: int = 25) 
         cal_ps = 1.0 / (1.0 + np.exp(-(raw_s * cs_c + cs_i))) if cs_c > 0 else raw_s
 
         thr = meta["thr"]
+        last_b_dt = date.fromisoformat(b["dates"][-1])
+        req_cols = ("s5", "rsi5", "vol_z20", "dist200_z", "comp5", "tnx_d5") + (("skew_high",) if mkt in ("spy", "qqq") else ())
         mkt_map: dict[str, dict[str, Any]] = {}
         for k_i, idx in enumerate(eval_indices):
             d_s = dates[idx]
+            dt_obj = last_b_dt if d_s == "next_open" else date.fromisoformat(d_s)
+            q_d = "9999-12-31" if d_s == "next_open" else d_s
+            c_idx = bisect_left(all_dates, q_d) - 1
+            is_blind = bool(
+                c_idx < 0
+                or (dt_obj - date.fromisoformat(all_dates[c_idx])).days > 14
+                or any(not math.isfinite(float(X_sub[k_i, idx_map[col_k]])) for col_k in req_cols if col_k in idx_map)
+            )
             mkt_map[d_s] = {
                 "p_sniper_buy": float(cal_pb[k_i]),
                 "p_sniper_sell": float(cal_ps[k_i]),
@@ -604,6 +629,7 @@ def _compute_sniper_live_tail(root: Path, sw: dict[str, Any], tail_k: int = 25) 
                 "buy_q985": thr["buy_q985"],
                 "sell_q985": thr["sell_q985"],
                 "sell_q99": thr["sell_q99"],
+                "blind": is_blind,
                 "source": "live_numpy_sniper",
             }
         out_by_mkt[mkt] = mkt_map
@@ -623,12 +649,13 @@ def get_sniper_live_map(root: Path) -> dict[str, dict[str, dict[str, Any]]]:
         sig_row = conn.execute("SELECT MAX(date), COUNT(*) FROM signals").fetchone()
     finally:
         conn.close()
-    key = (str(root.resolve()), f"sniper:{fp_row}:{sig_row}")
+    key = (str(root.resolve()), f"sniper:{tuple(fp_row) if fp_row else None}:{tuple(sig_row) if sig_row else None}")
     cached = _SNIPER_LIVE_CACHE.get(key)
     if cached is not None:
         return cached
     res = _compute_sniper_live_tail(root, sw, tail_k=25)
-    _SNIPER_LIVE_CACHE.clear()
+    if len(_SNIPER_LIVE_CACHE) >= 4:
+        _SNIPER_LIVE_CACHE.pop(next(iter(_SNIPER_LIVE_CACHE)))
     _SNIPER_LIVE_CACHE[key] = res
     return res
 

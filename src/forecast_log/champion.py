@@ -306,6 +306,7 @@ def _compute_all_live_tail(root: Path, weights: dict[str, Any], tail_k: int = 25
     max_cached_news = max(sent_map.keys()) if sent_map else "1900-01-01"
 
     all_dates = sorted(set(bars["SPY"]["dates"]).union(set(bars["000001.SS"]["dates"])))
+    all_ords = [date.fromisoformat(d).toordinal() for d in all_dates]
     n_all = len(all_dates)
     d_idx_map = {d: i for i, d in enumerate(all_dates)}
 
@@ -319,11 +320,15 @@ def _compute_all_live_tail(root: Path, weights: dict[str, Any], tail_k: int = 25
             if pos is not None:
                 out[pos] = (c_v * v_v) if dv else c_v
         last = math.nan
+        last_ord = -10**9
         for i in range(n_all):
             if math.isfinite(out[i]):
                 last = out[i]
-            else:
+                last_ord = all_ords[i]
+            elif math.isfinite(last) and (all_ords[i] - last_ord) <= 14:
                 out[i] = last
+            else:
+                out[i] = math.nan
         return out
 
     tnx, fvx, dxy = ffill_arr("^TNX"), ffill_arr("^FVX"), ffill_arr("DX-Y.NYB")
@@ -360,7 +365,13 @@ def _compute_all_live_tail(root: Path, weights: dict[str, Any], tail_k: int = 25
     f4 = _expanding_z(slret(hyg / np.where(tlt > 0, tlt, np.nan), 20), 90)
     f5 = _expanding_z(vix_off, 90)
     st = np.column_stack([f1, f2, f3, f4, f5])
-    comp5 = np.where(np.isnan(st).any(axis=1), np.nan, st.mean(axis=1))
+    comp5 = np.full(n_all, np.nan)
+    fin_c5 = np.isfinite(st)
+    cnt_c5 = fin_c5.sum(axis=1)
+    warm_c5 = np.flatnonzero(cnt_c5 == 5)
+    if len(warm_c5):
+        ok_c5 = (np.arange(n_all) >= int(warm_c5[0])) & (cnt_c5 >= 4)
+        comp5[ok_c5] = np.where(fin_c5, st, 0.0).sum(axis=1)[ok_c5] / cnt_c5[ok_c5]
     comp5_pct = np.full(n_all, np.nan)
     from bisect import bisect_right, insort
     hc: list[float] = []
@@ -395,11 +406,15 @@ def _compute_all_live_tail(root: Path, weights: dict[str, Any], tail_k: int = 25
             if pos is not None:
                 hz_mat[pos, j] = z_v
         last = math.nan
+        last_ord = -10**9
         for i in range(n_all):
             if math.isfinite(hz_mat[i, j]):
                 last = hz_mat[i, j]
-            else:
+                last_ord = all_ords[i]
+            elif math.isfinite(last) and (all_ords[i] - last_ord) <= 14:
                 hz_mat[i, j] = last
+            else:
+                hz_mat[i, j] = math.nan
 
     h_act = np.sum(np.isfinite(hz_mat), axis=1)
     h_mean = np.zeros(n_all, dtype=np.float64)
@@ -580,9 +595,21 @@ def _compute_all_live_tail(root: Path, weights: dict[str, Any], tail_k: int = 25
         cal_p5 = 1.0 / (1.0 + np.exp(-logit))
 
         thr = meta["thr"]
+        comp5_col = tab_cols.index("comp5") if "comp5" in tab_cols else -1
+        s5_col = tab_cols.index("s5") if "s5" in tab_cols else -1
+        last_b_dt = date.fromisoformat(b["dates"][-1])
         mkt_map: dict[str, dict[str, Any]] = {}
         for k_i, idx in enumerate(eval_indices):
             d_s = dates[idx]
+            dt_obj = last_b_dt if d_s == "next_open" else date.fromisoformat(d_s)
+            q_d = "9999-12-31" if d_s == "next_open" else d_s
+            c_idx = bisect_left(all_dates, q_d) - 1
+            is_blind = bool(
+                c_idx < 0
+                or (dt_obj - date.fromisoformat(all_dates[c_idx])).days > 14
+                or (comp5_col >= 0 and not math.isfinite(float(X_sub[k_i, comp5_col])))
+                or (s5_col >= 0 and not math.isfinite(float(X_sub[k_i, s5_col])))
+            )
             p5 = float(cal_p5[k_i])
             mkt_map[d_s] = {
                 "p_up_5d": p5,
@@ -593,6 +620,7 @@ def _compute_all_live_tail(root: Path, weights: dict[str, Any], tail_k: int = 25
                 "thr_92": thr[0.92],
                 "thr_05": thr[0.05],
                 "thr_03": thr.get(0.03, thr[0.05]),
+                "blind": is_blind,
                 "source": "live_numpy_ensemble",
             }
         out_by_mkt[mkt] = mkt_map
@@ -613,12 +641,13 @@ def _get_live_map(root: Path) -> dict[str, dict[str, dict[str, Any]]]:
         sig_row = conn.execute("SELECT MAX(date), COUNT(*) FROM signals").fetchone()
     finally:
         conn.close()
-    key = (str(root.resolve()), f"{fp_row}:{sig_row}")
+    key = (str(root.resolve()), f"{tuple(fp_row) if fp_row else None}:{tuple(sig_row) if sig_row else None}")
     cached = _EVAL_MEM_CACHE.get(key)
     if cached is not None:
         return cached
     res = _compute_all_live_tail(root, weights, tail_k=25)
-    _EVAL_MEM_CACHE.clear()
+    if len(_EVAL_MEM_CACHE) >= 4:
+        _EVAL_MEM_CACHE.pop(next(iter(_EVAL_MEM_CACHE)))
     _EVAL_MEM_CACHE[key] = res
     return res
 
@@ -710,7 +739,7 @@ OOS_BENCHMARKS: dict[str, dict[str, Any]] = {
 
 
 def _eval_sniper_flags(eff_mkt: str, srec: dict[str, Any] | None, pv3: float | None, t88: float | None, t03: float | None) -> tuple[int, int]:
-    if srec is None:
+    if srec is None or srec.get("blind"):
         return 0, 0
     pb = srec["p_sniper_buy"]
     ps = srec["p_sniper_sell"]
@@ -908,13 +937,13 @@ def signal_popover_item(root: Path, market: str, mkt_date_str: str) -> dict[str,
     if rec is None and hrec is None:
         return None
     srec = get_sniper_day(root, eff_mkt, mkt_date_str)
-    p5_v3 = rec["p_up_5d"] if rec is not None else 0.58
+    p5_v3 = rec["p_up_5d"] if rec is not None else None
     pv3 = rec.get("p_v3", p5_v3) if rec is not None else None
-    p3 = rec["p_up_3d"] if rec is not None else 0.56
-    pnet = rec["p_net"] if rec is not None else 0.55
-    t88 = rec["thr_88"] if rec is not None else 0.62
-    t92 = rec["thr_92"] if rec is not None else 0.64
-    t03 = rec.get("thr_03", rec["thr_05"]) if rec is not None else 0.48
+    p3 = rec["p_up_3d"] if rec is not None else None
+    pnet = rec["p_net"] if rec is not None else None
+    t88 = rec["thr_88"] if rec is not None else None
+    t92 = rec["thr_92"] if rec is not None else None
+    t03 = rec.get("thr_03", rec["thr_05"]) if rec is not None else None
     sb_now, ss_now = _eval_sniper_flags(eff_mkt, srec, pv3, t88, t03)
 
     if hrec is not None:
@@ -927,17 +956,20 @@ def signal_popover_item(root: Path, market: str, mkt_date_str: str) -> dict[str,
         src_tag = hrec["source"]
         ptp_val = srec["p_tp_5d"] if srec is not None else hrec["p_tp_hf"]
     else:
+        assert p5_v3 is not None and t88 is not None and t92 is not None and t03 is not None
         p5 = p5_v3
-        hb_now = bool(pv3 is not None and pv3 >= t88)
-        hs_now = bool(pv3 is not None and pv3 <= t03 and not hb_now)
-        hstrong = bool(pv3 is not None and pv3 >= t92)
+        hb_now = bool((not rec.get("blind")) and pv3 is not None and pv3 >= t88)
+        hs_now = bool((not rec.get("blind")) and pv3 is not None and pv3 <= t03 and not hb_now)
+        hstrong = bool(hb_now and pv3 is not None and pv3 >= t92)
         tb_disp = t88
         ts_disp = t92
         src_tag = rec["source"] if rec is not None else "live"
         ptp_val = srec["p_tp_5d"] if srec is not None else None
 
+    is_blind_day = bool((hrec and hrec.get("blind")) or (hrec is None and rec and rec.get("blind")))
     verdict = (
-        "低频+高频共振看涨" if (sb_now and hb_now)
+        "数据盲态/观望" if is_blind_day
+        else "低频+高频共振看涨" if (sb_now and hb_now)
         else "低频看涨" if sb_now
         else "低频+高频共振看跌" if (ss_now and hs_now)
         else "低频看跌" if ss_now
@@ -948,16 +980,19 @@ def signal_popover_item(root: Path, market: str, mkt_date_str: str) -> dict[str,
     )
     tone = "bull" if (sb_now or hb_now) else ("bear" if (ss_now or hs_now) else "neutral")
     mode_tag = "样本外盲测" if src_tag == "oos_walk_forward" else "实时纯NumPy推理"
+    p3_txt = f" · 3d {p3*100:.1f}%" if p3 is not None else ""
     tp_txt = f" · 5d止盈率 {ptp_val*100:.1f}%" if ptp_val is not None else ""
+    film_txt = f"FiLM {pnet*100:.1f}% | " if pnet is not None else ""
+    t03_txt = f" · 卖线 ≤{t03*100:.1f}%" if t03 is not None else ""
     return {
         "symbol": "A100·AI",
         "label": f"AI 高低频双模集成（{mode_tag}）",
         "date": mkt_date_str,
         "display": f"{p5 * 100.0:.1f}%",
         "close": round(p5 * 100.0, 1),
-        "metric": f"5d看涨 {p5*100:.1f}% · 3d {p3*100:.1f}%{tp_txt}",
+        "metric": f"5d看涨 {p5*100:.1f}%{p3_txt}{tp_txt}",
         "tone": tone,
-        "note": f"判定 {verdict}（FiLM {pnet*100:.1f}% | 高频买线 ≥{tb_disp*100:.1f}% · 强买 ≥{ts_disp*100:.1f}% · 卖线 ≤{t03*100:.1f}%）",
+        "note": f"判定 {verdict}（{film_txt}高频买线 ≥{tb_disp*100:.1f}% · 强买 ≥{ts_disp*100:.1f}%{t03_txt}）",
     }
 
 

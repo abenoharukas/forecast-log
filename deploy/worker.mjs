@@ -20,6 +20,7 @@
  */
 
 import { createDb } from "./db.mjs";
+import { MINIMAX_HK_SYMBOLS, OPTIONAL_US_SYMBOLS, computeMinimaxFromRows } from "./minimax.mjs";
 import {
   NATIONAL_TEAM_ETFS,
   computeNationalTeamHistory,
@@ -48,6 +49,7 @@ const PAGES = {
   "/vxn": "/web/index.html",
   "/agent": "/web/agent.html",
   "/sim": "/web/sim.html",
+  "/minimax": "/web/minimax.html",
 };
 
 const LEGACY_MARKET = { ndx: "/spy", spy: "/spy", qqq: "/qqq", ssec: "/a-shares" };
@@ -73,6 +75,12 @@ const LEGACY = {
   "/web/sim.html": "/sim",
   "/web/sim": "/sim",
   "/sim.html": "/sim",
+  "/web/minimax.html": "/minimax",
+  "/web/minimax": "/minimax",
+  "/minimax.html": "/minimax",
+  "/stocks/minimax": "/minimax",
+  "/stocks/0100.hk": "/minimax",
+  "/0100.hk": "/minimax",
 };
 
 const ASSET_FILES = new Set(["/theme.css", "/theme.js", "/ctxbar.js"]);
@@ -200,6 +208,11 @@ export default {
       if (clean === "/api/extended-hours") {
         const market = (url.searchParams.get("market") || "spy").toLowerCase();
         return await fetchExtendedHoursResponse(market);
+      }
+
+      if (clean === "/api/minimax") {
+        const force = url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST";
+        return await loadMinimaxForecast(db, force);
       }
 
       return env.ASSETS.fetch(request);
@@ -1185,6 +1198,7 @@ async function ingest(request, db, env) {
 
 function tzForSymbol(symbol) {
   if (symbol === "CNY=X") return "Europe/London";
+  if (symbol.endsWith(".HK") || symbol === "^HSI") return "Asia/Hong_Kong";
   return symbol.endsWith(".SS") || symbol.endsWith(".SZ") || symbol.endsWith(".EM") ? "Asia/Shanghai" : "America/New_York";
 }
 
@@ -1217,8 +1231,9 @@ function beijingDateStr(date = new Date()) {
 
 function isSessionClosed(sessionDate, tzName = "America/New_York", now = new Date()) {
   const isChina = tzName === "Asia/Shanghai";
+  const isHk = tzName === "Asia/Hong_Kong";
   const isLondon = tzName === "Europe/London";
-  const targetTz = isChina ? "Asia/Shanghai" : isLondon ? "Europe/London" : "America/New_York";
+  const targetTz = isChina ? "Asia/Shanghai" : isHk ? "Asia/Hong_Kong" : isLondon ? "Europe/London" : "America/New_York";
   const closeHm = isChina ? 15 * 60 + 5 : isLondon ? 23 * 60 + 55 : 16 * 60 + 15;
   const { dateStr: localDate, mins } = localDateTimeParts(now, targetTz);
   if (sessionDate < localDate) return 1;
@@ -1496,6 +1511,90 @@ async function mapConcurrent(items, limit, fn) {
   });
   await Promise.all(workers);
   return results;
+}
+
+async function loadMinimaxForecast(db, force = false) {
+  try {
+    const allSyms = [...MINIMAX_HK_SYMBOLS, ...OPTIONAL_US_SYMBOLS];
+    const placeholders = allSyms.map(() => "?").join(", ");
+    let rows = await db.all(
+      `SELECT symbol, date, open, high, low, close, volume, is_closed, fetched_at
+       FROM bars
+       WHERE symbol IN (${placeholders})
+       ORDER BY symbol ASC, date ASC`,
+      allSyms,
+    );
+    const bySym = new Map();
+    for (const r of rows) {
+      if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
+      bySym.get(r.symbol).push(r);
+    }
+
+    const needFetch = force || MINIMAX_HK_SYMBOLS.some((s) => !(bySym.get(s) || []).length);
+    const refreshMeta = { fetched: false, updated: {}, errors: {} };
+    if (needFetch) {
+      const nowSec = Math.floor(Date.now() / 1000) + 172800;
+      const defaultStartSec = Math.floor(Date.parse("2024-12-01T00:00:00Z") / 1000);
+      const chunkSize = db.dialect === "postgres" ? 50 : 10;
+      await mapConcurrent(MINIMAX_HK_SYMBOLS, 5, async (sym) => {
+        try {
+          const existing = bySym.get(sym) || [];
+          let startUnix = defaultStartSec;
+          if (existing.length) {
+            const unclosed = existing.find((b) => Number(b.is_closed) === 0);
+            const anchor = unclosed ? unclosed.date : existing[existing.length - 1].date;
+            startUnix = Math.floor(Date.parse(`${anchor}T00:00:00Z`) / 1000) - 86400 * 6;
+          }
+          const bars = await fetchYahooBars(sym, startUnix, nowSec);
+          if (!bars.length) return;
+          const fetchedAt = new Date().toISOString();
+          for (let offset = 0; offset < bars.length; offset += chunkSize) {
+            const slice = bars.slice(offset, offset + chunkSize);
+            const tuples = slice.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
+            const params = [];
+            for (const bar of slice) {
+              params.push(sym, bar.date, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.is_closed, fetchedAt);
+            }
+            await db.run(
+              `INSERT INTO bars (symbol, date, open, high, low, close, volume, is_closed, fetched_at)
+               VALUES ${tuples}
+               ON CONFLICT (symbol, date) DO UPDATE SET
+                 open = excluded.open,
+                 high = excluded.high,
+                 low = excluded.low,
+                 close = excluded.close,
+                 volume = excluded.volume,
+                 is_closed = excluded.is_closed,
+                 fetched_at = excluded.fetched_at`,
+              params,
+            );
+          }
+          refreshMeta.fetched = true;
+          refreshMeta.updated[sym] = bars[bars.length - 1].date;
+        } catch (err) {
+          refreshMeta.errors[sym] = String(err && err.message ? err.message : err);
+        }
+      });
+
+      rows = await db.all(
+        `SELECT symbol, date, open, high, low, close, volume, is_closed, fetched_at
+         FROM bars
+         WHERE symbol IN (${placeholders})
+         ORDER BY symbol ASC, date ASC`,
+        allSyms,
+      );
+      bySym.clear();
+      for (const r of rows) {
+        if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
+        bySym.get(r.symbol).push(r);
+      }
+    }
+
+    const doc = computeMinimaxFromRows(bySym, { rnd, refreshMeta });
+    return json(doc);
+  } catch (err) {
+    return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);
+  }
 }
 
 async function refreshFromYahoo(db, env, url, force = false) {

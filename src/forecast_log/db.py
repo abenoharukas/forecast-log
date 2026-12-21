@@ -71,6 +71,8 @@ def db_path(root: Path) -> Path:
 
 
 def timezone_for_symbol(symbol: str) -> str:
+    if symbol.endswith(".HK") or symbol == "^HSI":
+        return "Asia/Hong_Kong"
     return "Asia/Shanghai" if symbol.endswith((".SS", ".SZ")) else "America/New_York"
 
 

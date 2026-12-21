@@ -39,6 +39,8 @@ HORIZON = 5
 QUANTILE = 0.90
 SELL_QUANTILE = 0.10
 MIN_HISTORY = 252
+MAX_STALENESS_DAYS = 14          # 跨市场长假（春节/国庆错位）上限约 11-14 自然日，超期置 NaN 禁止拿旧值顶
+MIN_ACTIVE_COMPOSITE_FACTORS = 4 # 5 因子全量预热后，最多允许缺 1 个辅助项按剩余有效权重重归一化；缺 >=2 个直接 Fail-Closed
 TNX_SURGE_5D_BP = 0.15       # 10Y 美债 5 日急升 >= +15bp（长端国债冲击，必选否决）
 OIL_SURGE_20D_RET = 0.12     # 原油 USO 20 日大涨 >= +12%（能源通胀冲击，否决）
 SKEW_TAIL_THRESHOLD = 145.0  # Cboe SKEW >= 145（机构重度买远端暴跌 Put 保护，买入否决）
@@ -80,26 +82,38 @@ FACTORS = (
 )
 
 
-def _aligned(dates: np.ndarray, series: Series, *, strict_before: bool = True) -> np.ndarray:
+def _aligned(
+    dates: np.ndarray,
+    series: Series,
+    *,
+    strict_before: bool = True,
+    max_staleness_days: int | None = MAX_STALENESS_DAYS,
+) -> np.ndarray:
     """对齐跨资产行情。
 
     默认 `strict_before=True`（严格开盘前口径）：交易日 T 只取严格早于 T 且已收盘的最新收盘价
-    （`bar.date < T`），杜绝盘中未收盘价或当日盘后价泄漏到开盘前信号中。
+    （`bar.date < T`），杜绝盘中未收盘价或当日盘后价泄漏到开盘前信号中；同时绝不回退到 `is_closed=False`
+    的未收盘 bar，且超过 `max_staleness_days` 自然日未更新时置 `NaN`（Fail-Closed，不无限沿用旧值）。
     """
     out = np.full(len(dates), np.nan)
-    closed_bars = [(np.datetime64(bar.date), bar.close) for bar in series.bars if bar.is_closed]
-    bars = closed_bars if closed_bars else [(np.datetime64(bar.date), bar.close) for bar in series.bars]
-    pointer, last = 0, np.nan
+    bars = [(np.datetime64(bar.date), bar.close) for bar in series.bars if bar.is_closed]
+    if not bars:
+        return out
+    max_gap = np.timedelta64(max_staleness_days, "D") if max_staleness_days is not None else None
+    pointer = 0
+    last = np.nan
+    last_day: np.datetime64 | None = None
     for position, day in enumerate(dates):
         if strict_before:
             while pointer < len(bars) and bars[pointer][0] < day:
-                last = bars[pointer][1]
+                last_day, last = bars[pointer]
                 pointer += 1
         else:
             while pointer < len(bars) and bars[pointer][0] <= day:
-                last = bars[pointer][1]
+                last_day, last = bars[pointer]
                 pointer += 1
-        out[position] = last
+        if last_day is not None and (max_gap is None or (day - last_day) <= max_gap):
+            out[position] = last
     return out
 
 
@@ -254,30 +268,44 @@ def _align_dated_array(
     values: np.ndarray,
     *,
     strict_before: bool = True,
+    max_staleness_days: int | None = MAX_STALENESS_DAYS,
 ) -> np.ndarray:
     out = np.full(len(target_dates), np.nan)
     if not src_days or len(values) == 0:
         return out
     src_np = np.array([np.datetime64(d) for d in src_days])
+    max_gap = np.timedelta64(max_staleness_days, "D") if max_staleness_days is not None else None
     pointer = 0
     last = np.nan
+    last_day: np.datetime64 | None = None
     for pos, day in enumerate(target_dates):
         if strict_before:
             while pointer < len(src_np) and src_np[pointer] < day:
+                last_day = src_np[pointer]
                 last = float(values[pointer])
                 pointer += 1
         else:
             while pointer < len(src_np) and src_np[pointer] <= day:
+                last_day = src_np[pointer]
                 last = float(values[pointer])
                 pointer += 1
-        out[pos] = last
+        if last_day is not None and (max_gap is None or (day - last_day) <= max_gap):
+            out[pos] = last
     return out
 
 
-def composite(root: Path, series: Series, factors=FACTORS) -> np.ndarray:
-    """复合分数（5 因子，严格开盘前口径）。五个因子缺一个就是 NaN，不糊弄。
+def composite(
+    root: Path,
+    series: Series,
+    factors=FACTORS,
+    *,
+    min_active: int | None = None,
+) -> np.ndarray:
+    """复合分数（5 因子，严格开盘前口径）。
 
-    `factors` 可换：换一组跨资产因子，标准化和取平均的方式不动。
+    - 冷启动预热完成前（5 个因子尚未全部首次齐备，如 2007 年 `HYG` 上市前）：必须全齐才开算，不伪造残缺历史。
+    - 预热完成后若单个辅助因子断更/过期（有效因子数 `>= min_active`，默认 4/5）：按剩余有效因子等权平均
+      （重归一化，即“少考虑缺失的那一个因素”，绝不补 0 稀释总分）；若有效因子 `< min_active`，直接返回 `NaN`（Fail-Closed）。
     """
     dates = np.array([np.datetime64(bar.date) for bar in series.bars])
     parts = []
@@ -285,7 +313,18 @@ def composite(root: Path, series: Series, factors=FACTORS) -> np.ndarray:
         raw = _leg(_prices(root, symbol, dates, strict_before=True), how)
         parts.append(sign * expanding_z(raw))
     stacked = np.column_stack(parts)
-    return np.where(np.isnan(stacked).any(axis=1), np.nan, stacked.mean(axis=1))
+    k = stacked.shape[1]
+    eff_min = max(1, min(k, (MIN_ACTIVE_COMPOSITE_FACTORS if k >= 5 else k) if min_active is None else min_active))
+    out = np.full(stacked.shape[0], np.nan)
+    fin = np.isfinite(stacked)
+    cnt = fin.sum(axis=1)
+    warm_idx = np.flatnonzero(cnt == k)
+    if len(warm_idx):
+        first_warm = int(warm_idx[0])
+        row_sum = np.where(fin, stacked, 0.0).sum(axis=1)
+        ok = (np.arange(stacked.shape[0]) >= first_warm) & (cnt >= eff_min)
+        out[ok] = row_sum[ok] / cnt[ok]
+    return out
 
 
 def _vendor_name(slug: str) -> str:
@@ -623,10 +662,10 @@ def calls(root: Path, series: Series, target: Series | None = None) -> list[Call
             fomc_day = int(calendar["fomc"][i] == 0)
         composite_flag = int(scores[i] >= threshold)
         sell_composite_flag = int(scores[i] <= sell_threshold)
-        tnx_surge = int(np.isfinite(tnx_d5[i]) and tnx_d5[i] >= TNX_SURGE_5D_BP)
+        tnx_ok = bool(np.isfinite(tnx_d5[i]) and tnx_d5[i] < TNX_SURGE_5D_BP)
 
-        # 精简核心基线：复合分数(≥90%) + CPI/NFP 窗口 − 10Y美债5日急升(≥+15bp)
-        price_only = int(bool(composite_flag or cal_cpi or cal_nfp) and not tnx_surge)
+        # 精简核心基线：复合分数(≥90%) + CPI/NFP 窗口 − 10Y美债5日急升(≥+15bp)；若必选美债闸门缺失(BLIND)绝不放行
+        price_only = int(bool(composite_flag or cal_cpi or cal_nfp) and tnx_ok)
         flag = price_only
         # 默认卖出组合 = 复合分数(≤10%) + 反向 ETF 做空放量共振(Z20 ≥ +1.0)
         short_ok = (not short_days) or (np.isfinite(short_z20_pre[i]) and short_z20_pre[i] >= SHORT_RESONANCE_Z20)

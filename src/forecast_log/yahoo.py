@@ -24,7 +24,12 @@ def fetch_daily(symbol: str, timeout: float = 60, start: date | None = None) -> 
     """Daily OHLCV from the Yahoo chart API. This is the only price source."""
     quoted = urllib.parse.quote(symbol, safe="")
     by_date: dict[date, tuple[float | None, float | None, float | None, float, int | None]] = {}
-    tz_name = "Asia/Shanghai" if symbol.endswith((".SS", ".SZ")) else "America/New_York"
+    if symbol.endswith((".SS", ".SZ")):
+        tz_name = "Asia/Shanghai"
+    elif symbol.endswith(".HK") or symbol == "^HSI":
+        tz_name = "Asia/Hong_Kong"
+    else:
+        tz_name = "America/New_York"
     cursor = start or HISTORY_START
     # Take the later of NY and Beijing dates so A-share morning sessions are never cut off
     # when New York is still on the previous calendar day.

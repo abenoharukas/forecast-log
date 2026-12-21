@@ -194,8 +194,10 @@ def national_team_etf_history(root: Path) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _cny_deprec_flags(root: Path, dates: list[str]) -> list[int]:
-    """严格盘前口径（`bar.date < A_day`）：判断美元兑人民币 `CNY=X` 20 日变化是否 > 0（人民币贬值通道）。"""
+def _cny_deprec_flags(root: Path, dates: list[str], *, max_staleness_days: int = 14) -> list[int]:
+    """严格盘前口径（`bar.date < A_day`）：判断美元兑人民币 `CNY=X` 20 日变化是否 > 0（人民币贬值通道）。
+    若 `CNY=X` 最新已收盘日期滞后超过 `max_staleness_days` 自然日，视为过期置 0（不沿用过期旧汇率确认做空）。
+    """
     from forecast_log.db import get_series
 
     ser = get_series(root, "CNY=X")
@@ -205,11 +207,16 @@ def _cny_deprec_flags(root: Path, dates: list[str]) -> list[int]:
     if len(closed) < 21:
         return [0] * len(dates)
     c_dates = [b.date.isoformat() for b in closed]
+    c_ords = [b.date.toordinal() for b in closed]
     c_vals = [float(b.close) for b in closed]
     out: list[int] = []
     for day in dates:
         idx = bisect_left(c_dates, day) - 1
-        if idx >= 20 and c_vals[idx - 20] > 0:
+        if (
+            idx >= 20
+            and c_vals[idx - 20] > 0
+            and (date.fromisoformat(day).toordinal() - c_ords[idx]) <= max_staleness_days
+        ):
             out.append(int(c_vals[idx] > c_vals[idx - 20]))
         else:
             out.append(0)
@@ -312,7 +319,8 @@ def _compute_tail_preopen_slot(root: Path, ndx_series: Series, virt_day: date) -
     dates_np = np.array([np.datetime64(b.date) for b in ext_series.bars])
     tnx_pre = cross_mod._aligned(dates_np, load_series(root, "^TNX"), strict_before=True)
     tnx_d5 = cross_mod._leg(tnx_pre, "diff5")
-    tnx_surge = int(np.isfinite(tnx_d5[-1]) and tnx_d5[-1] >= cross_mod.TNX_SURGE_5D_BP)
+    tnx_blind = not np.isfinite(tnx_d5[-1])
+    tnx_surge = int(not tnx_blind and tnx_d5[-1] >= cross_mod.TNX_SURGE_5D_BP)
 
     short_days, _, short_z20_hist = cross_mod.short_positioning_history(root, mode="us")
     short_res = 0
@@ -327,7 +335,7 @@ def _compute_tail_preopen_slot(root: Path, ndx_series: Series, virt_day: date) -
             elif z_val >= cross_mod.SHORT_RESONANCE_Z20:
                 short_res = 1
 
-    flag = int(bool(comp_flag or cal_cpi or cal_nfp) and not tnx_surge)
+    flag = int(bool(comp_flag or cal_cpi or cal_nfp) and (not tnx_blind) and (not tnx_surge))
     sell_flag = int(bool(sell_comp_flag) and short_ok)
     return {
         "date": virt_day.isoformat(),

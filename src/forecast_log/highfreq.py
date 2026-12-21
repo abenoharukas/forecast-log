@@ -55,35 +55,80 @@ ALL_V6_COLS = ALL_V5_COLS + ["vwap5_z", "vwap20_z", "vol_wick_diff", "range_comp
 
 US_REGIME_BASKET: tuple[str, ...] = ("SPY", "QQQ", "RSP", "HYG", "TLT", "DX-Y.NYB", "GC=F", "USO")
 CN_REGIME_BASKET: tuple[str, ...] = ("000001.SS", "399001.SZ", "510300.SS", "510880.SS", "159915.SZ", "FXI", "CNY=X", "GC=F")
+MAX_STALENESS_DAYS = 14
+MAX_RZRQ_STALENESS_DAYS = 19  # T-2 次晨披露 + 长假缓冲
+
+
+def _bounded_ffill_on_dates(
+    raw_arr: np.ndarray,
+    date_ords: list[int],
+    max_staleness_days: int = MAX_STALENESS_DAYS,
+) -> np.ndarray:
+    """在统一日期轴上做带保鲜上限的前向填充：超过 `max_staleness_days` 自然日无新值即置 `NaN`。"""
+    out = raw_arr.copy()
+    last = math.nan
+    last_ord = -10**9
+    for i in range(len(out)):
+        if math.isfinite(out[i]):
+            last = float(out[i])
+            last_ord = date_ords[i]
+        elif math.isfinite(last) and (date_ords[i] - last_ord) <= max_staleness_days:
+            out[i] = last
+        else:
+            out[i] = math.nan
+    return out
+
+
+def _post_warmup_comp5(st: np.ndarray, min_active: int = 4) -> np.ndarray:
+    """5 因子全量预热后，若仅 1 个辅助因子缺失则对剩余 `>=4` 个有效因子等权平均（重归一化）；缺 `>=2` 个置 `NaN`。"""
+    n_rows, k = st.shape
+    out = np.full(n_rows, np.nan, dtype=np.float64)
+    fin = np.isfinite(st)
+    cnt = fin.sum(axis=1)
+    warm_idx = np.flatnonzero(cnt == k)
+    if len(warm_idx):
+        first_warm = int(warm_idx[0])
+        row_sum = np.where(fin, st, 0.0).sum(axis=1)
+        ok = (np.arange(n_rows) >= first_warm) & (cnt >= min_active)
+        out[ok] = row_sum[ok] / cnt[ok]
+    return out
 
 
 def compute_qlib_vsumd5(
     sym_dates: list[str],
     sym_vol: np.ndarray,
     eval_dates: list[str] | np.ndarray,
+    *,
+    max_staleness_days: int = MAX_STALENESS_DAYS,
 ) -> np.ndarray:
     """Strictly `< T` (`T-1` closed bars) Qlib158 `VSUMD5` 5-day volume-expansion imbalance in `[-1, 1]`.
     `VSUMD5 = sum(V_t - V_{t-1}, 5) / sum(|V_t - V_{t-1}|, 5)`. Negative values during a selloff indicate
     shrinking-volume apathy / absence of institutional dip-buying turnover.
+    Missing or stale volume returns `NaN` (`BLIND`), never fake `0.0`.
     """
     n_s = len(sym_dates)
     n_ev = len(eval_dates)
-    out = np.zeros(n_ev, dtype=np.float64)
+    out = np.full(n_ev, np.nan, dtype=np.float64)
     if n_s < 7:
         return out
-    vs_closed = np.zeros(n_s, dtype=np.float64)
+    vs_closed = np.full(n_s, np.nan, dtype=np.float64)
     for i in range(5, n_s):
         dv5 = sym_vol[i - 4 : i + 1] - sym_vol[i - 5 : i]
         if np.all(np.isfinite(dv5)):
             den = float(np.sum(np.abs(dv5)))
             if den > 1e-9:
                 vs_closed[i] = float(np.sum(dv5)) / den
+            elif np.all(sym_vol[i - 5 : i + 1] > 0):
+                vs_closed[i] = 0.0
+    sym_ords = [date.fromisoformat(d).toordinal() for d in sym_dates]
     for k, d_raw in enumerate(eval_dates):
         d_s = str(d_raw)
-        q_d = "9999-12-31" if d_s == "next_open" else d_s
+        is_open_slot = d_s in ("next_open", "9999-12-31")
+        q_d = "9999-12-31" if is_open_slot else d_s
         idx_prev = bisect_left(sym_dates, q_d) - 1
         if idx_prev >= 0:
-            out[k] = vs_closed[idx_prev]
+            if is_open_slot or (date.fromisoformat(d_s).toordinal() - sym_ords[idx_prev]) <= max_staleness_days:
+                out[k] = vs_closed[idx_prev]
     return out
 
 
@@ -97,14 +142,17 @@ def compute_vibe_fused_regime(
     smooth_window: int = 5,
     enter_threshold: float = 0.65,
     exit_threshold: float = 0.45,
+    max_staleness_days: int = MAX_STALENESS_DAYS,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Pure-NumPy causal implementation of Cross-Asset Correlation Edge-Density + Schmitt-Trigger Hysteresis
     (`FUSED` systemic lockup regime), adapted zero-leakage (`< T` closed bars) from `HKUDS/Vibe-Trading`:
-      - `edge_density`: fraction of cross-asset pairs with 20-bar `|corr| >= 0.50`, causally smoothed over 5 bars.
+      - `edge_density`: fraction of active cross-asset pairs with 20-bar `|corr| >= 0.50`, causally smoothed over 5 bars.
+        When 1-3 optional assets are missing, renormalizes over active pairs (`>= 60%` basket coverage, min 4 assets);
+        below minimum coverage or when stale (`> max_staleness_days`), returns `NaN` (`BLIND`, never fake `0.25`).
       - `fused_regime`: `1.0` once smoothed density `>= 0.65`, staying `1.0` until falling `<= 0.45`.
     """
     n_ev = len(eval_dates)
-    out_dens = np.full(n_ev, 0.25, dtype=np.float64)
+    out_dens = np.full(n_ev, np.nan, dtype=np.float64)
     out_fused = np.zeros(n_ev, dtype=np.float64)
 
     all_d_set: set[str] = set()
@@ -116,7 +164,7 @@ def compute_vibe_fused_regime(
         return out_dens, out_fused
 
     all_d = sorted(all_d_set)
-    real_eval = [str(d) for d in eval_dates if str(d) != "next_open"]
+    real_eval = [str(d) for d in eval_dates if str(d) not in ("next_open", "9999-12-31")]
     if real_eval:
         first_idx = bisect_left(all_d, min(real_eval))
         trim_start = max(0, first_idx - 320)
@@ -125,8 +173,10 @@ def compute_vibe_fused_regime(
     if trim_start > 0:
         all_d = all_d[trim_start:]
     n_d = len(all_d)
+    all_ords = [date.fromisoformat(d).toordinal() for d in all_d]
     d_idx = {d: i for i, d in enumerate(all_d)}
     m = len(basket_order)
+    min_assets = max(4, min(m, math.ceil(0.60 * m)))
     mat = np.full((n_d, m), np.nan, dtype=np.float64)
     for j, sym in enumerate(basket_order):
         pair = basket_series.get(sym)
@@ -135,6 +185,7 @@ def compute_vibe_fused_regime(
         dts_j, cls_j = pair
         start_j = max(0, bisect_left(dts_j, all_d[0]) - 1)
         prev_val = math.nan
+        prev_ord = -10**9
         for k_j in range(start_j, len(dts_j)):
             dt_s = dts_j[k_j]
             cl_v = cls_j[k_j]
@@ -142,16 +193,21 @@ def compute_vibe_fused_regime(
                 continue
             if dt_s < all_d[0]:
                 prev_val = float(cl_v)
+                prev_ord = date.fromisoformat(dt_s).toordinal()
             else:
                 pos = d_idx.get(dt_s)
                 if pos is not None:
                     mat[pos, j] = float(cl_v)
         last = prev_val
+        last_ord = prev_ord
         for i in range(n_d):
             if math.isfinite(mat[i, j]):
                 last = mat[i, j]
-            else:
+                last_ord = all_ords[i]
+            elif math.isfinite(last) and (all_ords[i] - last_ord) <= max_staleness_days:
                 mat[i, j] = last
+            else:
+                mat[i, j] = math.nan
 
     lret = np.full_like(mat, np.nan)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -162,7 +218,7 @@ def compute_vibe_fused_regime(
         win = lret[i - corr_window + 1 : i + 1]
         ok_cols = np.all(np.isfinite(win), axis=0) & (np.std(win, axis=0) > 1e-8)
         k_ok = int(np.sum(ok_cols))
-        if k_ok < 4:
+        if k_ok < min_assets:
             continue
         c_mat = np.corrcoef(win[:, ok_cols], rowvar=False)
         up = np.triu(np.ones((k_ok, k_ok), dtype=bool), k=1)
@@ -184,14 +240,15 @@ def compute_vibe_fused_regime(
                 state = False
         fused[i] = 1.0 if state else 0.0
 
-    dens_clean = np.nan_to_num(smoothed, nan=0.25)
     for k, d_raw in enumerate(eval_dates):
         d_s = str(d_raw)
-        q_d = "9999-12-31" if d_s == "next_open" else d_s
+        is_open_slot = d_s in ("next_open", "9999-12-31")
+        q_d = "9999-12-31" if is_open_slot else d_s
         idx_prev = bisect_left(all_d, q_d) - 1
         if idx_prev >= 0:
-            out_dens[k] = float(dens_clean[idx_prev])
-            out_fused[k] = float(fused[idx_prev])
+            if is_open_slot or (date.fromisoformat(d_s).toordinal() - all_ords[idx_prev]) <= max_staleness_days:
+                out_dens[k] = float(smoothed[idx_prev])
+                out_fused[k] = float(fused[idx_prev])
     return out_dens, out_fused
 
 
@@ -199,14 +256,17 @@ def compute_ssec_rzrq_features(
     eval_dates: list[str] | np.ndarray,
     rz_dates: list[str],
     rz_bal: np.ndarray,
+    *,
+    max_staleness_days: int = MAX_RZRQ_STALENESS_DAYS,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Strictly `T-2` morning-disclosed A-share margin deleveraging Z-scores (`rz_chg5_z`, `rz_chg20_z`).
     For session `T` (`next_open` mapped to `9999-12-31`), uses `bisect_left(rz_dates, T) - 2` so that
     exchange T-1 margin totals published close to 09:00 on T never risk pre-open lookahead.
+    Missing or stale (> `max_staleness_days`) margin history returns `NaN`, never fake `0.0`.
     """
     n_ev = len(eval_dates)
-    out5 = np.zeros(n_ev, dtype=np.float64)
-    out20 = np.zeros(n_ev, dtype=np.float64)
+    out5 = np.full(n_ev, np.nan, dtype=np.float64)
+    out20 = np.full(n_ev, np.nan, dtype=np.float64)
     n_r = len(rz_dates)
     if n_r < 35:
         return out5, out20
@@ -224,16 +284,19 @@ def compute_ssec_rzrq_features(
         s20_tmp[ok20] = np.log(rz_bal[20:][ok20] / rz_bal[:-20][ok20])
         chg20[20:] = s20_tmp
 
-    z5_arr = np.nan_to_num(_roll_z(chg5, 120, 30), nan=0.0)
-    z20_arr = np.nan_to_num(_roll_z(chg20, 120, 30), nan=0.0)
+    z5_arr = _roll_z(chg5, 120, 30)
+    z20_arr = _roll_z(chg20, 120, 30)
+    rz_ords = [date.fromisoformat(d).toordinal() for d in rz_dates]
 
     for i, d_raw in enumerate(eval_dates):
         d_s = str(d_raw)
-        q_d = "9999-12-31" if d_s == "next_open" else d_s
+        is_open_slot = d_s in ("next_open", "9999-12-31")
+        q_d = "9999-12-31" if is_open_slot else d_s
         ri = bisect_left(rz_dates, q_d) - 2
         if ri >= 0:
-            out5[i] = float(z5_arr[ri])
-            out20[i] = float(z20_arr[ri])
+            if is_open_slot or (date.fromisoformat(d_s).toordinal() - rz_ords[ri]) <= max_staleness_days:
+                out5[i] = float(z5_arr[ri])
+                out20[i] = float(z20_arr[ri])
     return out5, out20
 
 
@@ -497,6 +560,7 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
     rz_bal_sorted = np.array([rz_merged[k] for k in rz_dates_sorted], dtype=np.float64)
 
     all_dates = sorted(set(bars["SPY"]["dates"]).union(set(bars["000001.SS"]["dates"])))
+    all_ords = [date.fromisoformat(d).toordinal() for d in all_dates]
     n_all = len(all_dates)
     d_idx_map = {d: i for i, d in enumerate(all_dates)}
 
@@ -509,13 +573,7 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
             pos = d_idx_map.get(d_s)
             if pos is not None:
                 out[pos] = (c_v * v_v) if dv else c_v
-        last = math.nan
-        for i in range(n_all):
-            if math.isfinite(out[i]):
-                last = out[i]
-            else:
-                out[i] = last
-        return out
+        return _bounded_ffill_on_dates(out, all_ords, MAX_STALENESS_DAYS)
 
     tnx, fvx, dxy = ffill_arr("^TNX"), ffill_arr("^FVX"), ffill_arr("DX-Y.NYB")
     hyg, tlt = ffill_arr("HYG"), ffill_arr("TLT")
@@ -551,7 +609,7 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
     f4 = _expanding_z(slret(hyg / np.where(tlt > 0, tlt, np.nan), 20), 90)
     f5 = _expanding_z(vix_off, 90)
     st = np.column_stack([f1, f2, f3, f4, f5])
-    comp5 = np.where(np.isnan(st).any(axis=1), np.nan, st.mean(axis=1))
+    comp5 = _post_warmup_comp5(st, min_active=4)
     comp5_pct = np.full(n_all, np.nan)
     from bisect import bisect_right, insort
     hc: list[float] = []
@@ -589,12 +647,7 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
             pos = d_idx_map.get(d_s)
             if pos is not None:
                 hz_mat[pos, j] = z_v
-        last = math.nan
-        for i in range(n_all):
-            if math.isfinite(hz_mat[i, j]):
-                last = hz_mat[i, j]
-            else:
-                hz_mat[i, j] = last
+        hz_mat[:, j] = _bounded_ffill_on_dates(hz_mat[:, j], all_ords, MAX_STALENESS_DAYS)
 
     h_act = np.sum(np.isfinite(hz_mat), axis=1)
     h_mean = np.zeros(n_all, dtype=np.float64)
@@ -623,6 +676,7 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
     hyg_tlt_r5 = slret(hyg / np.where(tlt > 0, tlt, np.nan), 5)
 
     ss_dates = ssec_b["dates"]
+    ss_ords = [date.fromisoformat(d).toordinal() for d in ss_dates]
     n_ss = len(ss_dates)
     ss_close = np.array(ssec_b["c"], dtype=np.float64)
 
@@ -632,10 +686,16 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
         if not eb or not eb["dates"]:
             return arr
         ed = eb["dates"]
+        e_ords = [date.fromisoformat(d).toordinal() for d in ed]
         ev = eb["v"] if use_vol else eb["c"]
         for i_s, d_s in enumerate(ss_dates):
             j_e = bisect_right(ed, d_s) - 1
-            if j_e >= 0 and math.isfinite(ev[j_e]) and ev[j_e] > 0:
+            if (
+                j_e >= 0
+                and math.isfinite(ev[j_e])
+                and ev[j_e] > 0
+                and (ss_ords[i_s] - e_ords[j_e]) <= MAX_STALENESS_DAYS
+            ):
                 arr[i_s] = float(ev[j_e])
         return arr
 
@@ -656,13 +716,7 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
             pos = d_idx_map.get(d_s)
             if pos is not None and math.isfinite(val_v):
                 out_a[pos] = float(val_v)
-        last_v = math.nan
-        for i_a in range(n_all):
-            if math.isfinite(out_a[i_a]):
-                last_v = out_a[i_a]
-            else:
-                out_a[i_a] = last_v
-        return out_a
+        return _bounded_ffill_on_dates(out_a, all_ords, MAX_STALENESS_DAYS)
 
     div_r20 = _cn_lret20(_cn_align_on_ssec("510880.SS"))
     cyb_r20 = _cn_lret20(_cn_align_on_ssec("159915.SZ"))
@@ -873,7 +927,7 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
         eval_date_strs = [dates[idx] for idx in eval_indices]
         rz5_sub, rz20_sub = compute_ssec_rzrq_features(eval_date_strs, rz_dates_sorted, rz_bal_sorted)
         vsumd5_sub = compute_qlib_vsumd5(b["dates"], np.array(b["v"], dtype=np.float64), eval_date_strs)
-        _, fused_sub = compute_vibe_fused_regime(
+        ed_sub, fused_sub = compute_vibe_fused_regime(
             eval_date_strs,
             basket_series_live,
             US_REGIME_BASKET if mkt in ("spy", "qqq") else CN_REGIME_BASKET,
@@ -950,9 +1004,10 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
                         ])
 
         if mkt in ("spy", "qqq"):
-            rsi2_sub = np.nan_to_num(X_sub[:, idx_all["rsi2"]], nan=0.0)
-            s5_sub = np.nan_to_num(X_sub[:, idx_all["s5"]], nan=0.0)
-            cand_sub = rb_sub | (vok_sub & ((rsi2_sub <= -0.85) | (s5_sub <= -1.40)))
+            rsi2_raw = X_sub[:, idx_all["rsi2"]]
+            s5_raw = X_sub[:, idx_all["s5"]]
+            rescue_ok = (np.isfinite(rsi2_raw) & (rsi2_raw <= -0.85)) | (np.isfinite(s5_raw) & (s5_raw <= -1.40))
+            cand_sub = rb_sub | (vok_sub & rescue_ok)
         else:
             cand_sub = rb_sub
 
@@ -964,60 +1019,121 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
         pv6_arr, ptp_arr, mstd_arr = _eval_v5_model(mkt, X_meta, prior_b, mm)
         pbsq_arr = _eval_bsq_tokens(K_bsq_sub, mm.get("bsq"), mm.get("live_bsq_base", 0.55))
 
+        core_target_cols = ("s5", "rsi2", "vol_z20", "dist200_z")
         mkt_map: dict[str, dict[str, Any]] = {}
         for k_i, idx in enumerate(eval_indices):
             d_s = dates[idx]
+            dt_obj = last_dt_obj if d_s == "next_open" else date.fromisoformat(d_s)
+            q_d = "9999-12-31" if d_s == "next_open" else d_s
+            c_idx = bisect_left(all_dates, q_d) - 1
+
+            blind_reasons: list[str] = []
+            if c_idx < 0 or (dt_obj - date.fromisoformat(all_dates[c_idx])).days > MAX_STALENESS_DAYS:
+                blind_reasons.append("cross_asset_axis_stale")
+            if not math.isfinite(float(X_sub[k_i, idx_all["comp5"]])):
+                blind_reasons.append("cross_asset_comp5_blind")
+            if any(not math.isfinite(float(X_sub[k_i, idx_all[col_k]])) for col_k in core_target_cols):
+                blind_reasons.append("target_price_vol_blind")
+
+            missing_cols = [cols[j_c] for j_c in range(len(cols)) if not math.isfinite(float(X_meta[k_i, j_c]))]
+            missing_frac = len(missing_cols) / max(1, len(cols))
+            if missing_frac > 0.20:
+                blind_reasons.append("excess_missing_meta_features")
+
             crec = v3w["oos_lookup"].get((mkt, d_s)) or v3_live.get(mkt, {}).get(d_s)
             srec = sw["oos_lookup"].get((mkt, d_s)) or v4_live.get(mkt, {}).get(d_s)
-            v4_pb = srec["p_sniper_buy"] if srec is not None else 0.57
-            v3_p5 = crec["p_up_5d"] if crec is not None else 0.59
+            v4_pb = float(srec["p_sniper_buy"]) if (srec is not None and not srec.get("blind")) else None
+            v3_p5 = float(crec["p_up_5d"]) if (crec is not None and not crec.get("blind")) else None
             pv6 = float(pv6_arr[k_i])
             pbsq = float(pbsq_arr[k_i])
             mstd = float(mstd_arr[k_i])
             bsq_edge = pbsq - mm.get("live_bsq_base", 0.55)
             mstd_cent = mstd - mm.get("live_med_mstd", 0.02)
 
+            # 子模型融合：辅助子模型缺失时按剩余有效权重重归一化并扣减不确定性惩罚，绝不塞 0.57 / 0.59 假偏多默认值；核心主力子模型缺失直接标 BLIND
             if mkt == "spy":
                 p_core = 0.80 * pv6 + 0.20 * pbsq
-                sub_s = float(np.std([pv6, pbsq, v4_pb, v3_p5])) + 0.50 * mstd
-                phf = 0.35 * p_core + 0.40 * v4_pb + 0.25 * v3_p5 - 0.25 * sub_s
+                if v4_pb is None and v3_p5 is None:
+                    blind_reasons.append("submodels_v3_v4_blind")
+                    phf = p_core
+                else:
+                    terms = [(0.35, p_core), (0.40, v4_pb), (0.25, v3_p5)]
+                    w_sum = sum(w for w, val in terms if val is not None)
+                    base_mix = sum(w * val for w, val in terms if val is not None) / w_sum
+                    avail = [x for x in (pv6, pbsq, v4_pb, v3_p5) if x is not None]
+                    sub_s = float(np.std(avail)) + 0.50 * mstd
+                    miss_pen = 0.015 if w_sum < 0.999 else 0.0
+                    phf = base_mix - 0.25 * sub_s - miss_pen
             elif mkt == "qqq":
-                phf = 0.65 * v4_pb + 0.35 * v3_p5 + 0.04 * bsq_edge - 0.01 * mstd_cent
+                if v4_pb is None:
+                    blind_reasons.append("primary_submodel_v4_blind")
+                    phf = pv6
+                elif v3_p5 is not None:
+                    phf = 0.65 * v4_pb + 0.35 * v3_p5 + 0.04 * bsq_edge - 0.01 * mstd_cent
+                else:
+                    phf = 0.65 * v4_pb + 0.35 * pv6 + 0.04 * bsq_edge - 0.01 * mstd_cent - 0.015
             else:
-                hstd_cent = float(np.std([pv6, v4_pb, v3_p5])) - mm.get("live_med_hstd", 0.04)
+                avail_cn = [x for x in (pv6, v4_pb, v3_p5) if x is not None]
+                hstd_cent = (float(np.std(avail_cn)) - mm.get("live_med_hstd", 0.04)) if len(avail_cn) >= 2 else 0.02
                 v6_mod = pv6 + 0.15 * bsq_edge - 0.50 * mstd_cent - 0.25 * hstd_cent
-                phf = 0.88 * v6_mod + 0.12 * v4_pb
+                if v4_pb is not None:
+                    phf = 0.88 * v6_mod + 0.12 * v4_pb
+                else:
+                    phf = v6_mod - 0.010
+
+            if 0.0 < missing_frac <= 0.20:
+                phf -= 0.02 * missing_frac
 
             tb = mm["live_thr_buy"]
             ts = mm["live_thr_strong"]
-            dg_now = float(np.nan_to_num(X_sub[k_i, idx_all["div_growth_r20"]], nan=0.0)) if "div_growth_r20" in idx_all else 0.0
-            dg_ok = True if mkt in ("spy", "qqq") else (dg_now <= mm.get("live_dg_veto", 999.0))
+            dg_veto_thr = mm.get("live_dg_veto", 999.0)
+            if mkt in ("spy", "qqq") or dg_veto_thr >= 900.0:
+                dg_ok = True
+            else:
+                raw_dg = float(X_sub[k_i, idx_all["div_growth_r20"]]) if "div_growth_r20" in idx_all else math.nan
+                # 否决传感器盲态（NaN）绝不当通过（Fail-Closed）
+                dg_ok = bool(math.isfinite(raw_dg) and raw_dg <= dg_veto_thr)
+
+            regime_or_vol_blind = (not math.isfinite(float(ed_sub[k_i]))) or (not math.isfinite(float(vsumd5_sub[k_i])))
             if mkt == "spy":
                 prev_cand = bool((k_i >= 1 and cand_sub[k_i - 1]) or (k_i >= 2 and cand_sub[k_i - 2]))
-                short_z_now = float(np.nan_to_num(X_sub[k_i, idx_all["short_z20_us"]], nan=0.0))
-                day1_ok = bool(prev_cand or short_z_now >= 0.30 or phf >= 0.5 * (tb + ts))
-                fused_ok = bool(not (fused_sub[k_i] > 0.5 and vsumd5_sub[k_i] <= -0.15 and phf < 0.5 * (tb + ts)))
+                raw_short_z = float(X_sub[k_i, idx_all["short_z20_us"]])
+                short_crowded = math.isfinite(raw_short_z) and raw_short_z >= 0.30
+                day1_ok = bool(prev_cand or short_crowded or phf >= 0.5 * (tb + ts))
+                fused_trip = bool(regime_or_vol_blind or (fused_sub[k_i] > 0.5 and vsumd5_sub[k_i] <= -0.15))
+                fused_ok = bool(not (fused_trip and phf < 0.5 * (tb + ts)))
             elif mkt == "qqq":
                 day1_ok = True
-                fused_ok = bool(not (fused_sub[k_i] > 0.5 and vsumd5_sub[k_i] <= -0.15 and phf < 0.5 * (tb + ts)))
+                fused_trip = bool(regime_or_vol_blind or (fused_sub[k_i] > 0.5 and vsumd5_sub[k_i] <= -0.15))
+                fused_ok = bool(not (fused_trip and phf < 0.5 * (tb + ts)))
             else:
                 day1_ok = True
-                fused_ok = bool(not (fused_sub[k_i] > 0.5 and vsumd5_sub[k_i] <= -0.15 and phf < ts))
-            is_b = 1 if (cand_sub[k_i] and dg_ok and phf >= tb and day1_ok and fused_ok) else 0
+                fused_trip = bool(regime_or_vol_blind or (fused_sub[k_i] > 0.5 and vsumd5_sub[k_i] <= -0.15))
+                fused_ok = bool(not (fused_trip and phf < ts))
 
-            v3_s_ok = bool(crec is not None and crec.get("p_v3", crec["p_up_5d"]) <= crec.get("thr_03", crec["thr_05"]))
-            v4_sm = (srec["p_sniper_sell"] - srec["sell_q985"]) if srec is not None else -1.0
-            tom_now = X_sub[k_i, idx_all["tom_flag"]] > 0.5
-            d200_now = float(np.nan_to_num(X_sub[k_i, idx_all["dist200_z"]], nan=0.0))
+            data_blind = bool(blind_reasons)
+            is_b = 1 if ((not data_blind) and cand_sub[k_i] and dg_ok and phf >= tb and day1_ok and fused_ok) else 0
 
-            if mkt == "spy":
+            v3_s_ok = bool(crec is not None and (not crec.get("blind")) and crec.get("p_v3", crec["p_up_5d"]) <= crec.get("thr_03", crec["thr_05"]))
+            v4_sm = (srec["p_sniper_sell"] - srec["sell_q985"]) if (srec is not None and not srec.get("blind")) else -1.0
+            tom_now = bool(math.isfinite(float(X_sub[k_i, idx_all["tom_flag"]])) and X_sub[k_i, idx_all["tom_flag"]] > 0.5)
+            raw_d200 = float(X_sub[k_i, idx_all["dist200_z"]])
+            d200_ok = bool(math.isfinite(raw_d200) and raw_d200 <= 0.50)
+
+            if data_blind:
+                is_s = 0
+            elif mkt == "spy":
                 is_s = 1 if (not is_b and v3_s_ok and (not tom_now) and v4_sm >= -0.025) else 0
             elif mkt == "qqq":
-                is_s = 1 if (not is_b and v3_s_ok and d200_now <= 0.50) else 0
+                is_s = 1 if (not is_b and v3_s_ok and d200_ok) else 0
             else:
                 is_s = 1 if (not is_b and (v4_sm >= 0.0 or (v3_s_ok and (not tom_now) and v4_sm >= -0.005))) else 0
 
-            ptp_blend = 0.55 * float(ptp_arr[k_i]) + 0.45 * (srec["p_tp_5d"] if srec is not None else float(ptp_arr[k_i]))
+            ptp_blend = (
+                0.55 * float(ptp_arr[k_i]) + 0.45 * float(srec["p_tp_5d"])
+                if (srec is not None and not srec.get("blind"))
+                else float(ptp_arr[k_i])
+            )
             mkt_map[d_s] = {
                 "p_hf": float(phf),
                 "p_v5": pv6,
@@ -1026,6 +1142,9 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
                 "thr_strong": ts,
                 "buy_flag": is_b,
                 "sell_flag": is_s,
+                "blind": data_blind,
+                "blind_reasons": blind_reasons,
+                "degraded_cols": missing_cols,
                 "source": "live_numpy_highfreq_v6",
             }
         out_by_mkt[mkt] = mkt_map
@@ -1045,12 +1164,13 @@ def get_highfreq_live_map(root: Path) -> dict[str, dict[str, dict[str, Any]]]:
         sig_row = conn.execute("SELECT MAX(date), COUNT(*) FROM signals").fetchone()
     finally:
         conn.close()
-    key = (str(root.resolve()), f"hf_v6:{fp_row}:{sig_row}")
+    key = (str(root.resolve()), f"hf_v6:{tuple(fp_row) if fp_row else None}:{tuple(sig_row) if sig_row else None}")
     cached = _HIGHFREQ_LIVE_CACHE.get(key)
     if cached is not None:
         return cached
     res = _compute_highfreq_live_tail(root, hw, tail_k=25)
-    _HIGHFREQ_LIVE_CACHE.clear()
+    if len(_HIGHFREQ_LIVE_CACHE) >= 4:
+        _HIGHFREQ_LIVE_CACHE.pop(next(iter(_HIGHFREQ_LIVE_CACHE)))
     _HIGHFREQ_LIVE_CACHE[key] = res
     return res
 

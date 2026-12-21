@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 import math
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,7 @@ MARKET_SYMBOL_MAP: dict[str, str] = {
 MAX_BUY_RISK_BUDGET = 0.010   # 单笔看涨交易最多承担账户 1.0% 止损风险（按 2*ATR20 计）
 MAX_SELL_RISK_BUDGET = 0.006  # 单笔看跌/对冲信号最多承担账户 0.6% 风险
 STOP_ATR_MULT = 2.0
+MAX_RISK_STALENESS_DAYS = 14  # 风控传感器与主标的最大允许滞后自然日（超期判定 BLIND / STALE）
 
 
 def classify_sharpe_decay(rolling_sharpe: float, baseline_sharpe: float) -> tuple[str, float]:
@@ -174,8 +176,10 @@ def evaluate_risk_wall(
     *,
     high_freq_signal: str = "HOLD",
     low_freq_signal: str = "HOLD",
+    reference_date: date | str | None = None,
+    max_staleness_days: int = MAX_RISK_STALENESS_DAYS,
 ) -> dict[str, Any] | None:
-    """计算当前盘前确定性风控墙参数（建议现货仓位上限、2×ATR20 止损线、1/4 凯利与熔断状态）。"""
+    """计算当前盘前确定性风控墙参数（建议现货仓位上限、2×ATR20 止损线、1/4 凯利与熔断/盲态状态）。"""
     eff_mkt = "qqq" if market == "ndx" else market
     sym = MARKET_SYMBOL_MAP.get(eff_mkt)
     if not sym:
@@ -188,52 +192,72 @@ def evaluate_risk_wall(
     if len(closed) < 22:
         return None
 
+    as_of_date = closed[-1].date
+    as_of_iso = as_of_date.isoformat()
+    blind_reasons: list[str] = []
+    target_stale = False
+    if reference_date is not None:
+        ref_d = date.fromisoformat(reference_date) if isinstance(reference_date, str) else reference_date
+        if (ref_d - as_of_date).days > max_staleness_days:
+            target_stale = True
+            blind_reasons.append(f"target_stale>{max_staleness_days}d")
+
     recent = closed[-22:]
     closes = np.array([float(b.close) for b in recent], dtype=np.float64)
-    highs = np.array([float(b.high if b.high is not None else b.close) for b in recent], dtype=np.float64)
-    lows = np.array([float(b.low if b.low is not None else b.close) for b in recent], dtype=np.float64)
-
     log_rets = np.diff(np.log(closes))[-20:]
-    daily_vol = float(np.std(log_rets, ddof=1)) if len(log_rets) >= 5 else 0.012
-    daily_vol = max(daily_vol, 0.004)
+    if len(log_rets) < 5 or not np.all(np.isfinite(log_rets)):
+        return None
+    daily_vol = max(float(np.std(log_rets, ddof=1)), 0.004)
     ann_vol = daily_vol * math.sqrt(252.0)
 
+    # 拒绝把缺失的 High/Low 静默塞成 Close（那会把真实波幅 TR 伪造成 0 并低估止损与 VOL_SPIKE）
     prev_c = closes[:-1][-20:]
-    cur_h = highs[1:][-20:]
-    cur_l = lows[1:][-20:]
-    tr_pct_arr = np.maximum(
-        (cur_h - cur_l) / prev_c,
-        np.maximum(np.abs(cur_h - prev_c) / prev_c, np.abs(cur_l - prev_c) / prev_c),
-    )
+    tr_list: list[float] = []
+    missing_hl_cnt = 0
+    latest_hl_missing = False
+    bars_20 = recent[1:][-20:]
+    for idx_b, b_cur in enumerate(bars_20):
+        pc = float(prev_c[idx_b])
+        if b_cur.high is not None and b_cur.low is not None and b_cur.high > 0 and b_cur.low > 0:
+            ch = float(b_cur.high)
+            cl = float(b_cur.low)
+            tr_val = max((ch - cl) / pc, abs(ch - pc) / pc, abs(cl - pc) / pc)
+            tr_list.append(tr_val)
+        else:
+            missing_hl_cnt += 1
+            if idx_b == len(bars_20) - 1:
+                latest_hl_missing = True
+            # 缺失 High/Low 时按收盘涨跌幅的保守放大倍数估算，绝不填 0
+            tr_list.append(max(abs(float(b_cur.close) - pc) / pc * 1.35, daily_vol))
+    if latest_hl_missing or missing_hl_cnt > 3:
+        blind_reasons.append("ohlc_high_low_missing")
+
+    tr_pct_arr = np.array(tr_list, dtype=np.float64)
     atr20_pct = max(float(np.mean(tr_pct_arr)), 0.005)
     latest_tr_ratio = float(tr_pct_arr[-1] / atr20_pct)
 
-    skew_high = False
-    if eff_mkt in ("spy", "qqq"):
-        skew_ser = get_series(root, "^SKEW")
-        if skew_ser and skew_ser.bars:
-            sk_closed = [b for b in skew_ser.bars if b.is_closed and b.close]
-            if sk_closed and float(sk_closed[-1].close) >= 145.0:
-                skew_high = True
-
-    vol_spike = bool(latest_tr_ratio >= 2.5 or skew_high)
-    drift_info = _audit_historical_drift(root, eff_mkt)
-    drift_tripped = bool(drift_info["drift_tripped"])
-
-    # 跨资产相关性边密度迟滞状态机（FUSED 共振态限仓，源自 Vibe-Trading regime.py，单次轻量 SQL 查询近 2 年收盘序列）
-    from datetime import timedelta
+    # 查询库内多资产覆盖情况：单标的最小单测夹具不误报跨表缺失；真实多标的库（>=4 symbols）严格核查传感器新鲜度
+    db_file_rw = db_path(root)
+    distinct_sym_cnt = 1
+    max_db_closed_date: date | None = None
     from forecast_log.highfreq import CN_REGIME_BASKET, US_REGIME_BASKET, compute_vibe_fused_regime
     basket_syms = US_REGIME_BASKET if eff_mkt in ("spy", "qqq") else CN_REGIME_BASKET
     basket_series: dict[str, tuple[list[str], np.ndarray]] = {}
-    db_file_rw = db_path(root)
     if db_file_rw.is_file():
-        cutoff_iso = (closed[-1].date - timedelta(days=520)).isoformat()
+        cutoff_iso = (as_of_date - timedelta(days=520)).isoformat()
         qm_rw = ",".join("?" for _ in basket_syms)
         conn_rw = connect(db_file_rw)
         try:
+            meta_rw = conn_rw.execute(
+                "SELECT COUNT(DISTINCT symbol), MAX(date) FROM bars WHERE is_closed = 1 AND close > 0"
+            ).fetchone()
+            if meta_rw:
+                distinct_sym_cnt = int(meta_rw[0] or 1)
+                if meta_rw[1]:
+                    max_db_closed_date = date.fromisoformat(str(meta_rw[1]))
             b_rows_rw = conn_rw.execute(
-                f"SELECT symbol, date, close FROM bars WHERE symbol IN ({qm_rw}) AND is_closed = 1 AND close > 0 AND date >= ? ORDER BY symbol, date",
-                (*basket_syms, cutoff_iso),
+                f"SELECT symbol, date, close FROM bars WHERE symbol IN ({qm_rw}) AND is_closed = 1 AND close > 0 AND date >= ? AND date <= ? ORDER BY symbol, date",
+                (*basket_syms, cutoff_iso, as_of_iso),
             ).fetchall()
         finally:
             conn_rw.close()
@@ -243,9 +267,45 @@ def evaluate_risk_wall(
             ds_l.append(str(d_rw))
             cs_l.append(float(c_rw))
         basket_series = {k_rw: (v_rw[0], np.array(v_rw[1], dtype=np.float64)) for k_rw, v_rw in tmp_rw.items()}
-    edge_dens_arr, fused_arr = compute_vibe_fused_regime(["next_open"], basket_series, basket_syms)
-    edge_density = round(float(edge_dens_arr[0]), 3)
+
+    multi_asset_db = distinct_sym_cnt >= 4
+    if multi_asset_db and max_db_closed_date is not None and (max_db_closed_date - as_of_date).days > max_staleness_days:
+        target_stale = True
+        if f"target_stale>{max_staleness_days}d" not in blind_reasons:
+            blind_reasons.append(f"target_lagging_db>{max_staleness_days}d")
+
+    skew_high = False
+    if eff_mkt in ("spy", "qqq"):
+        skew_ser = get_series(root, "^SKEW")
+        if skew_ser and skew_ser.bars:
+            sk_closed = [b for b in skew_ser.bars if b.is_closed and b.close and b.date <= as_of_date]
+            if not sk_closed or (as_of_date - sk_closed[-1].date).days > max_staleness_days:
+                blind_reasons.append("skew_sensor_stale")
+            elif float(sk_closed[-1].close) >= 145.0:
+                skew_high = True
+        elif multi_asset_db:
+            blind_reasons.append("skew_sensor_missing")
+
+    vol_spike = bool(latest_tr_ratio >= 2.5 or skew_high)
+    drift_info = _audit_historical_drift(root, eff_mkt)
+    drift_tripped = bool(drift_info["drift_tripped"])
+
+    next_eval_day = (as_of_date + timedelta(days=1)).isoformat()
+    edge_dens_arr, fused_arr = compute_vibe_fused_regime(
+        [next_eval_day],
+        basket_series,
+        basket_syms,
+        max_staleness_days=max_staleness_days,
+    )
+    raw_ed = float(edge_dens_arr[0])
+    if math.isfinite(raw_ed):
+        edge_density: float | None = round(raw_ed, 3)
+    else:
+        edge_density = None
+        if multi_asset_db:
+            blind_reasons.append("cross_asset_regime_blind")
     fused_regime = bool(fused_arr[0] > 0.5)
+    blind_tripped = bool(blind_reasons)
 
     # 三重确定性仓位上限（无杠杆现货 0% ~ 100%）
     target_vol = TARGET_ANN_VOL.get(eff_mkt, 0.15)
@@ -263,14 +323,23 @@ def evaluate_risk_wall(
     risk_cap_sz = min(1.0, max(0.10, risk_budget / max(stop_pct, 0.008)))
 
     cap_sz = min(vol_target_sz, quarter_kelly_sz, risk_cap_sz)
-    # 若高频与 V4 低频狙击同时共振看涨，且无异常波动，允许在三重风控上限内上浮 15%（最高不超过 85%）
-    if high_freq_signal == "BUY" and low_freq_signal == "BUY" and not vol_spike and not drift_tripped:
+    # 若高频与 V4 低频狙击同时共振看涨，且无异常波动、无漂移、无传感器盲态，才允许上浮 15%（最高不超过 85%）
+    if (
+        high_freq_signal == "BUY"
+        and low_freq_signal == "BUY"
+        and not vol_spike
+        and not drift_tripped
+        and not blind_tripped
+    ):
         cap_sz = min(0.85, cap_sz * 1.15)
     else:
         cap_sz = min(0.80, cap_sz)
 
     if fused_regime:
         cap_sz = min(cap_sz, 0.45)
+    if blind_tripped:
+        # 辅助风控传感器盲态/过期绝不默认安全放行：主标的过期直接冻结至 0%，刹车传感器盲态压仓至 <=35%
+        cap_sz = 0.0 if target_stale else min(cap_sz, 0.35)
     if vol_spike:
         cap_sz = min(cap_sz, 0.30)
     if drift_tripped:
@@ -278,13 +347,21 @@ def evaluate_risk_wall(
 
     rec_sz = cap_sz if active_dir in ("BUY", "SELL") else 0.0
     verdict = (
-        "PAUSED_DRIFT" if drift_tripped
-        else ("CAUTION_VOL_SPIKE" if vol_spike else ("CAUTION_FUSED_REGIME" if fused_regime else "OK"))
+        "BLIND_DATA_STALE" if target_stale
+        else "PAUSED_DRIFT" if drift_tripped
+        else "CAUTION_VOL_SPIKE" if vol_spike
+        else "CAUTION_BLIND_SENSOR" if blind_tripped
+        else "CAUTION_FUSED_REGIME" if fused_regime
+        else "OK"
     )
 
     status_cn = (
-        "DRIFT回撤降级保护" if drift_tripped
-        else ("波动/尾部偏度限仓(≤30%)" if vol_spike else ("跨资产共振FUSED限仓(≤45%)" if fused_regime else "风控闸正常"))
+        "主标的数据过期冻结(0%)" if target_stale
+        else "DRIFT回撤降级保护" if drift_tripped
+        else "波动/尾部偏度限仓(≤30%)" if vol_spike
+        else f"风控传感器盲态限仓(≤35%:{','.join(blind_reasons)})" if blind_tripped
+        else "跨资产共振FUSED限仓(≤45%)" if fused_regime
+        else "风控闸正常"
     )
     if active_dir in ("BUY", "SELL"):
         summary_cn = (
@@ -299,7 +376,7 @@ def evaluate_risk_wall(
         )
 
     return {
-        "as_of": closed[-1].date.isoformat(),
+        "as_of": as_of_iso,
         "ann_vol_20d_pct": round(ann_vol * 100.0, 2),
         "atr_20d_pct": round(atr20_pct * 100.0, 2),
         "stop_loss_pct": round(stop_pct * 100.0, 2),
@@ -309,6 +386,8 @@ def evaluate_risk_wall(
         "active_cap_if_triggered_pct": round(cap_sz * 100.0, 1),
         "recommended_size_pct": round(rec_sz * 100.0, 1),
         "verdict": verdict,
+        "blind_tripped": blind_tripped,
+        "blind_reasons": blind_reasons,
         "drift_tripped": drift_tripped,
         "vol_spike_tripped": vol_spike,
         "fused_regime_tripped": fused_regime,

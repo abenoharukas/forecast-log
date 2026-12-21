@@ -190,22 +190,32 @@ export function packFactors(orderedKeys, valuesByKey) {
   return packed;
 }
 
-function alignSeries(dates, bars) {
+const MAX_STALENESS_DAYS = 14;
+const MIN_ACTIVE_COMPOSITE_FACTORS = 4;
+
+function alignSeries(dates, bars, maxStalenessDays = MAX_STALENESS_DAYS) {
   const n = dates.length;
   const out = new Float64Array(n);
   out.fill(NaN);
-  const closed = bars.filter((b) => b.is_closed === undefined || Number(b.is_closed) !== 0);
-  const src = closed.length ? closed : bars;
+  const src = (bars || []).filter((b) => b.is_closed === undefined || Number(b.is_closed) !== 0);
+  if (!src.length) return out;
   let ptr = 0;
   let last = NaN;
+  let lastEpoch = -1e9;
   for (let i = 0; i < n; i += 1) {
     const day = dates[i];
-    // 严格开盘前口径：只取 bar.date < day 的已收盘前值
+    // 严格开盘前口径：只取 bar.date < day 的已收盘前值，绝不回退未收盘 bar，且超 14 自然日未更新即置 NaN
     while (ptr < src.length && src[ptr].date < day) {
       last = Number(src[ptr].close);
+      lastEpoch = isoToEpochDay(src[ptr].date);
       ptr += 1;
     }
-    out[i] = last;
+    if (
+      Number.isFinite(last) &&
+      (maxStalenessDays === null || isoToEpochDay(day) - lastEpoch <= maxStalenessDays)
+    ) {
+      out[i] = last;
+    }
   }
   return out;
 }
@@ -294,7 +304,7 @@ function expandingZ(values) {
   return out;
 }
 
-export function computeComposite(dates, factorBars) {
+export function computeComposite(dates, factorBars, minActive = null) {
   const n = dates.length;
   const parts = FACTORS.map(([symbol, how, sign]) => {
     const raw = factorLeg(factorPrices(factorBars, symbol, dates), how);
@@ -305,19 +315,29 @@ export function computeComposite(dates, factorBars) {
     return z;
   });
   const out = new Float64Array(n);
+  out.fill(NaN);
   const k = parts.length;
+  const effMin = Math.max(
+    1,
+    Math.min(k, minActive === null ? (k >= 5 ? MIN_ACTIVE_COMPOSITE_FACTORS : k) : minActive),
+  );
+  let warmedUp = false;
   for (let i = 0; i < n; i += 1) {
     let sum = 0;
-    let missing = false;
+    let validCnt = 0;
     for (let j = 0; j < k; j += 1) {
       const v = parts[j][i];
-      if (Number.isNaN(v)) {
-        missing = true;
-        break;
+      if (Number.isFinite(v)) {
+        sum += v;
+        validCnt += 1;
       }
-      sum += v;
     }
-    out[i] = missing ? NaN : sum / k;
+    if (validCnt === k) {
+      warmedUp = true;
+      out[i] = sum / k;
+    } else if (warmedUp && validCnt >= effMin) {
+      out[i] = sum / validCnt;
+    }
   }
   return out;
 }
@@ -484,17 +504,24 @@ export function computeNationalTeamHistory(ssecBars, factorBarsBySym) {
   return out;
 }
 
-export function computeCnyDeprecFlags(dates, cnyBars) {
+export function computeCnyDeprecFlags(dates, cnyBars, maxStalenessDays = MAX_STALENESS_DAYS) {
   const closed = (cnyBars || []).filter(
     (b) => (b.is_closed === undefined || Number(b.is_closed) !== 0) && Number(b.close) > 0,
   );
   if (closed.length < 21) return new Array(dates.length).fill(0);
   const cDates = closed.map((b) => b.date);
+  const cEpochs = cDates.map(isoToEpochDay);
   const cVals = closed.map((b) => Number(b.close));
   const out = new Array(dates.length);
   for (let i = 0; i < dates.length; i += 1) {
     const idx = lowerBound(cDates, dates[i]) - 1;
-    out[i] = idx >= 20 && cVals[idx - 20] > 0 && cVals[idx] > cVals[idx - 20] ? 1 : 0;
+    out[i] =
+      idx >= 20 &&
+      cVals[idx - 20] > 0 &&
+      (maxStalenessDays === null || isoToEpochDay(dates[i]) - cEpochs[idx] <= maxStalenessDays) &&
+      cVals[idx] > cVals[idx - 20]
+        ? 1
+        : 0;
   }
   return out;
 }
@@ -654,12 +681,16 @@ export function computeShortZ20Pre(dates, factorBars, spyBars, qqqBars) {
   const out = new Float64Array(dates.length).fill(NaN);
   let ptr = 0;
   let last = NaN;
+  let lastEpoch = -1e9;
   for (let i = 0; i < dates.length; i += 1) {
     while (ptr < mLen && commonDays[ptr] < dates[i]) {
       last = z20[ptr];
+      lastEpoch = isoToEpochDay(commonDays[ptr]);
       ptr += 1;
     }
-    out[i] = last;
+    if (Number.isFinite(last) && isoToEpochDay(dates[i]) - lastEpoch <= MAX_STALENESS_DAYS) {
+      out[i] = last;
+    }
   }
   return out;
 }
@@ -786,6 +817,7 @@ export function computeUsMarket({
     }
 
     const d5 = tnxD5[i];
+    const tnxOk = Number.isFinite(d5) && d5 < TNX_SURGE_5D_BP;
     const tnxSurgeVeto = Number.isFinite(d5) && d5 >= TNX_SURGE_5D_BP ? 1 : 0;
     const oilSurgeVeto = usoR20 && Number.isFinite(usoR20[i]) && usoR20[i] >= OIL_SURGE_20D_RET ? 1 : 0;
     const skewTailVeto = skewPre && Number.isFinite(skewPre[i]) && skewPre[i] >= SKEW_TAIL_THRESHOLD ? 1 : 0;
@@ -794,7 +826,7 @@ export function computeUsMarket({
       ? (sz20 >= SHORT_SQUEEZE_Z20 ? 2 : sz20 >= SHORT_RESONANCE_Z20 ? 1 : 0)
       : 0;
 
-    const priceOnly = (compositeFlag || calCpi || calNfp) && !tnxSurgeVeto ? 1 : 0;
+    const priceOnly = (compositeFlag || calCpi || calNfp) && tnxOk ? 1 : 0;
     const flag = priceOnly;
     const sellFlag = sellCompositeFlag && (!hasShortHistory || shortVolResonance >= 1) ? 1 : 0;
     const newsVeto = 0;
@@ -847,6 +879,7 @@ export function computeUsMarket({
     let ptr = 0;
     let lastS5 = NaN;
     let lastVz = NaN;
+    let lastSvEpoch = -1e9;
     for (let idx = 0; idx < rawRows.length; idx += 1) {
       let gapVeto = 0;
       const r = rawRows[idx];
@@ -856,10 +889,12 @@ export function computeUsMarket({
       while (ptr < sv.days.length && sv.days[ptr] < r.date) {
         lastS5 = sv.s5[ptr];
         lastVz = sv.volZ20[ptr];
+        lastSvEpoch = isoToEpochDay(sv.days[ptr]);
         ptr += 1;
       }
+      const svFresh = isoToEpochDay(r.date) - lastSvEpoch <= MAX_STALENESS_DAYS;
       const stretchVeto =
-        Number.isFinite(lastS5) && Number.isFinite(lastVz) && lastS5 >= STRETCH_S5_VETO && lastVz < STRETCH_WEAK_VOL_Z20
+        svFresh && Number.isFinite(lastS5) && Number.isFinite(lastVz) && lastS5 >= STRETCH_S5_VETO && lastVz < STRETCH_WEAK_VOL_Z20
           ? 1
           : 0;
       r.comp[`${targetPrefix}_gap_veto`] = gapVeto;
@@ -935,19 +970,23 @@ function buildTailPreopenRow({
   const tnxPre = alignSeries(extDates, factorBarsBySym.get("^TNX") || []);
   const tnxD5 = factorLeg(tnxPre, "diff5");
   const d5Last = tnxD5[tnxD5.length - 1];
+  const tnxOk = Number.isFinite(d5Last) && d5Last < TNX_SURGE_5D_BP;
   const tnxSurge = Number.isFinite(d5Last) && d5Last >= TNX_SURGE_5D_BP ? 1 : 0;
 
+  const hasShortUniverse = ["SH", "SDS", "PSQ", "QID"].every(
+    (s) => (factorBarsBySym.get(s) || []).length > 0,
+  );
   const szArr = computeShortZ20Pre([virtDay], factorBarsBySym, spyBars, qqqBars);
   const szVal = szArr[0];
   let shortRes = 0;
-  let shortOk = true;
+  let shortOk = !hasShortUniverse;
   if (Number.isFinite(szVal)) {
     shortOk = szVal >= SHORT_RESONANCE_Z20;
     if (szVal >= SHORT_SQUEEZE_Z20) shortRes = 2;
     else if (szVal >= SHORT_RESONANCE_Z20) shortRes = 1;
   }
 
-  const flag = (compFlag || calCpi || calNfp) && !tnxSurge ? 1 : 0;
+  const flag = (compFlag || calCpi || calNfp) && tnxOk ? 1 : 0;
   const sellFlag = sellCompFlag && shortOk ? 1 : 0;
   return {
     date: virtDay,

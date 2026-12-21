@@ -102,14 +102,14 @@ Simulates cross-asset shock transmission across US (`^NDX` / `^VXN`) and China A
 
 ### 3. 硬编码仓位风控墙与「仅展示不入模」隔离层
 
-- **确定性风控墙（`risk_wall.py`，零 AI 调用，只管仓位与止损、不改买卖方向）**：仓位取 `min(15%/16% 波动率目标, 1/4 凯利定仓, 2×ATR20 单笔 1% 账户止损上限)`；触发 `FUSED` 跨资产共振时限仓 `<= 45%`，触发单日巨震 `>= 2.5×ATR20` 或 `^SKEW >= 145` 时限仓 `<= 30%`，触发 `DRIFT` 回撤超限或 4 级夏普衰减 `CRITICAL` 时限仓 `<= 20%`。
+- **确定性风控墙（`risk_wall.py`，零 AI 调用，只管仓位与止损、不改买卖方向）**：仓位取 `min(15%/16% 波动率目标, 1/4 凯利定仓, 2×ATR20 单笔 1% 账户止损上限)`；全链路对齐强制执行 **14 自然日保鲜上限**（辅助打分项单点断更按剩余 `>=4/5` 有效权重重归一化，主干或否决闸门缺失直接 `Fail-Closed`）；触发 `FUSED` 跨资产共振时限仓 `<= 45%`，风控传感器盲态/过期（如 `High/Low`、`^SKEW` 或跨资产篮子缺失）时限仓 `<= 35%`（主标的过期冻结至 `0%`），触发单日巨震 `>= 2.5×ATR20` 或 `^SKEW >= 145` 时限仓 `<= 30%`，触发 `DRIFT` 回撤超限或 4 级夏普衰减 `CRITICAL` 时限仓 `<= 20%`。
 - **仅作看板/群聊参考（严格 0 参与模型打分）**：美股盘前/盘后实时涨跌幅（`GET /api/extended-hours`）、`DeepSeek × Qwen` 四大家族被迫交易新闻归因与噪音过滤（`inefficiency.py`，实测筛除 `87.5%` 无关新闻）、Polymarket 宏观赔率、`/vxn` 历史相似波动区间。
 
 ---
 
 ## Eliminated Factors & Rejected Strategies (已淘汰方案与防踩坑红线)
 
-以下所有方案均已在严格盘前零泄漏框架下实测证伪并永久淘汰（完整 29 项实验记录见 [`docs/model_releases.md`](docs/model_releases.md) 与 [`artifacts/ml_champion/trials.csv`](artifacts/ml_champion/trials.csv)，由只读核查器 `scripts/verify_trials.py` 强制审计，**后续迭代严禁重复引入**）：
+以下所有方案均已在严格盘前零泄漏框架下实测证伪并永久淘汰（完整进化树、Git 全史里程碑与 30 项实验记录见 [`docs/model_releases.md`](docs/model_releases.md) 与 [`artifacts/ml_champion/trials.csv`](artifacts/ml_champion/trials.csv)，由只读核查器 `scripts/verify_trials.py` 强制审计，**后续迭代严禁重复引入**）：
 
 | 类别 | 已淘汰因子 / 策略方案 | 2015–2026 零泄漏实测结果与淘汰原因 |
 |---|---|---|

@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 NY = ZoneInfo("America/New_York")
 SHANGHAI = ZoneInfo("Asia/Shanghai")
+HONG_KONG = ZoneInfo("Asia/Hong_Kong")
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,9 @@ def is_session_closed(
     if tz_name == "Asia/Shanghai":
         market_tz = SHANGHAI
         close_hm = (15, 5)
+    elif tz_name == "Asia/Hong_Kong":
+        market_tz = HONG_KONG
+        close_hm = (16, 15)
     elif tz_name == "Europe/London":
         market_tz = ZoneInfo("Europe/London")
         close_hm = (23, 55)

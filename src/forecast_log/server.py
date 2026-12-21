@@ -33,6 +33,7 @@ _CORE_MODULES = (
     "forecast_log.champion",
     "forecast_log.sniper",
     "forecast_log.highfreq",
+    "forecast_log.minimax",
     "forecast_log.artifacts_db",
     "forecast_log.signal_detail",
     "forecast_log.news_feed",
@@ -93,6 +94,7 @@ PAGES = {
     "/vxn": "web/index.html",
     "/agent": "web/agent.html",
     "/sim": "web/sim.html",
+    "/minimax": "web/minimax.html",
 }
 
 # 路径本身携带市场，前端据此选中标签页
@@ -129,6 +131,12 @@ LEGACY = {
     "/web/sim.html": "/sim",
     "/sim.html": "/sim",
     "/web/sim": "/sim",
+    "/web/minimax.html": "/minimax",
+    "/minimax.html": "/minimax",
+    "/web/minimax": "/minimax",
+    "/stocks/minimax": "/minimax",
+    "/stocks/0100.hk": "/minimax",
+    "/0100.hk": "/minimax",
 }
 
 # 顶层静态资源：/theme.css → /web/theme.css
@@ -463,6 +471,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._send_json(champion_status_payload(ROOT), "champion model unavailable")
             return
 
+        if path.rstrip("/") == "/api/minimax":
+            from urllib.parse import parse_qs
+            from forecast_log.minimax import compute_minimax_forecast
+
+            qs = parse_qs(query)
+            force_ref = (qs.get("refresh") or qs.get("force") or ["0"])[0] == "1"
+            try:
+                self._send_json(
+                    compute_minimax_forecast(ROOT, auto_fetch=True, force_refresh=force_ref),
+                    "minimax forecast unavailable",
+                )
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, str(exc))
+            return
+
         if path.rstrip("/") == "/api/major-events":
             from urllib.parse import parse_qs
             from forecast_log.major_events import load_major_events
@@ -718,6 +741,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if path.rstrip("/") == "/api/sim/stream":
             self._handle_sim_stream()
+            return
+        if path.rstrip("/") == "/api/minimax":
+            from forecast_log.minimax import compute_minimax_forecast
+
+            try:
+                doc = compute_minimax_forecast(ROOT, auto_fetch=True, force_refresh=True)
+            except Exception as exc:
+                doc = {"ok": False, "error": str(exc)}
+            self._send_json(doc, "minimax refresh failed")
             return
         self.send_error(405, "Method Not Allowed")
 

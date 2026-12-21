@@ -34,6 +34,7 @@ _CORE_MODULES = (
     "forecast_log.sniper",
     "forecast_log.highfreq",
     "forecast_log.minimax",
+    "forecast_log.changjiang",
     "forecast_log.artifacts_db",
     "forecast_log.signal_detail",
     "forecast_log.news_feed",
@@ -95,6 +96,7 @@ PAGES = {
     "/agent": "web/agent.html",
     "/sim": "web/sim.html",
     "/minimax": "web/minimax.html",
+    "/changjiang": "web/changjiang.html",
 }
 
 # 路径本身携带市场，前端据此选中标签页
@@ -137,6 +139,15 @@ LEGACY = {
     "/stocks/minimax": "/minimax",
     "/stocks/0100.hk": "/minimax",
     "/0100.hk": "/minimax",
+    "/web/changjiang.html": "/changjiang",
+    "/changjiang.html": "/changjiang",
+    "/web/changjiang": "/changjiang",
+    "/stocks/changjiang": "/changjiang",
+    "/stocks/600900": "/changjiang",
+    "/stocks/600900.ss": "/changjiang",
+    "/600900": "/changjiang",
+    "/600900.ss": "/changjiang",
+    "/600900.sh": "/changjiang",
 }
 
 # 顶层静态资源：/theme.css → /web/theme.css
@@ -486,6 +497,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, str(exc))
             return
 
+        if path.rstrip("/") in ("/api/changjiang", "/api/600900"):
+            from urllib.parse import parse_qs
+            from forecast_log.changjiang import compute_changjiang_forecast
+
+            qs = parse_qs(query)
+            force_ref = (qs.get("refresh") or qs.get("force") or ["0"])[0] == "1"
+            try:
+                self._send_json(
+                    compute_changjiang_forecast(ROOT, auto_fetch=True, force_refresh=force_ref),
+                    "changjiang forecast unavailable",
+                )
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, str(exc))
+            return
+
         if path.rstrip("/") == "/api/major-events":
             from urllib.parse import parse_qs
             from forecast_log.major_events import load_major_events
@@ -750,6 +776,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as exc:
                 doc = {"ok": False, "error": str(exc)}
             self._send_json(doc, "minimax refresh failed")
+            return
+        if path.rstrip("/") in ("/api/changjiang", "/api/600900"):
+            from forecast_log.changjiang import compute_changjiang_forecast
+
+            try:
+                doc = compute_changjiang_forecast(ROOT, auto_fetch=True, force_refresh=True)
+            except Exception as exc:
+                doc = {"ok": False, "error": str(exc)}
+            self._send_json(doc, "changjiang refresh failed")
             return
         self.send_error(405, "Method Not Allowed")
 

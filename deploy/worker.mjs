@@ -20,6 +20,7 @@
  */
 
 import { createDb } from "./db.mjs";
+import { CHANGJIANG_CN_SYMBOLS, OPTIONAL_MACRO_SYMBOLS, computeChangjiangFromRows } from "./changjiang.mjs";
 import { MINIMAX_HK_SYMBOLS, OPTIONAL_US_SYMBOLS, computeMinimaxFromRows } from "./minimax.mjs";
 import {
   NATIONAL_TEAM_ETFS,
@@ -50,6 +51,7 @@ const PAGES = {
   "/agent": "/web/agent.html",
   "/sim": "/web/sim.html",
   "/minimax": "/web/minimax.html",
+  "/changjiang": "/web/changjiang.html",
 };
 
 const LEGACY_MARKET = { ndx: "/spy", spy: "/spy", qqq: "/qqq", ssec: "/a-shares" };
@@ -81,6 +83,15 @@ const LEGACY = {
   "/stocks/minimax": "/minimax",
   "/stocks/0100.hk": "/minimax",
   "/0100.hk": "/minimax",
+  "/web/changjiang.html": "/changjiang",
+  "/web/changjiang": "/changjiang",
+  "/changjiang.html": "/changjiang",
+  "/stocks/changjiang": "/changjiang",
+  "/stocks/600900": "/changjiang",
+  "/stocks/600900.ss": "/changjiang",
+  "/600900": "/changjiang",
+  "/600900.ss": "/changjiang",
+  "/600900.sh": "/changjiang",
 };
 
 const ASSET_FILES = new Set(["/theme.css", "/theme.js", "/ctxbar.js"]);
@@ -213,6 +224,11 @@ export default {
       if (clean === "/api/minimax") {
         const force = url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST";
         return await loadMinimaxForecast(db, force);
+      }
+
+      if (clean === "/api/changjiang" || clean === "/api/600900") {
+        const force = url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST";
+        return await loadChangjiangForecast(db, force);
       }
 
       return env.ASSETS.fetch(request);
@@ -1591,6 +1607,90 @@ async function loadMinimaxForecast(db, force = false) {
     }
 
     const doc = computeMinimaxFromRows(bySym, { rnd, refreshMeta });
+    return json(doc);
+  } catch (err) {
+    return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);
+  }
+}
+
+async function loadChangjiangForecast(db, force = false) {
+  try {
+    const allSyms = [...CHANGJIANG_CN_SYMBOLS, ...OPTIONAL_MACRO_SYMBOLS];
+    const placeholders = allSyms.map(() => "?").join(", ");
+    let rows = await db.all(
+      `SELECT symbol, date, open, high, low, close, volume, is_closed, fetched_at
+       FROM bars
+       WHERE symbol IN (${placeholders})
+       ORDER BY symbol ASC, date ASC`,
+      allSyms,
+    );
+    const bySym = new Map();
+    for (const r of rows) {
+      if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
+      bySym.get(r.symbol).push(r);
+    }
+
+    const needFetch = force || CHANGJIANG_CN_SYMBOLS.some((s) => !(bySym.get(s) || []).length);
+    const refreshMeta = { fetched: false, updated: {}, errors: {} };
+    if (needFetch) {
+      const nowSec = Math.floor(Date.now() / 1000) + 172800;
+      const defaultStartSec = Math.floor(Date.parse("2020-01-01T00:00:00Z") / 1000);
+      const chunkSize = db.dialect === "postgres" ? 50 : 10;
+      await mapConcurrent(CHANGJIANG_CN_SYMBOLS, 5, async (sym) => {
+        try {
+          const existing = bySym.get(sym) || [];
+          let startUnix = defaultStartSec;
+          if (existing.length) {
+            const unclosed = existing.find((b) => Number(b.is_closed) === 0);
+            const anchor = unclosed ? unclosed.date : existing[existing.length - 1].date;
+            startUnix = Math.floor(Date.parse(`${anchor}T00:00:00Z`) / 1000) - 86400 * 6;
+          }
+          const bars = await fetchYahooBars(sym, startUnix, nowSec);
+          if (!bars.length) return;
+          const fetchedAt = new Date().toISOString();
+          for (let offset = 0; offset < bars.length; offset += chunkSize) {
+            const slice = bars.slice(offset, offset + chunkSize);
+            const tuples = slice.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
+            const params = [];
+            for (const bar of slice) {
+              params.push(sym, bar.date, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.is_closed, fetchedAt);
+            }
+            await db.run(
+              `INSERT INTO bars (symbol, date, open, high, low, close, volume, is_closed, fetched_at)
+               VALUES ${tuples}
+               ON CONFLICT (symbol, date) DO UPDATE SET
+                 open = excluded.open,
+                 high = excluded.high,
+                 low = excluded.low,
+                 close = excluded.close,
+                 volume = excluded.volume,
+                 is_closed = excluded.is_closed,
+                 fetched_at = excluded.fetched_at`,
+              params,
+            );
+          }
+          refreshMeta.fetched = true;
+          refreshMeta.updated[sym] = bars[bars.length - 1].date;
+        } catch (err) {
+          refreshMeta.errors[sym] = String(err && err.message ? err.message : err);
+        }
+      });
+
+      rows = await db.all(
+        `SELECT symbol, date, open, high, low, close, volume, is_closed, fetched_at
+         FROM bars
+         WHERE symbol IN (${placeholders})
+         ORDER BY symbol ASC, date ASC`,
+        allSyms,
+      );
+      bySym.clear();
+      for (const r of rows) {
+        if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
+        bySym.get(r.symbol).push(r);
+      }
+    }
+
+    const doc = computeChangjiangFromRows(bySym, { rnd, refreshMeta });
     return json(doc);
   } catch (err) {
     return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);

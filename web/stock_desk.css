@@ -1,0 +1,445 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  color: var(--ink);
+  background: var(--paper);
+  font-family: "Newsreader", "PingFang SC", "Hiragino Sans GB", serif;
+}
+main {
+  padding-block: 16px 28px;
+  padding-inline: 20px;
+  max-inline-size: 1480px;
+  margin-inline: auto;
+  display: grid;
+  gap: 14px;
+}
+header {
+  display: flex;
+  align-items: safe center;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+}
+.head-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+h1 {
+  margin: 0;
+  font-weight: 500;
+  font-size: clamp(1.25rem, 1rem + 0.9vw, 1.68rem);
+  letter-spacing: -0.025em;
+}
+.route-badge {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 10.5px;
+  padding-block: 2px;
+  padding-inline: 7px;
+  border-radius: 4px;
+  border: 1px solid var(--rule);
+  background: var(--well);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.head-actions {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: safe center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+}
+.sub-link {
+  color: var(--blue);
+  text-decoration: none;
+}
+.sub-link:hover { text-decoration: underline; }
+
+.kpi-grid {
+  inline-size: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 12px;
+}
+.card {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  box-shadow: var(--panel-shadow);
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+.card-head {
+  display: flex;
+  align-items: safe center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 7px;
+  padding-inline: 12px;
+  background: var(--panel-head-bg);
+  border-block-end: 1px solid var(--rule);
+  border-start-start-radius: 7px;
+  border-start-end-radius: 7px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.card-body {
+  padding-block: 11px;
+  padding-inline: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 12px;
+}
+.price-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.spot-price {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.chg-pos { color: var(--green-text); font-weight: 500; }
+.chg-neg { color: var(--red); font-weight: 500; }
+.verdict-banner {
+  padding-block: 6px;
+  padding-inline: 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--rule);
+  background: var(--well);
+}
+.verdict-buy {
+  color: var(--green-text);
+  background: color-mix(in oklab, var(--green) 11%, var(--sheet));
+  border-color: color-mix(in oklab, var(--green) 36%, var(--rule));
+}
+.verdict-trim {
+  color: var(--red);
+  background: color-mix(in oklab, var(--red) 10%, var(--sheet));
+  border-color: color-mix(in oklab, var(--red) 34%, var(--rule));
+}
+.verdict-wait {
+  color: var(--amber-text);
+  background: color-mix(in oklab, var(--amber) 12%, var(--sheet));
+  border-color: color-mix(in oklab, var(--amber) 36%, var(--rule));
+}
+.kv-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 12px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.kv-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  border-block-end: 1px dashed color-mix(in oklab, var(--rule) 65%, transparent);
+  padding-block-end: 3px;
+}
+.kv-label { color: var(--muted); }
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.tag {
+  font-size: 10.5px;
+  padding-block: 2px;
+  padding-inline: 6px;
+  border-radius: 4px;
+  border: 1px solid var(--rule);
+  background: var(--well);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.tag.warn {
+  color: var(--red);
+  border-color: color-mix(in oklab, var(--red) 38%, var(--rule));
+  background: color-mix(in oklab, var(--red) 8%, var(--sheet));
+}
+.tag.ok {
+  color: var(--green-text);
+  border-color: color-mix(in oklab, var(--green) 38%, var(--rule));
+  background: color-mix(in oklab, var(--green) 9%, var(--sheet));
+}
+
+.workspace {
+  inline-size: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(350px, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.right-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-inline-size: 0;
+}
+.bt-grid {
+  inline-size: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+tfoot th,
+tfoot td {
+  background: var(--well);
+  font-weight: 600;
+  padding-block: 7px;
+  padding-inline: 10px;
+  border-block-start: 1px solid var(--rule);
+  text-align: right;
+  white-space: nowrap;
+}
+tfoot th:first-child { text-align: left; }
+@media (max-width: 1060px) {
+  .workspace,
+  .bt-grid { grid-template-columns: 1fr; }
+}
+
+.chart-toolbar {
+  display: flex;
+  align-items: safe center;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+  padding-block: 7px;
+  padding-inline: 12px;
+  background: var(--panel-head-bg);
+  border-block-end: 1px solid var(--rule);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11px;
+}
+.chart-legend {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.chart-box {
+  display: block;
+  inline-size: 100%;
+  block-size: 380px;
+}
+.subchart-box {
+  display: block;
+  inline-size: 100%;
+  block-size: 140px;
+  border-block-start: 1px solid var(--rule);
+}
+
+.factor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.factor-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-block-end: 7px;
+  border-block-end: 1px solid color-mix(in oklab, var(--rule) 55%, transparent);
+}
+.factor-item:last-child { border-block-end: 0; padding-block-end: 0; }
+.factor-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 500;
+  font-size: 11.5px;
+}
+.factor-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.z-track {
+  position: relative;
+  block-size: 7px;
+  background: var(--well);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  overflow: clip;
+}
+.z-mid {
+  position: absolute;
+  inset-inline-start: 50%;
+  inset-block: 0;
+  inline-size: 1px;
+  background: var(--control);
+}
+.z-fill {
+  position: absolute;
+  inset-block: 0;
+}
+
+.slider-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin-block-start: 4px;
+}
+@media (max-width: 520px) {
+  .slider-grid { grid-template-columns: 1fr; }
+}
+.slider-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+}
+.slider-top {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.slider-top strong { color: var(--ink); }
+.slider-field input[type="range"] {
+  inline-size: 100%;
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(430px, 72dvh);
+  container: sigtable / inline-size;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+table {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+caption {
+  text-align: left;
+  padding-block: 7px;
+  padding-inline: 12px;
+  font-size: 11px;
+  color: var(--muted);
+  background: color-mix(in oklab, var(--paper) 55%, var(--sheet));
+  border-block-end: 1px solid var(--rule);
+}
+thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+}
+thead th {
+  background: var(--sheet);
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 10.5px;
+  text-align: right;
+  padding-block: 6px;
+  padding-inline: 10px;
+  border-block-end: 1px solid var(--rule);
+  white-space: nowrap;
+}
+thead th:first-child { text-align: left; }
+tbody th[scope="row"] {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background: var(--sheet);
+  font-weight: 500;
+  text-align: left;
+  padding-block: 6px;
+  padding-inline: 10px;
+  border-block-end: 1px solid color-mix(in oklab, var(--rule) 45%, transparent);
+  white-space: nowrap;
+}
+tbody td {
+  text-align: right;
+  padding-block: 6px;
+  padding-inline: 10px;
+  border-block-end: 1px solid color-mix(in oklab, var(--rule) 45%, transparent);
+  white-space: nowrap;
+}
+tbody td.reason-cell { text-align: left; }
+tbody tr:hover th[scope="row"],
+tbody tr:hover td {
+  background: color-mix(in oklab, var(--ink) 3.5%, var(--sheet));
+}
+
+@container sigtable (width < 600px) {
+  table.stackable,
+  table.stackable thead,
+  table.stackable tbody,
+  table.stackable tr,
+  table.stackable th,
+  table.stackable td {
+    display: block;
+  }
+  table.stackable thead { display: none; }
+  table.stackable tr {
+    margin-block: 8px;
+    margin-inline: 8px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    overflow: clip;
+  }
+  table.stackable tbody th[scope="row"] {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    background: var(--well);
+  }
+  table.stackable tbody td {
+    text-align: left;
+    white-space: normal;
+  }
+  table.stackable td:nth-child(2)::before { content: var(--label-2) ": "; color: var(--muted); }
+  table.stackable td:nth-child(3)::before { content: var(--label-3) ": "; color: var(--muted); }
+  table.stackable td:nth-child(4)::before { content: var(--label-4) ": "; color: var(--muted); }
+  table.stackable td:nth-child(5)::before { content: var(--label-5) ": "; color: var(--muted); }
+  table.stackable td:nth-child(6)::before { content: var(--label-6) ": "; color: var(--muted); }
+  table.stackable td:nth-child(7)::before { content: var(--label-7) ": "; color: var(--muted); }
+  table.stackable td:nth-child(8)::before { content: var(--label-8) ": "; color: var(--muted); }
+}
+
+.pill-kind {
+  display: inline-block;
+  padding-block: 1px;
+  padding-inline: 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.pill-buy {
+  color: var(--green-text);
+  background: color-mix(in oklab, var(--green) 14%, var(--sheet));
+}
+.pill-trim {
+  color: var(--red);
+  background: color-mix(in oklab, var(--red) 12%, var(--sheet));
+}
+.status-note {
+  color: var(--muted);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+}

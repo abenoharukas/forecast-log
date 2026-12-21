@@ -35,6 +35,7 @@ _CORE_MODULES = (
     "forecast_log.highfreq",
     "forecast_log.minimax",
     "forecast_log.changjiang",
+    "forecast_log.ashare_stocks",
     "forecast_log.artifacts_db",
     "forecast_log.signal_detail",
     "forecast_log.news_feed",
@@ -97,6 +98,10 @@ PAGES = {
     "/sim": "web/sim.html",
     "/minimax": "web/minimax.html",
     "/changjiang": "web/changjiang.html",
+    "/xiangnong": "web/xiangnong.html",
+    "/haiguang": "web/haiguang.html",
+    "/changxin": "web/changxin.html",
+    "/jushi": "web/jushi.html",
 }
 
 # 路径本身携带市场，前端据此选中标签页
@@ -148,10 +153,48 @@ LEGACY = {
     "/600900": "/changjiang",
     "/600900.ss": "/changjiang",
     "/600900.sh": "/changjiang",
+    "/web/xiangnong.html": "/xiangnong",
+    "/xiangnong.html": "/xiangnong",
+    "/web/xiangnong": "/xiangnong",
+    "/stocks/xiangnong": "/xiangnong",
+    "/stocks/300475": "/xiangnong",
+    "/stocks/300475.sz": "/xiangnong",
+    "/300475": "/xiangnong",
+    "/300475.sz": "/xiangnong",
+    "/shannon": "/xiangnong",
+    "/web/haiguang.html": "/haiguang",
+    "/haiguang.html": "/haiguang",
+    "/web/haiguang": "/haiguang",
+    "/stocks/haiguang": "/haiguang",
+    "/stocks/688041": "/haiguang",
+    "/stocks/688041.ss": "/haiguang",
+    "/688041": "/haiguang",
+    "/688041.ss": "/haiguang",
+    "/688041.sh": "/haiguang",
+    "/hygon": "/haiguang",
+    "/web/changxin.html": "/changxin",
+    "/changxin.html": "/changxin",
+    "/web/changxin": "/changxin",
+    "/stocks/changxin": "/changxin",
+    "/stocks/688825": "/changxin",
+    "/stocks/688825.ss": "/changxin",
+    "/688825": "/changxin",
+    "/688825.ss": "/changxin",
+    "/688825.sh": "/changxin",
+    "/cxmt": "/changxin",
+    "/web/jushi.html": "/jushi",
+    "/jushi.html": "/jushi",
+    "/web/jushi": "/jushi",
+    "/stocks/jushi": "/jushi",
+    "/stocks/600176": "/jushi",
+    "/stocks/600176.ss": "/jushi",
+    "/600176": "/jushi",
+    "/600176.ss": "/jushi",
+    "/600176.sh": "/jushi",
 }
 
 # 顶层静态资源：/theme.css → /web/theme.css
-ASSET_FILES = {"/theme.css", "/theme.js", "/ctxbar.js"}
+ASSET_FILES = {"/theme.css", "/theme.js", "/ctxbar.js", "/stock_desk.css", "/stock_desk.js"}
 ASSET_DIRS = ("/fonts/", "/vendor/")
 
 
@@ -512,6 +555,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, str(exc))
             return
 
+        stock_api = re.fullmatch(r"/api/([a-z0-9.]+)", path.rstrip("/"), re.IGNORECASE)
+        if stock_api:
+            from forecast_log.ashare_stocks import compute_ashare_stock_forecast, resolve_stock_slug
+
+            stock_slug = resolve_stock_slug(stock_api.group(1))
+            if stock_slug is not None:
+                from urllib.parse import parse_qs
+
+                qs = parse_qs(query)
+                force_ref = (qs.get("refresh") or qs.get("force") or ["0"])[0] == "1"
+                try:
+                    self._send_json(
+                        compute_ashare_stock_forecast(ROOT, stock_slug, auto_fetch=True, force_refresh=force_ref),
+                        f"{stock_slug} forecast unavailable",
+                    )
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, str(exc))
+                return
+
         if path.rstrip("/") == "/api/major-events":
             from urllib.parse import parse_qs
             from forecast_log.major_events import load_major_events
@@ -786,6 +848,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 doc = {"ok": False, "error": str(exc)}
             self._send_json(doc, "changjiang refresh failed")
             return
+        stock_post = re.fullmatch(r"/api/([a-z0-9.]+)", path.rstrip("/"), re.IGNORECASE)
+        if stock_post:
+            from forecast_log.ashare_stocks import compute_ashare_stock_forecast, resolve_stock_slug
+
+            stock_slug = resolve_stock_slug(stock_post.group(1))
+            if stock_slug is not None:
+                try:
+                    doc = compute_ashare_stock_forecast(ROOT, stock_slug, auto_fetch=True, force_refresh=True)
+                except Exception as exc:
+                    doc = {"ok": False, "error": str(exc)}
+                self._send_json(doc, f"{stock_slug} refresh failed")
+                return
         self.send_error(405, "Method Not Allowed")
 
     def log_message(self, *args) -> None:

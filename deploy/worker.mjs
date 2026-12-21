@@ -20,6 +20,7 @@
  */
 
 import { createDb } from "./db.mjs";
+import { STOCK_CONFIGS, computeAshareStockFromRows, resolveStockSlug } from "./ashare_stocks.mjs";
 import { CHANGJIANG_CN_SYMBOLS, OPTIONAL_MACRO_SYMBOLS, computeChangjiangFromRows } from "./changjiang.mjs";
 import { MINIMAX_HK_SYMBOLS, OPTIONAL_US_SYMBOLS, computeMinimaxFromRows } from "./minimax.mjs";
 import {
@@ -52,6 +53,10 @@ const PAGES = {
   "/sim": "/web/sim.html",
   "/minimax": "/web/minimax.html",
   "/changjiang": "/web/changjiang.html",
+  "/xiangnong": "/web/xiangnong.html",
+  "/haiguang": "/web/haiguang.html",
+  "/changxin": "/web/changxin.html",
+  "/jushi": "/web/jushi.html",
 };
 
 const LEGACY_MARKET = { ndx: "/spy", spy: "/spy", qqq: "/qqq", ssec: "/a-shares" };
@@ -92,9 +97,47 @@ const LEGACY = {
   "/600900": "/changjiang",
   "/600900.ss": "/changjiang",
   "/600900.sh": "/changjiang",
+  "/web/xiangnong.html": "/xiangnong",
+  "/web/xiangnong": "/xiangnong",
+  "/xiangnong.html": "/xiangnong",
+  "/stocks/xiangnong": "/xiangnong",
+  "/stocks/300475": "/xiangnong",
+  "/stocks/300475.sz": "/xiangnong",
+  "/300475": "/xiangnong",
+  "/300475.sz": "/xiangnong",
+  "/shannon": "/xiangnong",
+  "/web/haiguang.html": "/haiguang",
+  "/web/haiguang": "/haiguang",
+  "/haiguang.html": "/haiguang",
+  "/stocks/haiguang": "/haiguang",
+  "/stocks/688041": "/haiguang",
+  "/stocks/688041.ss": "/haiguang",
+  "/688041": "/haiguang",
+  "/688041.ss": "/haiguang",
+  "/688041.sh": "/haiguang",
+  "/hygon": "/haiguang",
+  "/web/changxin.html": "/changxin",
+  "/web/changxin": "/changxin",
+  "/changxin.html": "/changxin",
+  "/stocks/changxin": "/changxin",
+  "/stocks/688825": "/changxin",
+  "/stocks/688825.ss": "/changxin",
+  "/688825": "/changxin",
+  "/688825.ss": "/changxin",
+  "/688825.sh": "/changxin",
+  "/cxmt": "/changxin",
+  "/web/jushi.html": "/jushi",
+  "/web/jushi": "/jushi",
+  "/jushi.html": "/jushi",
+  "/stocks/jushi": "/jushi",
+  "/stocks/600176": "/jushi",
+  "/stocks/600176.ss": "/jushi",
+  "/600176": "/jushi",
+  "/600176.ss": "/jushi",
+  "/600176.sh": "/jushi",
 };
 
-const ASSET_FILES = new Set(["/theme.css", "/theme.js", "/ctxbar.js"]);
+const ASSET_FILES = new Set(["/theme.css", "/theme.js", "/ctxbar.js", "/stock_desk.css", "/stock_desk.js"]);
 const ASSET_DIRS = ["/fonts/", "/vendor/"];
 
 const PRICE_COLUMNS = new Set(["open", "high", "low", "close"]);
@@ -229,6 +272,15 @@ export default {
       if (clean === "/api/changjiang" || clean === "/api/600900") {
         const force = url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST";
         return await loadChangjiangForecast(db, force);
+      }
+
+      const stockApi = clean.match(/^\/api\/([a-z0-9.]+)$/i);
+      if (stockApi) {
+        const stockSlug = resolveStockSlug(stockApi[1]);
+        if (stockSlug) {
+          const force = url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST";
+          return await loadAshareStockForecast(db, stockSlug, force);
+        }
       }
 
       return env.ASSETS.fetch(request);
@@ -1691,6 +1743,92 @@ async function loadChangjiangForecast(db, force = false) {
     }
 
     const doc = computeChangjiangFromRows(bySym, { rnd, refreshMeta });
+    return json(doc);
+  } catch (err) {
+    return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);
+  }
+}
+
+async function loadAshareStockForecast(db, slug, force = false) {
+  try {
+    const cfg = STOCK_CONFIGS[slug];
+    if (!cfg) return json({ ok: false, error: `unknown stock: ${slug}` }, 404);
+    const allSyms = [...cfg.cn_symbols, ...cfg.macro_symbols];
+    const placeholders = allSyms.map(() => "?").join(", ");
+    let rows = await db.all(
+      `SELECT symbol, date, open, high, low, close, volume, is_closed, fetched_at
+       FROM bars
+       WHERE symbol IN (${placeholders})
+       ORDER BY symbol ASC, date ASC`,
+      allSyms,
+    );
+    const bySym = new Map();
+    for (const r of rows) {
+      if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
+      bySym.get(r.symbol).push(r);
+    }
+
+    const needFetch = force || allSyms.some((s) => !(bySym.get(s) || []).length);
+    const refreshMeta = { fetched: false, updated: {}, errors: {} };
+    if (needFetch) {
+      const nowSec = Math.floor(Date.now() / 1000) + 172800;
+      const defaultStartSec = Math.floor(Date.parse("2020-01-01T00:00:00Z") / 1000);
+      const chunkSize = db.dialect === "postgres" ? 50 : 10;
+      await mapConcurrent(allSyms, 5, async (sym) => {
+        try {
+          const existing = bySym.get(sym) || [];
+          let startUnix = defaultStartSec;
+          if (existing.length) {
+            const unclosed = existing.find((b) => Number(b.is_closed) === 0);
+            const anchor = unclosed ? unclosed.date : existing[existing.length - 1].date;
+            startUnix = Math.floor(Date.parse(`${anchor}T00:00:00Z`) / 1000) - 86400 * 6;
+          }
+          const bars = await fetchYahooBars(sym, startUnix, nowSec);
+          if (!bars.length) return;
+          const fetchedAt = new Date().toISOString();
+          for (let offset = 0; offset < bars.length; offset += chunkSize) {
+            const slice = bars.slice(offset, offset + chunkSize);
+            const tuples = slice.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
+            const params = [];
+            for (const bar of slice) {
+              params.push(sym, bar.date, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.is_closed, fetchedAt);
+            }
+            await db.run(
+              `INSERT INTO bars (symbol, date, open, high, low, close, volume, is_closed, fetched_at)
+               VALUES ${tuples}
+               ON CONFLICT (symbol, date) DO UPDATE SET
+                 open = excluded.open,
+                 high = excluded.high,
+                 low = excluded.low,
+                 close = excluded.close,
+                 volume = excluded.volume,
+                 is_closed = excluded.is_closed,
+                 fetched_at = excluded.fetched_at`,
+              params,
+            );
+          }
+          refreshMeta.fetched = true;
+          refreshMeta.updated[sym] = bars[bars.length - 1].date;
+        } catch (err) {
+          refreshMeta.errors[sym] = String(err && err.message ? err.message : err);
+        }
+      });
+
+      rows = await db.all(
+        `SELECT symbol, date, open, high, low, close, volume, is_closed, fetched_at
+         FROM bars
+         WHERE symbol IN (${placeholders})
+         ORDER BY symbol ASC, date ASC`,
+        allSyms,
+      );
+      bySym.clear();
+      for (const r of rows) {
+        if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
+        bySym.get(r.symbol).push(r);
+      }
+    }
+
+    const doc = computeAshareStockFromRows(slug, bySym, { rnd, refreshMeta });
     return json(doc);
   } catch (err) {
     return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);

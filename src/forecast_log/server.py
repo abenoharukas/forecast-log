@@ -97,12 +97,12 @@ PAGES = {
     "/vxn": "web/index.html",
     "/agent": "web/agent.html",
     "/sim": "web/sim.html",
-    "/minimax": "web/minimax.html",
-    "/changjiang": "web/changjiang.html",
-    "/xiangnong": "web/xiangnong.html",
-    "/haiguang": "web/haiguang.html",
-    "/changxin": "web/changxin.html",
-    "/jushi": "web/jushi.html",
+    "/minimax": "web/points.html",
+    "/changjiang": "web/points.html",
+    "/xiangnong": "web/points.html",
+    "/haiguang": "web/points.html",
+    "/changxin": "web/points.html",
+    "/jushi": "web/points.html",
 }
 
 # 路径本身携带市场，前端据此选中标签页
@@ -113,6 +113,12 @@ MARKET_PATHS = {
     "/qqq": "qqq",
     "/a-shares": "ssec",
     "/ssec": "ssec",
+    "/minimax": "minimax",
+    "/changjiang": "changjiang",
+    "/xiangnong": "xiangnong",
+    "/haiguang": "haiguang",
+    "/changxin": "changxin",
+    "/jushi": "jushi",
 }
 
 LEGACY_MARKET = {"ndx": "/spy", "spy": "/spy", "qqq": "/qqq", "ssec": "/a-shares"}
@@ -195,7 +201,7 @@ LEGACY = {
 }
 
 # 顶层静态资源：/theme.css → /web/theme.css
-ASSET_FILES = {"/theme.css", "/theme.js", "/ctxbar.js", "/stock_desk.css", "/stock_desk.js"}
+ASSET_FILES = {"/theme.css", "/theme.js", "/ctxbar.js"}
 ASSET_DIRS = ("/fonts/", "/vendor/")
 
 

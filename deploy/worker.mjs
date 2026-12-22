@@ -36,7 +36,19 @@ import {
   upperBound,
 } from "./signals.mjs";
 
-const MARKET_BY_SLUG = { ndx: "ndx", spy: "spy", qqq: "qqq", ssec: "ssec", "a-shares": "ssec" };
+const MARKET_BY_SLUG = {
+  ndx: "ndx",
+  spy: "spy",
+  qqq: "qqq",
+  ssec: "ssec",
+  "a-shares": "ssec",
+  minimax: "minimax",
+  changjiang: "changjiang",
+  xiangnong: "xiangnong",
+  haiguang: "haiguang",
+  changxin: "changxin",
+  jushi: "jushi",
+};
 const INSTRUMENT = {
   ndx: "^NDX",
   spy: "SPY",
@@ -62,12 +74,12 @@ const PAGES = {
   "/vxn": "/web/index.html",
   "/agent": "/web/agent.html",
   "/sim": "/web/sim.html",
-  "/minimax": "/web/minimax.html",
-  "/changjiang": "/web/changjiang.html",
-  "/xiangnong": "/web/xiangnong.html",
-  "/haiguang": "/web/haiguang.html",
-  "/changxin": "/web/changxin.html",
-  "/jushi": "/web/jushi.html",
+  "/minimax": "/web/points.html",
+  "/changjiang": "/web/points.html",
+  "/xiangnong": "/web/points.html",
+  "/haiguang": "/web/points.html",
+  "/changxin": "/web/points.html",
+  "/jushi": "/web/points.html",
 };
 
 const LEGACY_MARKET = { ndx: "/spy", spy: "/spy", qqq: "/qqq", ssec: "/a-shares" };
@@ -148,7 +160,7 @@ const LEGACY = {
   "/600176.sh": "/jushi",
 };
 
-const ASSET_FILES = new Set(["/theme.css", "/theme.js", "/ctxbar.js", "/stock_desk.css", "/stock_desk.js"]);
+const ASSET_FILES = new Set(["/theme.css", "/theme.js", "/ctxbar.js"]);
 const ASSET_DIRS = ["/fonts/", "/vendor/"];
 
 const PRICE_COLUMNS = new Set(["open", "high", "low", "close"]);
@@ -1783,13 +1795,14 @@ async function loadAshareStockForecast(db, env, url, slug, force = false) {
       bySym.get(r.symbol).push(r);
     }
 
-    const needFetch = force || allSyms.some((s) => !(bySym.get(s) || []).length);
+    const needFetch = force || cfg.cn_symbols.some((s) => !(bySym.get(s) || []).length);
     const refreshMeta = { fetched: false, updated: {}, errors: {} };
     if (needFetch) {
       const nowSec = Math.floor(Date.now() / 1000) + 172800;
       const defaultStartSec = Math.floor(Date.parse("2020-01-01T00:00:00Z") / 1000);
       const chunkSize = db.dialect === "postgres" ? 50 : 10;
-      await mapConcurrent(allSyms, 5, async (sym) => {
+      const fetchSyms = force ? allSyms : cfg.cn_symbols;
+      await mapConcurrent(fetchSyms, 5, async (sym) => {
         try {
           const existing = bySym.get(sym) || [];
           let startUnix = defaultStartSec;

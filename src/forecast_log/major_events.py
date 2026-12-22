@@ -31,6 +31,12 @@ MARKET_SYMBOL = {
     "spy": "SPY",
     "qqq": "QQQ",
     "ssec": "000001.SS",
+    "minimax": "0100.HK",
+    "changjiang": "600900.SS",
+    "xiangnong": "300475.SZ",
+    "haiguang": "688041.SS",
+    "changxin": "688825.SS",
+    "jushi": "600176.SS",
 }
 
 # Curated landmark global macro / war / Fed rate-cycle / crisis milestones so long-horizon

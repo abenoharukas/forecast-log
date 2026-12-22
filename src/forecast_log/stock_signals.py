@@ -14,14 +14,18 @@
      本土宽基/板块对标，还是目标个股自身量价特征，**一律只读取严格早于 `T`（`bar.date < T` 且 `is_closed = 1`）的已收盘日线**。
    - `T` 日当日仅在集合竞价开盘瞬间读取 `Open[T]` 作为真实成交入场基准（`entry = base_close = Open[T]`）及高开防追高闸门（`open_gap_veto`）；
      `T` 日的 `High[T]`、`Low[T]`、`Close[T]`、`Volume[T]` 及任何 `>= T` 的未来/同日收盘数据绝不参与 `T` 日信号生成。
-2. **统一 3 日 / 5 日结算与透明猜错审计（Zero Overfitting）**：
-   - 入场基准 `base_close = Open[T]`，观察窗口 `T .. T+4` 共 5 个交易日收盘：
-     - `close3 = Close[T+2]`（入场起第 3 个交易日收盘），`hit3 = 1` 若 `Close[T+2] > Open[T]` 否则 `0`；
-     - `close5 = Close[T+4]`（入场起第 5 个交易日收盘），`outcome = 1` 若 `Close[T+4] > Open[T]` 否则 `0`；
-     - K 线箭头严格按结果渲染 8 色：
-       看涨 `BUY`：`▲ green`（1–3d 命中）、`▲ amber`（4–5d 命中）、`▲ grey`（5d 猜错/未命中）、`▲ blue`（最后 `<5` 根待结算）；
-       看跌 `SELL`：`▼ red`（1–3d 命中）、`▼ violet`（4–5d 命中）、`▼ grey`（5d 猜错/未命中）、`▼ pink`（待结算）。
-3. **V6.2 14 自然日陈旧上限与 Fail-Closed 盲区治理**：
+2. **统一范围命中评估（`第 1~3 天`、`第 3~5 天`、`第 1~5 天`）与透明猜错审计（Zero Overfitting）**：
+   - 入场基准 `base_close = Open[T]`，观察窗口 `T .. T+4` 共 5 个交易日收盘（`第 1 天 .. 第 5 天`）：
+     - `1~3天` 范围命中：`max(Close[T..T+2]) > Open[T]`（看跌为 `min(Close[T..T+2]) < Open[T]`）；
+     - `3~5天` 范围命中：`max(Close[T+2..T+4]) > Open[T]`（看跌为 `min(Close[T+2..T+4]) < Open[T]`）；
+     - `1~5天` 范围命中：`max(Close[T..T+4]) > Open[T]`（看跌为 `min(Close[T..T+4]) < Open[T]`）；
+     - K 线箭头严格按范围结果渲染 8 色：
+       看涨 `BUY`：`▲ green`（1~3天命中）、`▲ amber`（4~5天补中）、`▲ grey`（1~5天未中/猜错）、`▲ blue`（最后 `<5` 根待结算）；
+       看跌 `SELL`：`▼ red`（1~3天命中）、`▼ violet`（4~5天补中）、`▼ grey`（1~5天未中/猜错）、`▼ pink`（待结算）。
+3. **所在板块景气分析 + 同板块相邻/相近股票联动分析（`sector_analysis` & `peer_analysis`）**：
+   - 直接基于 SQLite `bars` 实盘日线（严格 `<= 截止日`，零未来函数）计算目标个股相对板块 ETF、宽基指数及海外锚的 1d/5d/20d/60d 超额收益、量能 Z20、RSI14、60 日相关系数及历史买点同向联动率；
+   - 计算同板块全部相邻/可比个股的近期涨跌、5 日领涨/补涨差（`peer_5d - stock_5d`）、相关性与同向胜率。
+4. **V6.2 14 自然日陈旧上限与 Fail-Closed 盲区治理**：
    - 全部跨资产、宽基、同业序列强制 `MAX_STALENESS_DAYS = 14` 自然日保鲜上限；
    - 预热完成后若单个辅助因子超期缺失（有效因子 `>= 4/5`），按剩余有效权重重归一化并标注 `degraded_factors`；
    - 若目标个股停更 `> 14` 天或有效因子 `< 4/5`，立即触发 `BLIND` 闭锁（`buy_flag = 0`、`sell_flag = 0`、仓位上限 `0%`）。
@@ -306,6 +310,104 @@ UNIFIED_FACTOR_SPECS: tuple[dict[str, Any], ...] = (
     },
 )
 
+SECTOR_AND_PEER_SPECS: dict[str, dict[str, Any]] = {
+    "minimax": {
+        "sector_name": "港股 AI 大模型与云原生应用",
+        "sub_industry": "多模态通用大模型 · B2C/B2B 原生 AI 应用",
+        "chain_position": "基础模型研发与全球化 AI 应用变现层（商业化层）",
+        "core_drivers": (
+            "全球 AI 推理 Token 消耗与海外订阅 ARR 商业化增速",
+            "港股恒生科技流动性与外资风险偏好 (3033.HK)",
+            "美股纳指 AI 软件与算力估值映射 (QQQ)",
+        ),
+        "peers": (
+            {"symbol": "2513.HK", "name": "智谱华章", "relation": "港股大模型双雄（直接同业）", "sub_tag": "GLM 基座模型 + 政企/API", "path": None},
+            {"symbol": "3033.HK", "name": "恒生科技ETF", "relation": "港股科技核心指数载体", "sub_tag": "港股互联网与 AI 应用龙头篮子", "path": None},
+            {"symbol": "3086.HK", "name": "博时纳指100 ETF", "relation": "港股交易美股 AI 科技锚", "sub_tag": "映射海外大模型与算力链估值", "path": None},
+        ),
+    },
+    "changjiang": {
+        "sector_name": "A 股大型水电与高股息红利公用事业",
+        "sub_industry": "清洁能源水力发电 · 梯级水库联调",
+        "chain_position": "长江干流六座巨型梯级水电站运营龙头（现金流红利锚）",
+        "core_drivers": (
+            "长端无风险利率下行与股息率利差定价 (10Y国债 / TLT)",
+            "乌东德-白鹤滩-溪洛渡-向家坝-三峡-葛洲坝六库来水与蓄能",
+            "险资与长线宽基红利低波防御配置资金流 (510880.SS)",
+        ),
+        "peers": (
+            {"symbol": "600025.SS", "name": "华能水电", "relation": "澜沧江流域水电龙头（直接同业）", "sub_tag": "大型水电 + 藏东南清洁能源", "path": None},
+            {"symbol": "600886.SS", "name": "国投电力", "relation": "雅砻江水电核心运营方（直接同业）", "sub_tag": "水火风光协同高股息电力", "path": None},
+            {"symbol": "510880.SS", "name": "红利ETF", "relation": "A 股高股息红利核心基准", "sub_tag": "高分红低波动防御资产锚", "path": None},
+        ),
+    },
+    "xiangnong": {
+        "sector_name": "A 股 AI 存储芯片与企业级半导体产业链",
+        "sub_industry": "HBM/企业级存储授权分销 + 海普存储自研模组",
+        "chain_position": "AI 服务器存储渠道分销枢纽 + 国产企业级 SSD/DRAM 模组（中下游应用层）",
+        "core_drivers": (
+            "全球 HBM / 企业级 DDR5 合约价周期与美光映射 (MU)",
+            "国内智算中心服务器采购与海普国产企业级存储放量",
+            "A 股半导体板块景气情绪与存储库存周转周期 (512480.SS)",
+        ),
+        "peers": (
+            {"symbol": "688825.SS", "name": "长鑫科技", "relation": "上游国产 DRAM 晶圆制造龙头", "sub_tag": "DDR5/LPDDR5 本土存储原厂", "path": "/changxin"},
+            {"symbol": "688008.SS", "name": "澜起科技", "relation": "服务器内存接口芯片龙头", "sub_tag": "DDR5 RCD/MRCD 全球核心供应商", "path": None},
+            {"symbol": "688525.SS", "name": "佰维存储", "relation": "嵌入式与企业级存储封测模组", "sub_tag": "存储模组 + 先进封测一体化", "path": None},
+            {"symbol": "001309.SZ", "name": "德明利", "relation": "存储主控芯片与固态存储模组", "sub_tag": "NAND 主控自研 + 企业级存储", "path": None},
+            {"symbol": "688041.SS", "name": "海光信息", "relation": "AI 服务器国产 CPU+DCU 算力配套", "sub_tag": "智算服务器存算一体同频锚", "path": "/haiguang"},
+        ),
+    },
+    "haiguang": {
+        "sector_name": "A 股国产高端算力芯片与信创服务器半导体",
+        "sub_industry": "x86 架构国产服务器 CPU + 类 CUDA 通用 DCU 加速卡",
+        "chain_position": "国产智算中心与金融电信信创核心算力底座（上游芯片设计层）",
+        "core_drivers": (
+            "国内运营商/金融/互联网智算中心国产 AI 芯片招标份额",
+            "DCU 深算系列迭代与生态兼容性驱动的毛利扩张",
+            "全球 AI 算力芯片景气度 (SOXX) 与科创半导体资金共振 (512480.SS)",
+        ),
+        "peers": (
+            {"symbol": "688256.SS", "name": "寒武纪", "relation": "国产云端 AI 训练/推理芯片（直接同业）", "sub_tag": "思元系列云端智能加速卡", "path": None},
+            {"symbol": "603019.SS", "name": "中科曙光", "relation": "核心股东与智算液冷服务器龙头", "sub_tag": "海光服务器整机与算力中心下游", "path": None},
+            {"symbol": "688008.SS", "name": "澜起科技", "relation": "服务器高速互连与内存接口芯片", "sub_tag": "PCIe Retimer / CXL / DDR5 算力配套", "path": None},
+            {"symbol": "688825.SS", "name": "长鑫科技", "relation": "国产服务器 DRAM 存储芯片核心同业", "sub_tag": "算力 + 存力国产化双核心", "path": "/changxin"},
+            {"symbol": "300475.SZ", "name": "香农芯创", "relation": "AI 服务器高端存储分销与模组配套", "sub_tag": "智算服务器供应链下游联动", "path": "/xiangnong"},
+        ),
+    },
+    "changxin": {
+        "sector_name": "A 股科创板国产 DRAM 存储晶圆制造与半导体核心资产",
+        "sub_industry": "通用型/服务器 DRAM 晶圆研发制造 (IDM)",
+        "chain_position": "中国大陆规模化量产通用 DRAM 晶圆原厂（产业链最上游核心制造层）",
+        "core_drivers": (
+            "全球 DRAM 供需格局、HBM 挤占通用产能与美光价格周期 (MU)",
+            "DDR5/LPDDR5X 良率爬坡、先进制程扩产与国产服务器导入率",
+            "下游模组/接口芯片协同景气度及次新科创龙头流动性溢价",
+        ),
+        "peers": (
+            {"symbol": "300475.SZ", "name": "香农芯创", "relation": "下游企业级存储分销与海普模组", "sub_tag": "AI 服务器存储渠道与国产模组联动", "path": "/xiangnong"},
+            {"symbol": "688008.SS", "name": "澜起科技", "relation": "DDR5 内存接口与模组配套芯片龙头", "sub_tag": "服务器内存世代升级直接共振", "path": None},
+            {"symbol": "688525.SS", "name": "佰维存储", "relation": "下游存储模组与先进晶圆级封测", "sub_tag": "国产 DRAM 颗粒封测与终端应用", "path": None},
+            {"symbol": "001309.SZ", "name": "德明利", "relation": "下游存储控制芯片与模组厂商", "sub_tag": "本土存储周期价格弹性同业", "path": None},
+            {"symbol": "688041.SS", "name": "海光信息", "relation": "国产服务器算力 CPU/DCU 核心龙头", "sub_tag": "国产智算服务器存算一体景气锚", "path": "/haiguang"},
+        ),
+    },
+    "jushi": {
+        "sector_name": "A 股玻纤新材料与 AI 高频高速电子布产业链",
+        "sub_industry": "粗纱/细纱电子纱 · Low-Dk 低介电电子布",
+        "chain_position": "全球玻璃纤维成本与产能龙头 + AI 服务器 CCL 电子布上游核心材料",
+        "core_drivers": (
+            "玻纤粗纱/电子纱行业冷修供需拐点与提价复价落地节奏",
+            "风电叶片、新能源汽车轻量化与热塑短切顺周期需求修复",
+            "AI 高速覆铜板 (CCL/PCB) 对电子级细纱与 Low-Dk 玻纤布的结构性拉动",
+        ),
+        "peers": (
+            {"symbol": "002080.SZ", "name": "中材科技", "relation": "泰山玻纤母公司 + Low-Dk 电子布龙头（直接同业）", "sub_tag": "全球第二大玻纤 + 风电叶片 + 特种电子布", "path": None},
+            {"symbol": "301526.SZ", "name": "国际复材", "relation": "全球前四玻纤及细纱电子布同业（直接同业）", "sub_tag": "风电高模玻纤 + 电子级细纱弹性标的", "path": None},
+        ),
+    },
+}
+
 
 def resolve_any_stock_slug(key: str | None) -> str | None:
     if not key:
@@ -315,8 +417,9 @@ def resolve_any_stock_slug(key: str | None) -> str | None:
 
 def required_symbols_for_stock(slug: str) -> tuple[str, ...]:
     cfg = STOCK_REGISTRY[slug]
+    extra_peers = tuple(p["symbol"] for p in (SECTOR_AND_PEER_SPECS.get(slug, {}).get("peers") or ()))
     seen: dict[str, None] = {}
-    for s in (*cfg["local_symbols"], *cfg["macro_symbols"], *NATIONAL_TEAM_ETFS, *US_CORE_MACRO_SYMBOLS):
+    for s in (*cfg["local_symbols"], *cfg["macro_symbols"], *NATIONAL_TEAM_ETFS, *US_CORE_MACRO_SYMBOLS, *extra_peers):
         seen[s] = None
     return tuple(seen.keys())
 
@@ -491,6 +594,316 @@ def _norm_ssec_vol(vol: float | int | None) -> float | None:
     if not math.isfinite(v) or v <= 0.0:
         return None
     return v / 10000.0 if v > 50_000_000.0 else v
+
+
+def _series_snapshot_at_cutoff(
+    rows: list[dict[str, Any]],
+    cutoff_iso: str,
+    target_ret_map: dict[str, float],
+    *,
+    is_target: bool = False,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    s_rows = [r for r in rows if r["date"] <= cutoff_iso and float(r["close"]) > 0]
+    if not s_rows:
+        return None, []
+    m = len(s_rows)
+    c_arr = [float(r["close"]) for r in s_rows]
+    v_arr = [math.log(float(r["volume"])) if float(r["volume"]) > 0 else float("nan") for r in s_rows]
+    c_last = c_arr[-1]
+    d_last = s_rows[-1]["date"]
+    r1 = round((c_last / c_arr[-2] - 1.0) * 100.0, 2) if m >= 2 else None
+    r5 = round((c_last / c_arr[-6] - 1.0) * 100.0, 2) if m >= 6 else None
+    r20 = round((c_last / c_arr[-21] - 1.0) * 100.0, 2) if m >= 21 else None
+    r60 = round((c_last / c_arr[-61] - 1.0) * 100.0, 2) if m >= 61 else None
+    rsi_arr = _calc_rsi_wilder(c_arr, 7 if m < 40 else 14)
+    rsi_val = round(rsi_arr[-1], 1) if math.isfinite(rsi_arr[-1]) else None
+    vz_arr = _roll_z_list(v_arr, 20 if m >= 25 else 12, 8 if m >= 25 else 5)
+    vz_val = round(vz_arr[-1], 2) if math.isfinite(vz_arr[-1]) else None
+
+    corr60: float | None = 1.0 if is_target else None
+    if not is_target and m >= 10 and target_ret_map:
+        xs: list[float] = []
+        ys: list[float] = []
+        start_k = max(1, m - 75)
+        for k in range(start_k, m):
+            dk = s_rows[k]["date"]
+            tr = target_ret_map.get(dk)
+            if tr is not None and c_arr[k - 1] > 0:
+                xs.append(tr)
+                ys.append(math.log(c_arr[k] / c_arr[k - 1]))
+        if len(xs) > 60:
+            xs = xs[-60:]
+            ys = ys[-60:]
+        if len(xs) >= 12:
+            sx = _std_pop(xs)
+            sy = _std_pop(ys)
+            if sx > 1e-9 and sy > 1e-9:
+                mx = _mean(xs)
+                my = _mean(ys)
+                cov = sum((xs[idx] - mx) * (ys[idx] - my) for idx in range(len(xs))) / len(xs)
+                corr60 = round(max(-1.0, min(1.0, cov / (sx * sy))), 2)
+
+    snap = {
+        "date": d_last,
+        "close": round(c_last, 2),
+        "ret_1d_pct": r1,
+        "ret_5d_pct": r5,
+        "ret_20d_pct": r20,
+        "ret_60d_pct": r60,
+        "rsi14": rsi_val,
+        "vol_z20": vz_val,
+        "corr_60d": corr60,
+    }
+    return snap, s_rows
+
+
+def _series_up_1_5_on_date(s_rows: list[dict[str, Any]], s_dates: list[str], sig_date: str) -> bool | None:
+    if not s_rows:
+        return None
+    idx = bisect_left(s_dates, sig_date)
+    if idx >= len(s_rows):
+        return None
+    d_ord = date.fromisoformat(sig_date).toordinal()
+    if int(s_rows[idx]["ord"]) - d_ord > 5:
+        return None
+    if idx + HORIZON - 1 >= len(s_rows):
+        return None
+    b0 = float(s_rows[idx]["open"]) if float(s_rows[idx]["open"]) > 0 else float(s_rows[idx]["close"])
+    if b0 <= 0:
+        return None
+    max_c = max(float(s_rows[idx + off]["close"]) for off in range(HORIZON))
+    return max_c > b0
+
+
+def _compute_sector_and_peer_analysis(
+    slug: str,
+    cfg: dict[str, Any],
+    rows_by_sym: dict[str, list[dict[str, Any]]],
+    closed_rows: list[dict[str, Any]],
+    *,
+    dates: list[str],
+    warmup: int,
+    holdout_from: str,
+    hf_buy_flags: list[int],
+    hit_1_5_col: list[int | None],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    spec = SECTOR_AND_PEER_SPECS.get(slug) or {}
+    cutoff_iso = closed_rows[-1]["date"]
+    tgt_ret_map: dict[str, float] = {}
+    for k in range(1, len(closed_rows)):
+        c0 = float(closed_rows[k - 1]["close"])
+        c1 = float(closed_rows[k]["close"])
+        if c0 > 0 and c1 > 0:
+            tgt_ret_map[closed_rows[k]["date"]] = math.log(c1 / c0)
+
+    tgt_snap, _ = _series_snapshot_at_cutoff(closed_rows, cutoff_iso, tgt_ret_map, is_target=True)
+    sec_snap, sec_rows = _series_snapshot_at_cutoff(rows_by_sym.get(cfg["bench_symbol"]) or [], cutoff_iso, tgt_ret_map)
+    brd_snap, _ = _series_snapshot_at_cutoff(rows_by_sym.get(cfg["broad_symbol"]) or [], cutoff_iso, tgt_ret_map)
+    glb_snap, _ = _series_snapshot_at_cutoff(rows_by_sym.get(cfg["us_lead_symbol"]) or [], cutoff_iso, tgt_ret_map)
+
+    assert tgt_snap is not None
+    tgt_r5 = tgt_snap["ret_5d_pct"]
+    tgt_r20 = tgt_snap["ret_20d_pct"]
+    sec_r5 = sec_snap["ret_5d_pct"] if sec_snap else None
+    sec_r20 = sec_snap["ret_20d_pct"] if sec_snap else None
+    brd_r20 = brd_snap["ret_20d_pct"] if brd_snap else None
+
+    alpha_sec_5 = round(tgt_r5 - sec_r5, 2) if (tgt_r5 is not None and sec_r5 is not None) else None
+    alpha_sec_20 = round(tgt_r20 - sec_r20, 2) if (tgt_r20 is not None and sec_r20 is not None) else None
+    alpha_brd_20 = round(tgt_r20 - brd_r20, 2) if (tgt_r20 is not None and brd_r20 is not None) else None
+    sec_vs_brd_20 = round(sec_r20 - brd_r20, 2) if (sec_r20 is not None and brd_r20 is not None) else None
+
+    if sec_r20 is not None and sec_r5 is not None:
+        if sec_r20 >= 3.0 and sec_r5 >= 0.0:
+            sector_regime, regime_tone = "板块主升景气", "bull"
+        elif sec_r20 >= 0.0 and sec_r5 < 0.0:
+            sector_regime, regime_tone = "上升趋势回踩", "neutral"
+        elif sec_r20 < 0.0 and sec_r5 >= 0.5:
+            sector_regime, regime_tone = "超跌企稳修复", "bull"
+        elif sec_r20 <= -4.0:
+            sector_regime, regime_tone = "板块缩量承压", "bear"
+        else:
+            sector_regime, regime_tone = "区间震荡轮动", "neutral"
+    else:
+        sector_regime, regime_tone = "样本预热中", "neutral"
+
+    if alpha_sec_20 is not None and alpha_sec_5 is not None:
+        if alpha_sec_20 >= 3.0 and alpha_sec_5 >= 0.0:
+            rel_pos = "板块领涨龙头"
+        elif alpha_sec_20 >= 2.0 and alpha_sec_5 < -1.0:
+            rel_pos = "强势股短线回档"
+        elif alpha_sec_20 <= -3.0 and alpha_sec_5 >= 0.8:
+            rel_pos = "低位滞涨补涨"
+        elif alpha_sec_20 <= -3.0:
+            rel_pos = "弱于板块待企稳"
+        else:
+            rel_pos = "与板块同步联动"
+    else:
+        rel_pos = "板块联动跟踪"
+
+    oos_buy_idxs = [
+        i
+        for i in range(warmup, len(dates))
+        if dates[i] >= holdout_from and hf_buy_flags[i] == 1 and hit_1_5_col[i] is not None
+    ]
+    sec_dates = [r["date"] for r in sec_rows]
+    comove_eval = 0
+    sec_up_cnt = 0
+    hit_when_sec_up = 0
+    sec_dn_cnt = 0
+    hit_when_sec_dn = 0
+    for i in oos_buy_idxs:
+        su = _series_up_1_5_on_date(sec_rows, sec_dates, dates[i])
+        if su is None:
+            continue
+        comove_eval += 1
+        sh = int(hit_1_5_col[i] == 1)
+        if su:
+            sec_up_cnt += 1
+            hit_when_sec_up += sh
+        else:
+            sec_dn_cnt += 1
+            hit_when_sec_dn += sh
+
+    benchmarks: list[dict[str, Any]] = [
+        {
+            "role": "本股",
+            "symbol": cfg["symbol"],
+            "name": cfg["short_name"],
+            **tgt_snap,
+        }
+    ]
+    if sec_snap is not None:
+        benchmarks.append({"role": "板块ETF", "symbol": cfg["bench_symbol"], "name": cfg["bench_name"], **sec_snap})
+    if brd_snap is not None:
+        benchmarks.append({"role": "宽基指数", "symbol": cfg["broad_symbol"], "name": cfg["broad_name"], **brd_snap})
+    if glb_snap is not None:
+        benchmarks.append({"role": "海外映射", "symbol": cfg["us_lead_symbol"], "name": cfg["us_lead_label"], **glb_snap})
+
+    corr_sec_txt = f"，60日板块相关系数 {sec_snap['corr_60d']:.2f}" if (sec_snap and sec_snap["corr_60d"] is not None) else ""
+    a5_txt = f"{alpha_sec_5:+.2f}%" if alpha_sec_5 is not None else "—"
+    a20_txt = f"{alpha_sec_20:+.2f}%" if alpha_sec_20 is not None else "—"
+    sec_takeaway = (
+        f"{cfg['bench_name']} 当前处于「{sector_regime}」，{cfg['short_name']} 属「{rel_pos}」"
+        f"（近 5 日较板块超额 {a5_txt}，近 20 日超额 {a20_txt}{corr_sec_txt}）。"
+    )
+
+    sector_analysis = {
+        "as_of": cutoff_iso,
+        "sector_name": spec.get("sector_name", cfg["bench_name"]),
+        "sub_industry": spec.get("sub_industry", ""),
+        "chain_position": spec.get("chain_position", ""),
+        "core_drivers": list(spec.get("core_drivers") or ()),
+        "bench_symbol": cfg["bench_symbol"],
+        "bench_name": cfg["bench_name"],
+        "broad_symbol": cfg["broad_symbol"],
+        "broad_name": cfg["broad_name"],
+        "global_symbol": cfg["us_lead_symbol"],
+        "global_name": cfg["us_lead_label"],
+        "sector_regime": sector_regime,
+        "regime_tone": regime_tone,
+        "relative_position": rel_pos,
+        "alpha_vs_sector_5d_pct": alpha_sec_5,
+        "alpha_vs_sector_20d_pct": alpha_sec_20,
+        "alpha_vs_broad_20d_pct": alpha_brd_20,
+        "sector_vs_broad_20d_pct": sec_vs_brd_20,
+        "corr_with_sector_60d": sec_snap["corr_60d"] if sec_snap else None,
+        "signal_comove": {
+            "buy_signals_evaluated": comove_eval,
+            "sector_up_1_5_rate": round(sec_up_cnt / comove_eval, 4) if comove_eval else None,
+            "stock_hit_1_5_when_sector_up": round(hit_when_sec_up / sec_up_cnt, 4) if sec_up_cnt else None,
+            "stock_hit_1_5_when_sector_down": round(hit_when_sec_dn / sec_dn_cnt, 4) if sec_dn_cnt else None,
+        },
+        "benchmarks": benchmarks,
+        "takeaway": sec_takeaway,
+    }
+
+    peer_items: list[dict[str, Any]] = []
+    for p_meta in (spec.get("peers") or ()):
+        psym = p_meta["symbol"]
+        psnap, prows = _series_snapshot_at_cutoff(rows_by_sym.get(psym) or [], cutoff_iso, tgt_ret_map)
+        if psnap is None:
+            continue
+        pr5 = psnap["ret_5d_pct"]
+        pr20 = psnap["ret_20d_pct"]
+        sp5 = round(pr5 - tgt_r5, 2) if (pr5 is not None and tgt_r5 is not None) else None
+        sp20 = round(pr20 - tgt_r20, 2) if (pr20 is not None and tgt_r20 is not None) else None
+        pdates = [r["date"] for r in prows]
+        p_eval = 0
+        p_co_up = 0
+        for i in oos_buy_idxs:
+            pu = _series_up_1_5_on_date(prows, pdates, dates[i])
+            if pu is not None:
+                p_eval += 1
+                if pu and hit_1_5_col[i] == 1:
+                    p_co_up += 1
+        if sp5 is not None and sp5 >= 1.5:
+            p_status = "同业先行领涨"
+        elif sp5 is not None and sp5 <= -1.5:
+            p_status = "相对本股滞后"
+        else:
+            p_status = "同频同步震荡"
+        peer_items.append(
+            {
+                "symbol": psym,
+                "name": p_meta["name"],
+                "relation": p_meta["relation"],
+                "sub_tag": p_meta["sub_tag"],
+                "path": p_meta.get("path"),
+                **psnap,
+                "spread_5d_pct": sp5,
+                "spread_20d_pct": sp20,
+                "signal_co_hit_1_5_rate": round(p_co_up / p_eval, 4) if p_eval else None,
+                "status": p_status,
+            }
+        )
+
+    p_r1s = [p["ret_1d_pct"] for p in peer_items if p["ret_1d_pct"] is not None]
+    p_r5s = [p["ret_5d_pct"] for p in peer_items if p["ret_5d_pct"] is not None]
+    p_r20s = [p["ret_20d_pct"] for p in peer_items if p["ret_20d_pct"] is not None]
+    p_corrs = [p["corr_60d"] for p in peer_items if p["corr_60d"] is not None]
+
+    p_avg1 = round(_mean(p_r1s), 2) if p_r1s else None
+    p_avg5 = round(_mean(p_r5s), 2) if p_r5s else None
+    p_avg20 = round(_mean(p_r20s), 2) if p_r20s else None
+    p_avg_corr = round(_mean(p_corrs), 2) if p_corrs else None
+    lead_lag_5 = round(p_avg5 - tgt_r5, 2) if (p_avg5 is not None and tgt_r5 is not None) else None
+
+    rank5_txt = None
+    if tgt_r5 is not None and p_r5s:
+        higher5 = sum(1 for x in p_r5s if x > tgt_r5)
+        rank5_txt = f"{higher5 + 1}/{len(p_r5s) + 1}"
+    rank20_txt = None
+    if tgt_r20 is not None and p_r20s:
+        higher20 = sum(1 for x in p_r20s if x > tgt_r20)
+        rank20_txt = f"{higher20 + 1}/{len(p_r20s) + 1}"
+
+    if lead_lag_5 is not None:
+        if lead_lag_5 >= 1.5:
+            peer_note = f"相邻同业近 5 日均值 ({p_avg5:+.2f}%) 领先 {cfg['short_name']} {lead_lag_5:+.2f}%，存在板块补涨收敛支撑。"
+        elif lead_lag_5 <= -1.5:
+            peer_note = f"{cfg['short_name']} 近 5 日跑赢相邻同业均值 {-lead_lag_5:.2f}%（板块强度排名 {rank5_txt or '前列'}），短线不宜追高开跳空。"
+        else:
+            peer_note = f"{cfg['short_name']} 与 {len(peer_items)} 只相邻股票近 5 日走势基本同步（均值差 {lead_lag_5:+.2f}%，排名 {rank5_txt or '中位'}）。"
+    else:
+        peer_note = f"已纳入 {len(peer_items)} 只同板块上下游及直接竞争可比股票联动监控。"
+
+    peer_analysis = {
+        "as_of": cutoff_iso,
+        "peers": peer_items,
+        "summary": {
+            "peer_count": len(peer_items),
+            "peer_avg_1d_pct": p_avg1,
+            "peer_avg_5d_pct": p_avg5,
+            "peer_avg_20d_pct": p_avg20,
+            "lead_lag_5d_pct": lead_lag_5,
+            "avg_corr_60d": p_avg_corr,
+            "target_rank_5d": rank5_txt,
+            "target_rank_20d": rank20_txt,
+            "takeaway": peer_note,
+        },
+    }
+    return sector_analysis, peer_analysis
 
 
 def _closed_rows_from_series(series: Series | None) -> list[dict[str, Any]]:
@@ -1174,6 +1587,12 @@ def compute_stock_signals_from_rows(
     close5_col = [None] * n
     hit3_col: list[int | None] = [None] * n
     outcome_col: list[int | None] = [None] * n
+    hit_1_3_col: list[int | None] = [None] * n
+    hit_3_5_col: list[int | None] = [None] * n
+    hit_1_5_col: list[int | None] = [None] * n
+    sell_hit_1_3_col: list[int | None] = [None] * n
+    sell_hit_3_5_col: list[int | None] = [None] * n
+    sell_hit_1_5_col: list[int | None] = [None] * n
     target_col: list[str | None] = [None] * n
     peak_col = [None] * n
     peak_at_col: list[str | None] = [None] * n
@@ -1199,6 +1618,12 @@ def compute_stock_signals_from_rows(
             close5_col[i] = round(c5, 2)
             hit3_col[i] = 1 if c3 > b0 else 0
             outcome_col[i] = 1 if c5 > b0 else 0
+            hit_1_3_col[i] = 1 if max(win_c[0], win_c[1], win_c[2]) > b0 else 0
+            hit_3_5_col[i] = 1 if max(win_c[2], win_c[3], win_c[4]) > b0 else 0
+            hit_1_5_col[i] = 1 if max(win_c) > b0 else 0
+            sell_hit_1_3_col[i] = 1 if min(win_c[0], win_c[1], win_c[2]) < b0 else 0
+            sell_hit_3_5_col[i] = 1 if min(win_c[2], win_c[3], win_c[4]) < b0 else 0
+            sell_hit_1_5_col[i] = 1 if min(win_c) < b0 else 0
             target_col[i] = dates[i + HORIZON - 1]
             peak_col[i] = round(win_c[best_off], 2)
             peak_at_col[i] = dates[i + best_off]
@@ -1584,6 +2009,75 @@ def compute_stock_signals_from_rows(
     rule_sell_all = _window_summary("1900-01-01", rule_sell_flags, sell=True)
     rule_sell_hold = _window_summary(holdout_from, rule_sell_flags, sell=True)
 
+    def _tally_range_pairs(pairs: list[tuple[int, bool]]) -> dict[str, Any]:
+        m_p = len(pairs)
+        if m_p == 0:
+            return {
+                "signals": 0,
+                "hits_1_3": 0,
+                "hits_3_5": 0,
+                "hits_1_5": 0,
+                "late_4_5": 0,
+                "misses": 0,
+                "rate_1_3": None,
+                "rate_3_5": None,
+                "rate_1_5": None,
+                "miss_rate": None,
+            }
+        c13 = sum(1 for idx, is_s in pairs if (sell_hit_1_3_col[idx] if is_s else hit_1_3_col[idx]) == 1)
+        c35 = sum(1 for idx, is_s in pairs if (sell_hit_3_5_col[idx] if is_s else hit_3_5_col[idx]) == 1)
+        c15 = sum(1 for idx, is_s in pairs if (sell_hit_1_5_col[idx] if is_s else hit_1_5_col[idx]) == 1)
+        miss_c = m_p - c15
+        return {
+            "signals": m_p,
+            "hits_1_3": c13,
+            "hits_3_5": c35,
+            "hits_1_5": c15,
+            "late_4_5": c15 - c13,
+            "misses": miss_c,
+            "rate_1_3": round(c13 / m_p, 4),
+            "rate_3_5": round(c35 / m_p, 4),
+            "rate_1_5": round(c15 / m_p, 4),
+            "miss_rate": round(miss_c / m_p, 4),
+        }
+
+    def _range_mode_summary(low_iso: str, buy_arr: list[int], sell_arr: list[int]) -> dict[str, Any]:
+        usable_r = [i for i in range(warmup, n) if dates[i] >= low_iso and hit_1_5_col[i] is not None]
+        b_pairs = [(i, False) for i in usable_r if buy_arr[i] == 1]
+        s_pairs = [(i, True) for i in usable_r if sell_arr[i] == 1]
+        return {
+            "sessions": len(usable_r),
+            "total": _tally_range_pairs(b_pairs + s_pairs),
+            "buy": _tally_range_pairs(b_pairs),
+            "sell": _tally_range_pairs(s_pairs),
+        }
+
+    range_summary = {
+        "holdout_from": holdout_from,
+        "holdout": {
+            "high": _range_mode_summary(holdout_from, hf_buy_flags, hf_sell_flags),
+            "low": _range_mode_summary(holdout_from, lf_buy_flags, lf_sell_flags),
+            "rules": _range_mode_summary(holdout_from, rule_buy_flags, rule_sell_flags),
+        },
+        "all": {
+            "high": _range_mode_summary("1900-01-01", hf_buy_flags, hf_sell_flags),
+            "low": _range_mode_summary("1900-01-01", lf_buy_flags, lf_sell_flags),
+            "rules": _range_mode_summary("1900-01-01", rule_buy_flags, rule_sell_flags),
+        },
+    }
+
+    sector_analysis, peer_analysis = _compute_sector_and_peer_analysis(
+        slug,
+        cfg,
+        rows_by_sym,
+        closed_rows,
+        dates=dates,
+        warmup=warmup,
+        holdout_from=holdout_from,
+        hf_buy_flags=hf_buy_flags,
+        hit_1_5_col=hit_1_5_col,
+    )
+
     sig_last = sig20[last_i] if (math.isfinite(sig20[last_i]) and sig20[last_i] > 0) else 0.022
     ann_vol = sig_last * math.sqrt(252.0)
     tgt_vol = float(cfg["target_portfolio_vol"])
@@ -1780,6 +2274,12 @@ def compute_stock_signals_from_rows(
         "close5": close5_col,
         "hit3": hit3_col,
         "outcome": outcome_col,
+        "hit_1_3": hit_1_3_col,
+        "hit_3_5": hit_3_5_col,
+        "hit_1_5": hit_1_5_col,
+        "sell_hit_1_3": sell_hit_1_3_col,
+        "sell_hit_3_5": sell_hit_3_5_col,
+        "sell_hit_1_5": sell_hit_1_5_col,
         "target": target_col,
         "peak": peak_col,
         "peak_at": peak_at_col,
@@ -1816,6 +2316,9 @@ def compute_stock_signals_from_rows(
             "rule_holdout": rule_sell_hold,
             "holdout_from": holdout_from,
         },
+        "range_summary": range_summary,
+        "sector_analysis": sector_analysis,
+        "peer_analysis": peer_analysis,
         "bands": bands,
         "reference": _bench_ref_stats(hf_buy_flags),
         "reference_rule": _bench_ref_stats(rule_buy_flags),

@@ -275,6 +275,104 @@ export const UNIFIED_FACTOR_SPECS = [
   },
 ];
 
+export const SECTOR_AND_PEER_SPECS = {
+  minimax: {
+    sector_name: "港股 AI 大模型与云原生应用",
+    sub_industry: "多模态通用大模型 · B2C/B2B 原生 AI 应用",
+    chain_position: "基础模型研发与全球化 AI 应用变现层（商业化层）",
+    core_drivers: [
+      "全球 AI 推理 Token 消耗与海外订阅 ARR 商业化增速",
+      "港股恒生科技流动性与外资风险偏好 (3033.HK)",
+      "美股纳指 AI 软件与算力估值映射 (QQQ)",
+    ],
+    peers: [
+      { symbol: "2513.HK", name: "智谱华章", relation: "港股大模型双雄（直接同业）", sub_tag: "GLM 基座模型 + 政企/API", path: null },
+      { symbol: "3033.HK", name: "恒生科技ETF", relation: "港股科技核心指数载体", sub_tag: "港股互联网与 AI 应用龙头篮子", path: null },
+      { symbol: "3086.HK", name: "博时纳指100 ETF", relation: "港股交易美股 AI 科技锚", sub_tag: "映射海外大模型与算力链估值", path: null },
+    ],
+  },
+  changjiang: {
+    sector_name: "A 股大型水电与高股息红利公用事业",
+    sub_industry: "清洁能源水力发电 · 梯级水库联调",
+    chain_position: "长江干流六座巨型梯级水电站运营龙头（现金流红利锚）",
+    core_drivers: [
+      "长端无风险利率下行与股息率利差定价 (10Y国债 / TLT)",
+      "乌东德-白鹤滩-溪洛渡-向家坝-三峡-葛洲坝六库来水与蓄能",
+      "险资与长线宽基红利低波防御配置资金流 (510880.SS)",
+    ],
+    peers: [
+      { symbol: "600025.SS", name: "华能水电", relation: "澜沧江流域水电龙头（直接同业）", sub_tag: "大型水电 + 藏东南清洁能源", path: null },
+      { symbol: "600886.SS", name: "国投电力", relation: "雅砻江水电核心运营方（直接同业）", sub_tag: "水火风光协同高股息电力", path: null },
+      { symbol: "510880.SS", name: "红利ETF", relation: "A 股高股息红利核心基准", sub_tag: "高分红低波动防御资产锚", path: null },
+    ],
+  },
+  xiangnong: {
+    sector_name: "A 股 AI 存储芯片与企业级半导体产业链",
+    sub_industry: "HBM/企业级存储授权分销 + 海普存储自研模组",
+    chain_position: "AI 服务器存储渠道分销枢纽 + 国产企业级 SSD/DRAM 模组（中下游应用层）",
+    core_drivers: [
+      "全球 HBM / 企业级 DDR5 合约价周期与美光映射 (MU)",
+      "国内智算中心服务器采购与海普国产企业级存储放量",
+      "A 股半导体板块景气情绪与存储库存周转周期 (512480.SS)",
+    ],
+    peers: [
+      { symbol: "688825.SS", name: "长鑫科技", relation: "上游国产 DRAM 晶圆制造龙头", sub_tag: "DDR5/LPDDR5 本土存储原厂", path: "/changxin" },
+      { symbol: "688008.SS", name: "澜起科技", relation: "服务器内存接口芯片龙头", sub_tag: "DDR5 RCD/MRCD 全球核心供应商", path: null },
+      { symbol: "688525.SS", name: "佰维存储", relation: "嵌入式与企业级存储封测模组", sub_tag: "存储模组 + 先进封测一体化", path: null },
+      { symbol: "001309.SZ", name: "德明利", relation: "存储主控芯片与固态存储模组", sub_tag: "NAND 主控自研 + 企业级存储", path: null },
+      { symbol: "688041.SS", name: "海光信息", relation: "AI 服务器国产 CPU+DCU 算力配套", sub_tag: "智算服务器存算一体同频锚", path: "/haiguang" },
+    ],
+  },
+  haiguang: {
+    sector_name: "A 股国产高端算力芯片与信创服务器半导体",
+    sub_industry: "x86 架构国产服务器 CPU + 类 CUDA 通用 DCU 加速卡",
+    chain_position: "国产智算中心与金融电信信创核心算力底座（上游芯片设计层）",
+    core_drivers: [
+      "国内运营商/金融/互联网智算中心国产 AI 芯片招标份额",
+      "DCU 深算系列迭代与生态兼容性驱动的毛利扩张",
+      "全球 AI 算力芯片景气度 (SOXX) 与科创半导体资金共振 (512480.SS)",
+    ],
+    peers: [
+      { symbol: "688256.SS", name: "寒武纪", relation: "国产云端 AI 训练/推理芯片（直接同业）", sub_tag: "思元系列云端智能加速卡", path: null },
+      { symbol: "603019.SS", name: "中科曙光", relation: "核心股东与智算液冷服务器龙头", sub_tag: "海光服务器整机与算力中心下游", path: null },
+      { symbol: "688008.SS", name: "澜起科技", relation: "服务器高速互连与内存接口芯片", sub_tag: "PCIe Retimer / CXL / DDR5 算力配套", path: null },
+      { symbol: "688825.SS", name: "长鑫科技", relation: "国产服务器 DRAM 存储芯片核心同业", sub_tag: "算力 + 存力国产化双核心", path: "/changxin" },
+      { symbol: "300475.SZ", name: "香农芯创", relation: "AI 服务器高端存储分销与模组配套", sub_tag: "智算服务器供应链下游联动", path: "/xiangnong" },
+    ],
+  },
+  changxin: {
+    sector_name: "A 股科创板国产 DRAM 存储晶圆制造与半导体核心资产",
+    sub_industry: "通用型/服务器 DRAM 晶圆研发制造 (IDM)",
+    chain_position: "中国大陆规模化量产通用 DRAM 晶圆原厂（产业链最上游核心制造层）",
+    core_drivers: [
+      "全球 DRAM 供需格局、HBM 挤占通用产能与美光价格周期 (MU)",
+      "DDR5/LPDDR5X 良率爬坡、先进制程扩产与国产服务器导入率",
+      "下游模组/接口芯片协同景气度及次新科创龙头流动性溢价",
+    ],
+    peers: [
+      { symbol: "300475.SZ", name: "香农芯创", relation: "下游企业级存储分销与海普模组", sub_tag: "AI 服务器存储渠道与国产模组联动", path: "/xiangnong" },
+      { symbol: "688008.SS", name: "澜起科技", relation: "DDR5 内存接口与模组配套芯片龙头", sub_tag: "服务器内存世代升级直接共振", path: null },
+      { symbol: "688525.SS", name: "佰维存储", relation: "下游存储模组与先进晶圆级封测", sub_tag: "国产 DRAM 颗粒封测与终端应用", path: null },
+      { symbol: "001309.SZ", name: "德明利", relation: "下游存储控制芯片与模组厂商", sub_tag: "本土存储周期价格弹性同业", path: null },
+      { symbol: "688041.SS", name: "海光信息", relation: "国产服务器算力 CPU/DCU 核心龙头", sub_tag: "国产智算服务器存算一体景气锚", path: "/haiguang" },
+    ],
+  },
+  jushi: {
+    sector_name: "A 股玻纤新材料与 AI 高频高速电子布产业链",
+    sub_industry: "粗纱/细纱电子纱 · Low-Dk 低介电电子布",
+    chain_position: "全球玻璃纤维成本与产能龙头 + AI 服务器 CCL 电子布上游核心材料",
+    core_drivers: [
+      "玻纤粗纱/电子纱行业冷修供需拐点与提价复价落地节奏",
+      "风电叶片、新能源汽车轻量化与热塑短切顺周期需求修复",
+      "AI 高速覆铜板 (CCL/PCB) 对电子级细纱与 Low-Dk 玻纤布的结构性拉动",
+    ],
+    peers: [
+      { symbol: "002080.SZ", name: "中材科技", relation: "泰山玻纤母公司 + Low-Dk 电子布龙头（直接同业）", sub_tag: "全球第二大玻纤 + 风电叶片 + 特种电子布", path: null },
+      { symbol: "301526.SZ", name: "国际复材", relation: "全球前四玻纤及细纱电子布同业（直接同业）", sub_tag: "风电高模玻纤 + 电子级细纱弹性标的", path: null },
+    ],
+  },
+};
+
 export function resolveAnyStockSlug(key) {
   if (!key) return null;
   return ALL_STOCK_ALIASES[String(key).trim().toLowerCase()] || null;
@@ -282,11 +380,13 @@ export function resolveAnyStockSlug(key) {
 
 export function requiredSymbolsForStock(slug) {
   const cfg = STOCK_REGISTRY[slug];
+  const extraPeers = (SECTOR_AND_PEER_SPECS[slug]?.peers || []).map((p) => p.symbol);
   const seen = new Set([
     ...cfg.local_symbols,
     ...cfg.macro_symbols,
     ...NATIONAL_TEAM_ETFS,
     ...US_CORE_MACRO_SYMBOLS,
+    ...extraPeers,
   ]);
   return [...seen];
 }
@@ -505,6 +605,320 @@ function normSsecVol(vol) {
   const v = Number(vol);
   if (!Number.isFinite(v) || v <= 0) return null;
   return v > 50_000_000 ? v / 10000 : v;
+}
+
+function seriesSnapshotAtCutoff(rows, cutoffIso, targetRetMap, rnd, isTarget = false) {
+  const sRows = (rows || []).filter((r) => r.date <= cutoffIso && Number(r.close) > 0);
+  if (!sRows.length) return [null, []];
+  const m = sRows.length;
+  const cArr = sRows.map((r) => Number(r.close));
+  const vArr = sRows.map((r) => (Number(r.volume) > 0 ? Math.log(Number(r.volume)) : NaN));
+  const cLast = cArr[m - 1];
+  const dLast = sRows[m - 1].date;
+  const r1 = m >= 2 ? rnd((cLast / cArr[m - 2] - 1) * 100, 2) : null;
+  const r5 = m >= 6 ? rnd((cLast / cArr[m - 6] - 1) * 100, 2) : null;
+  const r20 = m >= 21 ? rnd((cLast / cArr[m - 21] - 1) * 100, 2) : null;
+  const r60 = m >= 61 ? rnd((cLast / cArr[m - 61] - 1) * 100, 2) : null;
+  const rsiArr = calcRsiWilder(cArr, m < 40 ? 7 : 14);
+  const rsiVal = Number.isFinite(rsiArr[m - 1]) ? rnd(rsiArr[m - 1], 1) : null;
+  const vzArr = rollZList(vArr, m >= 25 ? 20 : 12, m >= 25 ? 8 : 5);
+  const vzVal = Number.isFinite(vzArr[m - 1]) ? rnd(vzArr[m - 1], 2) : null;
+
+  let corr60 = isTarget ? 1.0 : null;
+  if (!isTarget && m >= 10 && targetRetMap && targetRetMap.size) {
+    let xs = [];
+    let ys = [];
+    const startK = Math.max(1, m - 75);
+    for (let k = startK; k < m; k += 1) {
+      const dk = sRows[k].date;
+      const tr = targetRetMap.get(dk);
+      if (tr !== undefined && cArr[k - 1] > 0) {
+        xs.push(tr);
+        ys.push(Math.log(cArr[k] / cArr[k - 1]));
+      }
+    }
+    if (xs.length > 60) {
+      xs = xs.slice(xs.length - 60);
+      ys = ys.slice(ys.length - 60);
+    }
+    if (xs.length >= 12) {
+      const sx = stdPop(xs);
+      const sy = stdPop(ys);
+      if (sx > 1e-9 && sy > 1e-9) {
+        const mx = meanArr(xs);
+        const my = meanArr(ys);
+        let covSum = 0;
+        for (let idx = 0; idx < xs.length; idx += 1) {
+          covSum += (xs[idx] - mx) * (ys[idx] - my);
+        }
+        const cov = covSum / xs.length;
+        corr60 = rnd(Math.max(-1, Math.min(1, cov / (sx * sy))), 2);
+      }
+    }
+  }
+
+  return [
+    {
+      date: dLast,
+      close: rnd(cLast, 2),
+      ret_1d_pct: r1,
+      ret_5d_pct: r5,
+      ret_20d_pct: r20,
+      ret_60d_pct: r60,
+      rsi14: rsiVal,
+      vol_z20: vzVal,
+      corr_60d: corr60,
+    },
+    sRows,
+  ];
+}
+
+function seriesUp15OnDate(sRows, sDates, sigDate) {
+  if (!sRows.length) return null;
+  const idx = lowerBound(sDates, sigDate);
+  if (idx >= sRows.length) return null;
+  const dOrd = isoToOrdinal(sigDate);
+  if (Number(sRows[idx].ord) - dOrd > 5) return null;
+  if (idx + HORIZON - 1 >= sRows.length) return null;
+  const b0 = Number(sRows[idx].open) > 0 ? Number(sRows[idx].open) : Number(sRows[idx].close);
+  if (b0 <= 0) return null;
+  let maxC = Number(sRows[idx].close);
+  for (let off = 1; off < HORIZON; off += 1) {
+    const c = Number(sRows[idx + off].close);
+    if (c > maxC) maxC = c;
+  }
+  return maxC > b0;
+}
+
+function fmtSignedPctJs(v) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "—";
+  return `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+}
+
+function computeSectorAndPeerAnalysis({
+  slug,
+  cfg,
+  rowsBySym,
+  closedRows,
+  dates,
+  warmup,
+  holdoutFrom,
+  hfBuyFlags,
+  hit15Col,
+  rnd,
+}) {
+  const spec = SECTOR_AND_PEER_SPECS[slug] || {};
+  const cutoffIso = closedRows[closedRows.length - 1].date;
+  const tgtRetMap = new Map();
+  for (let k = 1; k < closedRows.length; k += 1) {
+    const c0 = Number(closedRows[k - 1].close);
+    const c1 = Number(closedRows[k].close);
+    if (c0 > 0 && c1 > 0) {
+      tgtRetMap.set(closedRows[k].date, Math.log(c1 / c0));
+    }
+  }
+
+  const [tgtSnap] = seriesSnapshotAtCutoff(closedRows, cutoffIso, tgtRetMap, rnd, true);
+  const [secSnap, secRows] = seriesSnapshotAtCutoff(rowsBySym[cfg.bench_symbol] || [], cutoffIso, tgtRetMap, rnd, false);
+  const [brdSnap] = seriesSnapshotAtCutoff(rowsBySym[cfg.broad_symbol] || [], cutoffIso, tgtRetMap, rnd, false);
+  const [glbSnap] = seriesSnapshotAtCutoff(rowsBySym[cfg.us_lead_symbol] || [], cutoffIso, tgtRetMap, rnd, false);
+
+  const tgtR5 = tgtSnap.ret_5d_pct;
+  const tgtR20 = tgtSnap.ret_20d_pct;
+  const secR5 = secSnap ? secSnap.ret_5d_pct : null;
+  const secR20 = secSnap ? secSnap.ret_20d_pct : null;
+  const brdR20 = brdSnap ? brdSnap.ret_20d_pct : null;
+
+  const alphaSec5 = tgtR5 !== null && secR5 !== null ? rnd(tgtR5 - secR5, 2) : null;
+  const alphaSec20 = tgtR20 !== null && secR20 !== null ? rnd(tgtR20 - secR20, 2) : null;
+  const alphaBrd20 = tgtR20 !== null && brdR20 !== null ? rnd(tgtR20 - brdR20, 2) : null;
+  const secVsBrd20 = secR20 !== null && brdR20 !== null ? rnd(secR20 - brdR20, 2) : null;
+
+  let sectorRegime = "样本预热中";
+  let regimeTone = "neutral";
+  if (secR20 !== null && secR5 !== null) {
+    if (secR20 >= 3.0 && secR5 >= 0.0) {
+      sectorRegime = "板块主升景气";
+      regimeTone = "bull";
+    } else if (secR20 >= 0.0 && secR5 < 0.0) {
+      sectorRegime = "上升趋势回踩";
+      regimeTone = "neutral";
+    } else if (secR20 < 0.0 && secR5 >= 0.5) {
+      sectorRegime = "超跌企稳修复";
+      regimeTone = "bull";
+    } else if (secR20 <= -4.0) {
+      sectorRegime = "板块缩量承压";
+      regimeTone = "bear";
+    } else {
+      sectorRegime = "区间震荡轮动";
+      regimeTone = "neutral";
+    }
+  }
+
+  let relPos = "板块联动跟踪";
+  if (alphaSec20 !== null && alphaSec5 !== null) {
+    if (alphaSec20 >= 3.0 && alphaSec5 >= 0.0) relPos = "板块领涨龙头";
+    else if (alphaSec20 >= 2.0 && alphaSec5 < -1.0) relPos = "强势股短线回档";
+    else if (alphaSec20 <= -3.0 && alphaSec5 >= 0.8) relPos = "低位滞涨补涨";
+    else if (alphaSec20 <= -3.0) relPos = "弱于板块待企稳";
+    else relPos = "与板块同步联动";
+  }
+
+  const oosBuyIdxs = [];
+  for (let i = warmup; i < dates.length; i += 1) {
+    if (dates[i] >= holdoutFrom && hfBuyFlags[i] === 1 && hit15Col[i] !== null) {
+      oosBuyIdxs.push(i);
+    }
+  }
+
+  const secDates = secRows.map((r) => r.date);
+  let comoveEval = 0;
+  let secUpCnt = 0;
+  let hitWhenSecUp = 0;
+  let secDnCnt = 0;
+  let hitWhenSecDn = 0;
+  for (const i of oosBuyIdxs) {
+    const su = seriesUp15OnDate(secRows, secDates, dates[i]);
+    if (su === null) continue;
+    comoveEval += 1;
+    const sh = hit15Col[i] === 1 ? 1 : 0;
+    if (su) {
+      secUpCnt += 1;
+      hitWhenSecUp += sh;
+    } else {
+      secDnCnt += 1;
+      hitWhenSecDn += sh;
+    }
+  }
+
+  const benchmarks = [
+    { role: "本股", symbol: cfg.symbol, name: cfg.short_name, ...tgtSnap },
+  ];
+  if (secSnap) benchmarks.push({ role: "板块ETF", symbol: cfg.bench_symbol, name: cfg.bench_name, ...secSnap });
+  if (brdSnap) benchmarks.push({ role: "宽基指数", symbol: cfg.broad_symbol, name: cfg.broad_name, ...brdSnap });
+  if (glbSnap) benchmarks.push({ role: "海外映射", symbol: cfg.us_lead_symbol, name: cfg.us_lead_label, ...glbSnap });
+
+  const corrSecTxt = secSnap && secSnap.corr_60d !== null ? `，60日板块相关系数 ${secSnap.corr_60d.toFixed(2)}` : "";
+  const secTakeaway = `${cfg.bench_name} 当前处于「${sectorRegime}」，${cfg.short_name} 属「${relPos}」（近 5 日较板块超额 ${fmtSignedPctJs(alphaSec5)}，近 20 日超额 ${fmtSignedPctJs(alphaSec20)}${corrSecTxt}）。`;
+
+  const sectorAnalysis = {
+    as_of: cutoffIso,
+    sector_name: spec.sector_name || cfg.bench_name,
+    sub_industry: spec.sub_industry || "",
+    chain_position: spec.chain_position || "",
+    core_drivers: [...(spec.core_drivers || [])],
+    bench_symbol: cfg.bench_symbol,
+    bench_name: cfg.bench_name,
+    broad_symbol: cfg.broad_symbol,
+    broad_name: cfg.broad_name,
+    global_symbol: cfg.us_lead_symbol,
+    global_name: cfg.us_lead_label,
+    sector_regime: sectorRegime,
+    regime_tone: regimeTone,
+    relative_position: relPos,
+    alpha_vs_sector_5d_pct: alphaSec5,
+    alpha_vs_sector_20d_pct: alphaSec20,
+    alpha_vs_broad_20d_pct: alphaBrd20,
+    sector_vs_broad_20d_pct: secVsBrd20,
+    corr_with_sector_60d: secSnap ? secSnap.corr_60d : null,
+    signal_comove: {
+      buy_signals_evaluated: comoveEval,
+      sector_up_1_5_rate: comoveEval ? rnd(secUpCnt / comoveEval, 4) : null,
+      stock_hit_1_5_when_sector_up: secUpCnt ? rnd(hitWhenSecUp / secUpCnt, 4) : null,
+      stock_hit_1_5_when_sector_down: secDnCnt ? rnd(hitWhenSecDn / secDnCnt, 4) : null,
+    },
+    benchmarks,
+    takeaway: secTakeaway,
+  };
+
+  const peerItems = [];
+  for (const pMeta of spec.peers || []) {
+    const psym = pMeta.symbol;
+    const [psnap, prows] = seriesSnapshotAtCutoff(rowsBySym[psym] || [], cutoffIso, tgtRetMap, rnd, false);
+    if (!psnap) continue;
+    const pr5 = psnap.ret_5d_pct;
+    const pr20 = psnap.ret_20d_pct;
+    const sp5 = pr5 !== null && tgtR5 !== null ? rnd(pr5 - tgtR5, 2) : null;
+    const sp20 = pr20 !== null && tgtR20 !== null ? rnd(pr20 - tgtR20, 2) : null;
+    const pdates = prows.map((r) => r.date);
+    let pEval = 0;
+    let pCoUp = 0;
+    for (const i of oosBuyIdxs) {
+      const pu = seriesUp15OnDate(prows, pdates, dates[i]);
+      if (pu !== null) {
+        pEval += 1;
+        if (pu && hit15Col[i] === 1) pCoUp += 1;
+      }
+    }
+    let pStatus = "同频同步震荡";
+    if (sp5 !== null && sp5 >= 1.5) pStatus = "同业先行领涨";
+    else if (sp5 !== null && sp5 <= -1.5) pStatus = "相对本股滞后";
+    peerItems.push({
+      symbol: psym,
+      name: pMeta.name,
+      relation: pMeta.relation,
+      sub_tag: pMeta.sub_tag,
+      path: pMeta.path ?? null,
+      ...psnap,
+      spread_5d_pct: sp5,
+      spread_20d_pct: sp20,
+      signal_co_hit_1_5_rate: pEval ? rnd(pCoUp / pEval, 4) : null,
+      status: pStatus,
+    });
+  }
+
+  const pR1s = peerItems.map((p) => p.ret_1d_pct).filter((x) => x !== null);
+  const pR5s = peerItems.map((p) => p.ret_5d_pct).filter((x) => x !== null);
+  const pR20s = peerItems.map((p) => p.ret_20d_pct).filter((x) => x !== null);
+  const pCorrs = peerItems.map((p) => p.corr_60d).filter((x) => x !== null);
+
+  const pAvg1 = pR1s.length ? rnd(meanArr(pR1s), 2) : null;
+  const pAvg5 = pR5s.length ? rnd(meanArr(pR5s), 2) : null;
+  const pAvg20 = pR20s.length ? rnd(meanArr(pR20s), 2) : null;
+  const pAvgCorr = pCorrs.length ? rnd(meanArr(pCorrs), 2) : null;
+  const leadLag5 = pAvg5 !== null && tgtR5 !== null ? rnd(pAvg5 - tgtR5, 2) : null;
+
+  let rank5Txt = null;
+  if (tgtR5 !== null && pR5s.length) {
+    const higher5 = pR5s.filter((x) => x > tgtR5).length;
+    rank5Txt = `${higher5 + 1}/${pR5s.length + 1}`;
+  }
+  let rank20Txt = null;
+  if (tgtR20 !== null && pR20s.length) {
+    const higher20 = pR20s.filter((x) => x > tgtR20).length;
+    rank20Txt = `${higher20 + 1}/${pR20s.length + 1}`;
+  }
+
+  let peerNote;
+  if (leadLag5 !== null) {
+    if (leadLag5 >= 1.5) {
+      peerNote = `相邻同业近 5 日均值 (${fmtSignedPctJs(pAvg5)}) 领先 ${cfg.short_name} ${fmtSignedPctJs(leadLag5)}，存在板块补涨收敛支撑。`;
+    } else if (leadLag5 <= -1.5) {
+      peerNote = `${cfg.short_name} 近 5 日跑赢相邻同业均值 ${(-leadLag5).toFixed(2)}%（板块强度排名 ${rank5Txt || "前列"}），短线不宜追高开跳空。`;
+    } else {
+      peerNote = `${cfg.short_name} 与 ${peerItems.length} 只相邻股票近 5 日走势基本同步（均值差 ${fmtSignedPctJs(leadLag5)}，排名 ${rank5Txt || "中位"}）。`;
+    }
+  } else {
+    peerNote = `已纳入 ${peerItems.length} 只同板块上下游及直接竞争可比股票联动监控。`;
+  }
+
+  const peerAnalysis = {
+    as_of: cutoffIso,
+    peers: peerItems,
+    summary: {
+      peer_count: peerItems.length,
+      peer_avg_1d_pct: pAvg1,
+      peer_avg_5d_pct: pAvg5,
+      peer_avg_20d_pct: pAvg20,
+      lead_lag_5d_pct: leadLag5,
+      avg_corr_60d: pAvgCorr,
+      target_rank_5d: rank5Txt,
+      target_rank_20d: rank20Txt,
+      takeaway: peerNote,
+    },
+  };
+
+  return [sectorAnalysis, peerAnalysis];
 }
 
 export function normalizeClosedRowsFromDb(rawRows) {
@@ -1207,6 +1621,12 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
   const close5Col = new Array(n).fill(null);
   const hit3Col = new Array(n).fill(null);
   const outcomeCol = new Array(n).fill(null);
+  const hit13Col = new Array(n).fill(null);
+  const hit35Col = new Array(n).fill(null);
+  const hit15Col = new Array(n).fill(null);
+  const sellHit13Col = new Array(n).fill(null);
+  const sellHit35Col = new Array(n).fill(null);
+  const sellHit15Col = new Array(n).fill(null);
   const targetCol = new Array(n).fill(null);
   const peakCol = new Array(n).fill(null);
   const peakAtCol = new Array(n).fill(null);
@@ -1232,7 +1652,10 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
     }
     if (allClosed && opens[i] > 0) {
       const b0 = opens[i];
+      const c1 = closes[i];
+      const c2 = closes[i + 1];
       const c3 = closes[i + 2];
+      const c4 = closes[i + 3];
       const c5 = closes[i + HORIZON - 1];
       let bestOff = 0;
       let maxH = highs[i];
@@ -1244,6 +1667,12 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       close5Col[i] = rnd(c5, 2);
       hit3Col[i] = c3 > b0 ? 1 : 0;
       outcomeCol[i] = c5 > b0 ? 1 : 0;
+      hit13Col[i] = Math.max(c1, c2, c3) > b0 ? 1 : 0;
+      hit35Col[i] = Math.max(c3, c4, c5) > b0 ? 1 : 0;
+      hit15Col[i] = Math.max(c1, c2, c3, c4, c5) > b0 ? 1 : 0;
+      sellHit13Col[i] = Math.min(c1, c2, c3) < b0 ? 1 : 0;
+      sellHit35Col[i] = Math.min(c3, c4, c5) < b0 ? 1 : 0;
+      sellHit15Col[i] = Math.min(c1, c2, c3, c4, c5) < b0 ? 1 : 0;
       targetCol[i] = dates[i + HORIZON - 1];
       peakCol[i] = rnd(closes[i + bestOff], 2);
       peakAtCol[i] = dates[i + bestOff];
@@ -1659,6 +2088,87 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
   const ruleSellAll = windowSummary("1900-01-01", ruleSellFlags, true);
   const ruleSellHold = windowSummary(holdoutFrom, ruleSellFlags, true);
 
+  function tallyRangePairs(pairs) {
+    const mP = pairs.length;
+    if (!mP) {
+      return {
+        signals: 0,
+        hits_1_3: 0,
+        hits_3_5: 0,
+        hits_1_5: 0,
+        late_4_5: 0,
+        misses: 0,
+        rate_1_3: null,
+        rate_3_5: null,
+        rate_1_5: null,
+        miss_rate: null,
+      };
+    }
+    let c13 = 0;
+    let c35 = 0;
+    let c15 = 0;
+    for (const [idx, isS] of pairs) {
+      if ((isS ? sellHit13Col[idx] : hit13Col[idx]) === 1) c13 += 1;
+      if ((isS ? sellHit35Col[idx] : hit35Col[idx]) === 1) c35 += 1;
+      if ((isS ? sellHit15Col[idx] : hit15Col[idx]) === 1) c15 += 1;
+    }
+    const missC = mP - c15;
+    return {
+      signals: mP,
+      hits_1_3: c13,
+      hits_3_5: c35,
+      hits_1_5: c15,
+      late_4_5: c15 - c13,
+      misses: missC,
+      rate_1_3: rnd(c13 / mP, 4),
+      rate_3_5: rnd(c35 / mP, 4),
+      rate_1_5: rnd(c15 / mP, 4),
+      miss_rate: rnd(missC / mP, 4),
+    };
+  }
+
+  function rangeModeSummary(lowIso, buyArr, sellArr) {
+    const usableR = [];
+    for (let i = warmup; i < n; i += 1) {
+      if (dates[i] >= lowIso && hit15Col[i] !== null) usableR.push(i);
+    }
+    const bPairs = usableR.filter((i) => buyArr[i] === 1).map((i) => [i, false]);
+    const sPairs = usableR.filter((i) => sellArr[i] === 1).map((i) => [i, true]);
+    return {
+      sessions: usableR.length,
+      total: tallyRangePairs([...bPairs, ...sPairs]),
+      buy: tallyRangePairs(bPairs),
+      sell: tallyRangePairs(sPairs),
+    };
+  }
+
+  const rangeSummary = {
+    holdout_from: holdoutFrom,
+    holdout: {
+      high: rangeModeSummary(holdoutFrom, hfBuyFlags, hfSellFlags),
+      low: rangeModeSummary(holdoutFrom, lfBuyFlags, lfSellFlags),
+      rules: rangeModeSummary(holdoutFrom, ruleBuyFlags, ruleSellFlags),
+    },
+    all: {
+      high: rangeModeSummary("1900-01-01", hfBuyFlags, hfSellFlags),
+      low: rangeModeSummary("1900-01-01", lfBuyFlags, lfSellFlags),
+      rules: rangeModeSummary("1900-01-01", ruleBuyFlags, ruleSellFlags),
+    },
+  };
+
+  const [sectorAnalysis, peerAnalysis] = computeSectorAndPeerAnalysis({
+    slug,
+    cfg,
+    rowsBySym,
+    closedRows,
+    dates,
+    warmup,
+    holdoutFrom,
+    hfBuyFlags,
+    hit15Col,
+    rnd,
+  });
+
   const sigLast = Number.isFinite(sig20[lastI]) && sig20[lastI] > 0 ? sig20[lastI] : 0.022;
   const annVol = sigLast * Math.sqrt(252);
   const tgtVol = cfg.target_portfolio_vol;
@@ -1855,6 +2365,12 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
     close5: close5Col,
     hit3: hit3Col,
     outcome: outcomeCol,
+    hit_1_3: hit13Col,
+    hit_3_5: hit35Col,
+    hit_1_5: hit15Col,
+    sell_hit_1_3: sellHit13Col,
+    sell_hit_3_5: sellHit35Col,
+    sell_hit_1_5: sellHit15Col,
     target: targetCol,
     peak: peakCol,
     peak_at: peakAtCol,
@@ -1891,6 +2407,9 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       rule_holdout: ruleSellHold,
       holdout_from: holdoutFrom,
     },
+    range_summary: rangeSummary,
+    sector_analysis: sectorAnalysis,
+    peer_analysis: peerAnalysis,
     bands,
     reference: benchRefStats(hfBuyFlags),
     reference_rule: benchRefStats(ruleBuyFlags),

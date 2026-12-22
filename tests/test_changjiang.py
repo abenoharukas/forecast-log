@@ -135,15 +135,20 @@ def test_changjiang_staleness_renormalization_and_blind_governance(tmp_path: Pat
 
 
 def test_changjiang_real_db_honest_hits_and_misses_and_route_isolation() -> None:
-    assert PAGES.get("/changjiang") == "web/changjiang.html"
+    assert PAGES.get("/changjiang") == "web/points.html"
+    assert not (REPO_ROOT / "web" / "changjiang.html").exists()
     assert LEGACY.get("/600900") == "/changjiang"
     assert LEGACY.get("/600900.ss") == "/changjiang"
     assert "600900.SS" in CHANGJIANG_CN_SYMBOLS
 
-    for main_html in ("points.html", "index.html", "sim.html", "agent.html"):
-        text = (REPO_ROOT / "web" / main_html).read_text(encoding="utf-8")
+    for other_html in ("index.html", "sim.html", "agent.html"):
+        text = (REPO_ROOT / "web" / other_html).read_text(encoding="utf-8")
         assert "/changjiang" not in text
         assert "600900" not in text
+
+    points_text = (REPO_ROOT / "web" / "points.html").read_text(encoding="utf-8")
+    assert '"/changjiang": "changjiang"' in points_text
+    assert 'data-market="changjiang"' not in points_text.split("</header>")[0]
 
     if (REPO_ROOT / "data" / "forecast.db").is_file():
         doc = compute_changjiang_forecast(REPO_ROOT, auto_fetch=False)
@@ -153,3 +158,9 @@ def test_changjiang_real_db_honest_hits_and_misses_and_route_isolation() -> None
         assert sh["misses"] > 0
         assert sh["hits"] + sh["misses"] == sh["signals"]
         assert 0.40 <= sh["hit"] <= 0.80
+        rs = doc["range_summary"]["holdout"]["high"]["total"]
+        assert rs["signals"] >= 60
+        assert 0.55 <= rs["rate_1_3"] <= rs["rate_1_5"] <= 0.92
+        assert rs["hits_1_5"] + rs["misses"] == rs["signals"]
+        assert len(doc["sector_analysis"]["benchmarks"]) >= 3
+        assert len(doc["peer_analysis"]["peers"]) >= 2

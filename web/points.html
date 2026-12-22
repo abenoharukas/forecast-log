@@ -524,6 +524,32 @@
     .sig-verdict-box.up .sig-verdict-main { color: var(--green-text); }
     .sig-verdict-box.down .sig-verdict-main { color: var(--red); }
     .sig-verdict-sub { font-size: 10px; color: var(--ink); font-variant-numeric: tabular-nums; }
+    .stk-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+    .stk-kpi-card { border: 1px solid var(--rule); border-radius: 5px; padding: 7px 9px; background: var(--panel); }
+    .stk-kpi-lbl { font-size: 10px; color: var(--muted); margin-bottom: 2px; }
+    .stk-kpi-val { font-size: 15px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+    .stk-kpi-val.up { color: var(--green); }
+    .stk-kpi-val.down { color: var(--red); }
+    .stk-kpi-sub { font-size: 10px; color: var(--muted); margin-top: 1px; font-variant-numeric: tabular-nums; }
+    .stk-badge-row { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 6px; align-items: center; }
+    .stk-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 500; border: 1px solid var(--rule); color: var(--ink); background: var(--panel); }
+    .stk-pill.bull { color: var(--green); border-color: color-mix(in srgb, var(--green) 42%, var(--rule)); }
+    .stk-pill.bear { color: var(--red); border-color: color-mix(in srgb, var(--red) 42%, var(--rule)); }
+    .stk-driver-list { margin: 5px 0 7px; padding-left: 15px; font-size: 11px; color: var(--muted); line-height: 1.45; }
+    .stk-driver-list li { margin-bottom: 2px; }
+    .stk-tbl { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; margin-top: 4px; }
+    .stk-tbl th, .stk-tbl td { padding: 4px 5px; border-bottom: 1px solid var(--rule); text-align: right; vertical-align: top; }
+    .stk-tbl th:first-child, .stk-tbl td:first-child { text-align: left; }
+    .stk-tbl thead th { font-size: 10px; color: var(--muted); font-weight: 500; }
+    .stk-peer-sub { display: block; font-size: 9.5px; color: var(--muted); font-weight: 400; line-height: 1.3; margin-top: 1px; }
+    .stk-peer-link { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font-weight: 600; }
+    .stk-peer-link:hover { color: var(--amber); }
+    .stk-pos { color: var(--green); }
+    .stk-neg { color: var(--red); }
+    .stk-audit-wrap { max-height: 230px; overflow-y: auto; border: 1px solid var(--rule); border-radius: 4px; margin-top: 4px; }
+    .stk-audit-row { cursor: pointer; }
+    .stk-audit-row:hover { background: var(--panel); }
+    .market-tab.back-index-tab { opacity: 0.85; border-style: dashed; }
     @media (max-width: 900px) {
       body { overflow: auto; } main { height: auto; }
       .board { flex-direction: column; } .pane { min-height: 340px; } aside { width: auto; height: 520px; }
@@ -594,7 +620,7 @@
           <span class="sub" id="live-call" style="font-weight:500;">—</span>
           <span class="sub" id="extended-hours-badge" style="font-weight:500;display:none;"></span>
           <span class="sub" id="rule" title="Click to configure context factors">—</span>
-          <span class="sub">BUY (below): <b style="color:#00c853">▲ green</b> d3↑ · <b style="color:#ff9100">▲ amber</b> d4-5↑ · <b style="color:#64748b">▲ grey</b> miss · <b style="color:#0091ea">▲ blue</b> pending | SELL (above): <b style="color:#e53935">▼ red</b> d3↓ · <b style="color:#9c27b0">▼ violet</b> d4-5↓ · <b style="color:#64748b">▼ grey</b> miss · <b style="color:#d500f9">▼ pink</b> pending</span>
+          <span class="sub" id="marker-legend">BUY (below): <b style="color:#00c853">▲ green</b> d3↑ · <b style="color:#ff9100">▲ amber</b> d4-5↑ · <b style="color:#64748b">▲ grey</b> miss · <b style="color:#0091ea">▲ blue</b> pending | SELL (above): <b style="color:#e53935">▼ red</b> d3↓ · <b style="color:#9c27b0">▼ violet</b> d4-5↓ · <b style="color:#64748b">▼ grey</b> miss · <b style="color:#d500f9">▼ pink</b> pending</span>
           <span class="sub" id="readout">hover a candle: open / high / low / close, plus day-3 and day-5 outcomes</span>
           <div class="pane-toggles">
             <span class="group" id="engine-mode" role="group" aria-label="信号频率模式" style="display:inline-flex;gap:4px;">
@@ -684,6 +710,7 @@
       const MARKETS = {
         spy: {
           key: "spy",
+          tabLabel: "S&P 500 (SPY)",
           path: "/spy",
           file: "/api/cross/spy",
           title: "S&P 500 (SPY) — 5-day buy & sell signals",
@@ -691,9 +718,12 @@
           paneName: "Cross-asset composite → 5-day SPY BUY (≥90%) & SELL (≤10%) signals",
           panelTitle: "S&P 500 (SPY) — Factors & Decision Rule",
           markerOnEntryAt: true,
+          isStock: false,
+          marketType: "us",
         },
         qqq: {
           key: "qqq",
+          tabLabel: "QQQ (ETF)",
           path: "/qqq",
           file: "/api/cross/qqq",
           title: "QQQ — buy & sell signals, tradable ETF",
@@ -701,9 +731,12 @@
           paneName: "Cross-asset composite → 5-day QQQ BUY (≥90%) & SELL (≤10%) signals",
           panelTitle: "QQQ (ETF) — Factors & Decision Rule",
           markerOnEntryAt: true,
+          isStock: false,
+          marketType: "us",
         },
         ssec: {
           key: "ssec",
+          tabLabel: "A股 · 上证综指 (000001.SS)",
           path: "/a-shares",
           file: "/api/cross/ssec",
           title: "Shanghai composite — A股跨市场买卖信号检验",
@@ -711,8 +744,133 @@
           paneName: "Pre-open US + National Team ETF flow → 5-day A-share BUY & SELL signals",
           panelTitle: "A股 · 上证综指 (000001.SS) — Factors & Decision Rule",
           markerOnEntryAt: false,
+          isStock: false,
+          marketType: "cn",
+        },
+        minimax: {
+          key: "minimax",
+          tabLabel: "MiniMax (0100.HK)",
+          path: "/minimax",
+          file: "/api/minimax",
+          title: "MiniMax (0100.HK) — 5日盘前涨跌预测与板块同业看板",
+          docTitle: "MiniMax (0100.HK) — 5日范围预测与板块同业看板",
+          paneName: "盘前跨资产 + 港科洗盘 + 同业收敛 → MiniMax 第1~3天 / 3~5天 / 1~5天范围预测",
+          panelTitle: "MiniMax (0100.HK) — 盘前 9 开关与范围命中统计",
+          markerOnEntryAt: false,
+          isStock: true,
+          marketType: "hk",
+        },
+        changjiang: {
+          key: "changjiang",
+          tabLabel: "长江电力 (600900)",
+          path: "/changjiang",
+          file: "/api/changjiang",
+          title: "长江电力 (600900.SS) — 5日盘前涨跌预测与板块同业看板",
+          docTitle: "长江电力 (600900.SS) — 5日范围预测与板块同业看板",
+          paneName: "盘前利率映射 + 红利宽基资金流 + 同业收敛 → 长江电力 第1~3天 / 3~5天 / 1~5天范围预测",
+          panelTitle: "长江电力 (600900.SS) — 盘前 9 开关与范围命中统计",
+          markerOnEntryAt: false,
+          isStock: true,
+          marketType: "cn",
+        },
+        xiangnong: {
+          key: "xiangnong",
+          tabLabel: "香农芯创 (300475)",
+          path: "/xiangnong",
+          file: "/api/xiangnong",
+          title: "香农芯创 (300475.SZ) — 5日盘前涨跌预测与板块同业看板",
+          docTitle: "香农芯创 (300475.SZ) — 5日范围预测与板块同业看板",
+          paneName: "盘前美光/存储链映射 + 半导体宽基 + 同业收敛 → 香农芯创 第1~3天 / 3~5天 / 1~5天范围预测",
+          panelTitle: "香农芯创 (300475.SZ) — 盘前 9 开关与范围命中统计",
+          markerOnEntryAt: false,
+          isStock: true,
+          marketType: "cn",
+        },
+        haiguang: {
+          key: "haiguang",
+          tabLabel: "海光信息 (688041)",
+          path: "/haiguang",
+          file: "/api/haiguang",
+          title: "海光信息 (688041.SS) — 5日盘前涨跌预测与板块同业看板",
+          docTitle: "海光信息 (688041.SS) — 5日范围预测与板块同业看板",
+          paneName: "盘前费半SOXX映射 + 科创宽基 + 算力同业收敛 → 海光信息 第1~3天 / 3~5天 / 1~5天范围预测",
+          panelTitle: "海光信息 (688041.SS) — 盘前 9 开关与范围命中统计",
+          markerOnEntryAt: false,
+          isStock: true,
+          marketType: "cn",
+        },
+        changxin: {
+          key: "changxin",
+          tabLabel: "长鑫科技 (688825)",
+          path: "/changxin",
+          file: "/api/changxin",
+          title: "长鑫科技 (688825.SS) — 5日盘前涨跌预测与板块同业看板",
+          docTitle: "长鑫科技 (688825.SS) — 5日范围预测与板块同业看板",
+          paneName: "盘前DRAM/美光映射 + 半导体宽基 + 存储链收敛 → 长鑫科技 第1~3天 / 3~5天 / 1~5天范围预测",
+          panelTitle: "长鑫科技 (688825.SS) — 盘前 9 开关与范围命中统计",
+          markerOnEntryAt: false,
+          isStock: true,
+          marketType: "cn",
+        },
+        jushi: {
+          key: "jushi",
+          tabLabel: "中国巨石 (600176)",
+          path: "/jushi",
+          file: "/api/jushi",
+          title: "中国巨石 (600176.SS) — 5日盘前涨跌预测与板块同业看板",
+          docTitle: "中国巨石 (600176.SS) — 5日范围预测与板块同业看板",
+          paneName: "盘前跨资产映射 + 宽基资金流 + 玻纤电子布同业收敛 → 中国巨石 第1~3天 / 3~5天 / 1~5天范围预测",
+          panelTitle: "中国巨石 (600176.SS) — 盘前 9 开关与范围命中统计",
+          markerOnEntryAt: false,
+          isStock: true,
+          marketType: "cn",
         },
       };
+
+      const INDEX_TAB_KEYS = ["spy", "qqq", "ssec"];
+      const STOCK_TAB_KEYS = ["minimax", "changjiang", "xiangnong", "haiguang", "changxin", "jushi"];
+      const INDEX_LEGEND_HTML = 'BUY (below): <b style="color:#00c853">▲ green</b> d3↑ · <b style="color:#ff9100">▲ amber</b> d4-5↑ · <b style="color:#64748b">▲ grey</b> miss · <b style="color:#0091ea">▲ blue</b> pending | SELL (above): <b style="color:#e53935">▼ red</b> d3↓ · <b style="color:#9c27b0">▼ violet</b> d4-5↓ · <b style="color:#64748b">▼ grey</b> miss · <b style="color:#d500f9">▼ pink</b> pending';
+      const STOCK_LEGEND_HTML = '看涨 (下方): <b style="color:#00c853">▲ 绿</b> 1~3天命中 · <b style="color:#ff9100">▲ 橙</b> 4~5天补中 · <b style="color:#64748b">▲ 灰</b> 1~5天未中 · <b style="color:#0091ea">▲ 蓝</b> 待结算 | 看跌 (上方): <b style="color:#e53935">▼ 红</b> 1~3天命中 · <b style="color:#9c27b0">▼ 紫</b> 4~5天补中 · <b style="color:#64748b">▼ 灰</b> 1~5天未中 · <b style="color:#d500f9">▼ 粉</b> 待结算';
+
+      function syncMarketTabsForMode(cfg) {
+        const tabsBox = document.querySelector("#market-tabs");
+        if (!tabsBox) return;
+        const wantMode = cfg.isStock ? "stock" : "index";
+        if (tabsBox.dataset.tabMode !== wantMode) {
+          tabsBox.dataset.tabMode = wantMode;
+          tabsBox.textContent = "";
+          const keys = cfg.isStock ? STOCK_TAB_KEYS : INDEX_TAB_KEYS;
+          keys.forEach((k) => {
+            const m = MARKETS[k];
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "market-tab" + (k === cfg.key ? " active" : "");
+            btn.setAttribute("role", "tab");
+            btn.dataset.market = k;
+            btn.setAttribute("aria-selected", String(k === cfg.key));
+            btn.textContent = m.tabLabel;
+            tabsBox.appendChild(btn);
+          });
+          if (cfg.isStock) {
+            const backBtn = document.createElement("button");
+            backBtn.type = "button";
+            backBtn.className = "market-tab back-index-tab";
+            backBtn.dataset.market = "qqq";
+            backBtn.setAttribute("aria-selected", "false");
+            backBtn.title = "返回指数看板 (/qqq)";
+            backBtn.textContent = "← 指数看板";
+            tabsBox.appendChild(backBtn);
+          }
+        } else {
+          tabsBox.querySelectorAll(".market-tab").forEach((btn) => {
+            const isCurrent = btn.dataset.market === cfg.key && !btn.classList.contains("back-index-tab");
+            btn.classList.toggle("active", isCurrent);
+            btn.setAttribute("aria-selected", String(isCurrent));
+          });
+        }
+        const legEl = document.querySelector("#marker-legend");
+        if (legEl) legEl.innerHTML = cfg.isStock ? STOCK_LEGEND_HTML : INDEX_LEGEND_HTML;
+      }
 
       const palette = fcTheme.palette();
       const chart = LightweightCharts.createChart(document.querySelector("#chart"), {
@@ -846,15 +1004,18 @@
         arrowByMarkerId.clear();
         const showBuy = signalFilter === "both" || signalFilter === "buy";
         const showSell = signalFilter === "both" || signalFilter === "sell";
+        const useRangeHit = Boolean(cfg && cfg.isStock && Array.isArray(data.hit_1_5));
 
         if (showBuy && Array.isArray(flags)) {
           flags.forEach((flag, index) => {
             if (!flag) return;
-            const resolved = data.outcome[index] !== null && data.outcome[index] !== undefined;
+            const resolved = useRangeHit
+              ? (data.hit_1_5[index] !== null && data.hit_1_5[index] !== undefined)
+              : (data.outcome[index] !== null && data.outcome[index] !== undefined);
             const when = cfg.markerOnEntryAt ? (data.entry_at[index] || data.time[index]) : data.time[index];
             if (!when) return;
-            const hit = resolved ? data.outcome[index] === 1 : null;
-            const fast = resolved ? Boolean(hit && data.hit3[index] === 1) : false;
+            const hit = !resolved ? null : useRangeHit ? data.hit_1_5[index] === 1 : data.outcome[index] === 1;
+            const fast = !resolved ? false : useRangeHit ? Boolean(data.hit_1_3 && data.hit_1_3[index] === 1) : Boolean(hit && data.hit3[index] === 1);
             const size = !resolved ? 1.5 : !hit ? 1.1 : fast ? 1.4 : 1.2;
             const markerId = `${marketKey}:${when}:BUY`;
             arrowByMarkerId.set(markerId, {
@@ -899,11 +1060,15 @@
             const base = data.base_close ? data.base_close[index] : null;
             const c3 = data.close3 ? data.close3[index] : null;
             const c5 = data.close5 ? data.close5[index] : null;
-            const resolved = base !== null && base !== undefined && c5 !== null && c5 !== undefined;
+            const resolved = useRangeHit
+              ? (Array.isArray(data.sell_hit_1_5) && data.sell_hit_1_5[index] !== null && data.sell_hit_1_5[index] !== undefined)
+              : (base !== null && base !== undefined && c5 !== null && c5 !== undefined);
             const when = cfg.markerOnEntryAt ? (data.entry_at[index] || data.time[index]) : data.time[index];
             if (!when) return;
-            const hit = resolved ? c5 < base : null;
-            const fast = resolved ? Boolean(hit && c3 !== null && c3 !== undefined && c3 < base) : false;
+            const hit = !resolved ? null : useRangeHit ? data.sell_hit_1_5[index] === 1 : c5 < base;
+            const fast = !resolved ? false : useRangeHit
+              ? Boolean(data.sell_hit_1_3 && data.sell_hit_1_3[index] === 1)
+              : Boolean(hit && c3 !== null && c3 !== undefined && c3 < base);
             const size = !resolved ? 1.5 : !hit ? 1.1 : fast ? 1.4 : 1.2;
             const markerId = `${marketKey}:${when}:SELL`;
             arrowByMarkerId.set(markerId, {
@@ -951,8 +1116,10 @@
       }
 
       function candleOptions(p, marketKey) {
-        const up = marketKey === "ssec" ? p.red : p.green;
-        const down = marketKey === "ssec" ? p.green : p.red;
+        const cfg = MARKETS[marketKey];
+        const isCn = marketKey === "ssec" || Boolean(cfg && cfg.marketType === "cn");
+        const up = isCn ? p.red : p.green;
+        const down = isCn ? p.green : p.red;
         return {
           upColor: up,
           downColor: down,
@@ -1012,22 +1179,25 @@
           ohlcParts.push("AI 5d↑ " + (Number(data.champion.p_up_5d[index]) * 100).toFixed(1) + "%" + tpPart);
         }
 
+        const useRange = Boolean(MARKETS[shown.market] && MARKETS[shown.market].isStock && Array.isArray(data.hit_1_5));
         const sig = entryOf[day];
         if (sig !== undefined) {
           const base = data.base_close[sig];
           const c3 = data.close3 ? data.close3[sig] : null;
           const c5 = data.close5 ? data.close5[sig] : null;
           const srcDate = shown.market === "ssec" ? data.us_date[sig] : data.time[sig];
-          ohlcParts.push("BUY basis " + base.toFixed(2) + " (sig " + srcDate + ")");
+          ohlcParts.push("BUY 基准 " + base.toFixed(2) + " (" + srcDate + ")");
           if (c3 !== null && c3 !== undefined && c5 !== null && c5 !== undefined) {
             const m = (val) => (val / base - 1 >= 0 ? "+" : "−") + Math.abs((val / base - 1) * 100).toFixed(2) + "%";
+            const tag = useRange
+              ? (data.hit_1_3[sig] === 1 ? " → 1~3天命中(绿)" : data.hit_1_5[sig] === 1 ? " → 4~5天补中(橙)" : " → 1~5天未中(灰)")
+              : (c3 > base ? " → green" : c5 > base ? " → amber" : " → grey");
             ohlcParts.push(
               "d3 " + c3.toFixed(2) + " (" + m(c3) + ")",
-              "d5 " + c5.toFixed(2) + " (" + m(c5) + ")" +
-                (c3 > base ? " → green" : c5 > base ? " → amber" : " → grey")
+              "d5 " + c5.toFixed(2) + " (" + m(c5) + ")" + tag
             );
           } else {
-            ohlcParts.push("check pending");
+            ohlcParts.push("待结算");
           }
           return ohlcParts.join(" · ");
         }
@@ -1037,16 +1207,18 @@
           const c3 = data.close3 ? data.close3[sellSig] : null;
           const c5 = data.close5 ? data.close5[sellSig] : null;
           const srcDate = shown.market === "ssec" ? data.us_date[sellSig] : data.time[sellSig];
-          ohlcParts.push("SELL basis " + base.toFixed(2) + " (sig " + srcDate + ")");
+          ohlcParts.push("SELL 基准 " + base.toFixed(2) + " (" + srcDate + ")");
           if (c3 !== null && c3 !== undefined && c5 !== null && c5 !== undefined) {
             const m = (val) => (val / base - 1 >= 0 ? "+" : "−") + Math.abs((val / base - 1) * 100).toFixed(2) + "%";
+            const tag = useRange
+              ? (data.sell_hit_1_3[sellSig] === 1 ? " → 1~3天命中(红)" : data.sell_hit_1_5[sellSig] === 1 ? " → 4~5天补中(紫)" : " → 1~5天未中(灰)")
+              : (c3 < base ? " → red" : c5 < base ? " → violet" : " → grey");
             ohlcParts.push(
               "d3 " + c3.toFixed(2) + " (" + m(c3) + ")",
-              "d5 " + c5.toFixed(2) + " (" + m(c5) + ")" +
-                (c3 < base ? " → red" : c5 < base ? " → violet" : " → grey")
+              "d5 " + c5.toFixed(2) + " (" + m(c5) + ")" + tag
             );
           } else {
-            ohlcParts.push("check pending");
+            ohlcParts.push("待结算");
           }
           return ohlcParts.join(" · ");
         }
@@ -1203,7 +1375,8 @@
         s1Head.appendChild(s1R);
         step1.appendChild(s1Head);
 
-        const factors = detail && Array.isArray(detail.cross_factors) ? detail.cross_factors : [];
+        const localFactors = (data.day_details && Array.isArray(data.day_details[arrow.marketDay])) ? data.day_details[arrow.marketDay] : [];
+        const factors = (detail && Array.isArray(detail.cross_factors) && detail.cross_factors.length) ? detail.cross_factors : localFactors;
         if (factors.length) {
           const tbl = document.createElement("table");
           tbl.className = "sig-mini-table";
@@ -1474,7 +1647,8 @@
           step4.appendChild(cl);
         }
 
-        const isChina = mkt === "ssec";
+        const isChina = mkt === "ssec" || Boolean(MARKETS[mkt] && MARKETS[mkt].marketType === "cn");
+        const isRangeStock = Boolean(MARKETS[mkt] && MARKETS[mkt].isStock && Array.isArray(data.hit_1_5));
         const isBuy = arrow.direction === "BUY";
         const boxTone = isBuy ? (isChina ? "down" : "up") : (isChina ? "up" : "down");
         const vbox = document.createElement("div");
@@ -1487,6 +1661,11 @@
         const outBadge = document.createElement("span");
         if (!arrow.resolved) {
           outBadge.textContent = "⏳ 待结算";
+        } else if (isRangeStock) {
+          const h35 = isBuy ? (data.hit_3_5 && data.hit_3_5[idx] === 1) : (data.sell_hit_3_5 && data.sell_hit_3_5[idx] === 1);
+          if (arrow.fast) outBadge.textContent = h35 ? "✓ 1~3天 & 3~5天双范围命中" : "✓ 第 1~3 天范围命中";
+          else if (arrow.hit) outBadge.textContent = "✓ 第 4~5 天补中 (1~5天命中)";
+          else outBadge.textContent = "✗ 第 1~5 天未命中";
         } else if (arrow.fast) {
           outBadge.textContent = "✓ 1–3日快速命中";
         } else if (arrow.hit) {
@@ -2364,10 +2543,388 @@
         blk.appendChild(note);
       }
 
+      function computeStockRangeTally(data, buyFlags, sellFlags) {
+        const holdout = (data.summary && data.summary.holdout_from) || "1900-01-01";
+        const tally = (pairs) => {
+          const m = pairs.length;
+          if (!m) return { signals: 0, hits13: 0, hits35: 0, hits15: 0, misses: 0, rate13: null, rate35: null, rate15: null, missRate: null };
+          let c13 = 0, c35 = 0, c15 = 0;
+          pairs.forEach(([i, isS]) => {
+            if ((isS ? data.sell_hit_1_3[i] : data.hit_1_3[i]) === 1) c13 += 1;
+            if ((isS ? data.sell_hit_3_5[i] : data.hit_3_5[i]) === 1) c35 += 1;
+            if ((isS ? data.sell_hit_1_5[i] : data.hit_1_5[i]) === 1) c15 += 1;
+          });
+          return {
+            signals: m,
+            hits13: c13,
+            hits35: c35,
+            hits15: c15,
+            misses: m - c15,
+            rate13: c13 / m,
+            rate35: c35 / m,
+            rate15: c15 / m,
+            missRate: (m - c15) / m,
+          };
+        };
+        const bPairs = [], sPairs = [];
+        for (let i = 0; i < (data.time || []).length; i += 1) {
+          if (data.time[i] < holdout) continue;
+          if (data.hit_1_5[i] === null || data.hit_1_5[i] === undefined) continue;
+          if (buyFlags && buyFlags[i]) bPairs.push([i, false]);
+          else if (sellFlags && sellFlags[i]) sPairs.push([i, true]);
+        }
+        return { total: tally(bPairs.concat(sPairs)), buy: tally(bPairs), sell: tally(sPairs) };
+      }
+
+      function renderStockAside(aside, marketKey, data) {
+        const cfg = MARKETS[marketKey];
+        const isCn = Boolean(cfg && cfg.marketType === "cn");
+        const ch = data.champion || {};
+        const activeBuyFlags = engineMode === "rules"
+          ? (latestRuleFlags.flags.length ? latestRuleFlags.flags : (data.flag || []))
+          : engineMode === "low"
+            ? (ch.sniper_buy_flag || ch.buy_flag || [])
+            : (ch.buy_flag || data.flag || []);
+        const activeSellFlags = engineMode === "rules"
+          ? (latestRuleFlags.sellFlags.length ? latestRuleFlags.sellFlags : (data.sell_flag || []))
+          : engineMode === "low"
+            ? (ch.sniper_sell_flag || [])
+            : (ch.sell_flag || data.sell_flag || []);
+
+        const curStats = computeStockRangeTally(data, activeBuyFlags, activeSellFlags);
+        const hfStats = computeStockRangeTally(data, ch.buy_flag || [], ch.sell_flag || []);
+        const lfStats = computeStockRangeTally(data, ch.sniper_buy_flag || [], ch.sniper_sell_flag || []);
+
+        const focusBucket = signalFilter === "buy" ? curStats.buy : signalFilter === "sell" ? curStats.sell : curStats.total;
+        const dirLabel = signalFilter === "buy" ? "仅看涨 (BUY)" : signalFilter === "sell" ? "仅看跌 (SELL)" : "买+卖合计";
+        const modeLabel = engineMode === "low" ? "低频模式" : engineMode === "rules" ? "规则开关" : "高频模式";
+        const fmtRate = (r) => (r == null ? "—" : (r * 100).toFixed(1) + "%");
+        const fmtSigned = (v) => (v == null || !Number.isFinite(Number(v)) ? "—" : (Number(v) >= 0 ? "+" : "−") + Math.abs(Number(v)).toFixed(2) + "%");
+        const toneCls = (v) => {
+          if (v == null || !Number.isFinite(Number(v)) || Math.abs(Number(v)) < 0.005) return "";
+          const pos = Number(v) > 0;
+          if (isCn) return pos ? "stk-neg" : "stk-pos";
+          return pos ? "stk-pos" : "stk-neg";
+        };
+
+        // 1) 范围命中率总览
+        const bRange = addBlock(aside, "范围命中率总览 · " + modeLabel + " · " + dirLabel);
+        const kpiGrid = document.createElement("div");
+        kpiGrid.className = "stk-kpi-grid";
+        [
+          ["第 1~3 天命中率", fmtRate(focusBucket.rate13), "命中 " + focusBucket.hits13 + " / " + focusBucket.signals + " 笔"],
+          ["第 3~5 天命中率", fmtRate(focusBucket.rate35), "命中 " + focusBucket.hits35 + " / " + focusBucket.signals + " 笔"],
+          ["第 1~5 天总命中率", fmtRate(focusBucket.rate15), "命中 " + focusBucket.hits15 + " / " + focusBucket.signals + " 笔"],
+          ["1~5 天未中 (猜错)", focusBucket.misses + " 笔", "未中率 " + fmtRate(focusBucket.missRate)],
+        ].forEach(([lbl, val, sub]) => {
+          const card = document.createElement("div");
+          card.className = "stk-kpi-card";
+          const lEl = document.createElement("div");
+          lEl.className = "stk-kpi-lbl";
+          lEl.textContent = lbl;
+          const vEl = document.createElement("div");
+          vEl.className = "stk-kpi-val";
+          vEl.textContent = val;
+          const sEl = document.createElement("div");
+          sEl.className = "stk-kpi-sub";
+          sEl.textContent = sub;
+          card.appendChild(lEl);
+          card.appendChild(vEl);
+          card.appendChild(sEl);
+          kpiGrid.appendChild(card);
+        });
+        bRange.appendChild(kpiGrid);
+
+        bRange.appendChild(makeTable([
+          ["已结算信号数", String(curStats.total.signals), String(curStats.buy.signals), String(curStats.sell.signals)],
+          ["第 1~3 天命中率", fmtRate(curStats.total.rate13), fmtRate(curStats.buy.rate13), fmtRate(curStats.sell.rate13)],
+          ["第 3~5 天命中率", fmtRate(curStats.total.rate35), fmtRate(curStats.buy.rate35), fmtRate(curStats.sell.rate35)],
+          ["第 1~5 天总命中率", fmtRate(curStats.total.rate15), fmtRate(curStats.buy.rate15), fmtRate(curStats.sell.rate15)],
+          ["1~5 天未中笔数", String(curStats.total.misses), String(curStats.buy.misses), String(curStats.sell.misses)],
+          ["高频 vs 低频 (1~5天)", fmtRate(hfStats.total.rate15), fmtRate(lfStats.total.rate15), "样本自 " + ((data.summary && data.summary.holdout_from) || "—")],
+        ], ["范围区间", "买+卖合计", "看涨 (BUY)", "看跌 (SELL)"]));
+        const rNote = document.createElement("div");
+        rNote.className = "note";
+        rNote.textContent = "判定口径：以 T 日开盘价 Open[T] 为基准，第 1~3 天内任一收盘高于开盘价即计入 1~3 天命中，第 3~5 天内任一收盘高于开盘价计入 3~5 天命中，5 天内任一收盘高于开盘价计入 1~5 天总命中（看跌反之）。";
+        bRange.appendChild(rNote);
+
+        // 2) 所在板块景气与相对强弱分析
+        const sa = data.sector_analysis;
+        if (sa) {
+          const bSec = addBlock(aside, "所在板块分析 · " + (sa.sector_name || ""));
+          const pills = document.createElement("div");
+          pills.className = "stk-badge-row";
+          const pReg = document.createElement("span");
+          pReg.className = "stk-pill " + (sa.regime_tone === "bull" ? (isCn ? "bear" : "bull") : sa.regime_tone === "bear" ? (isCn ? "bull" : "bear") : "");
+          pReg.textContent = sa.sector_regime || "区间轮动";
+          pills.appendChild(pReg);
+          const pPos = document.createElement("span");
+          pPos.className = "stk-pill";
+          pPos.textContent = sa.relative_position || "板块联动";
+          pills.appendChild(pPos);
+          if (sa.sub_industry) {
+            const pSub = document.createElement("span");
+            pSub.className = "stk-pill";
+            pSub.textContent = sa.sub_industry;
+            pills.appendChild(pSub);
+          }
+          bSec.appendChild(pills);
+
+          const chainEl = document.createElement("div");
+          chainEl.className = "note";
+          chainEl.textContent = "产业链位置：" + (sa.chain_position || "—");
+          bSec.appendChild(chainEl);
+
+          if (Array.isArray(sa.core_drivers) && sa.core_drivers.length) {
+            const ul = document.createElement("ul");
+            ul.className = "stk-driver-list";
+            sa.core_drivers.forEach((drv) => {
+              const li = document.createElement("li");
+              li.textContent = drv;
+              ul.appendChild(li);
+            });
+            bSec.appendChild(ul);
+          }
+
+          if (Array.isArray(sa.benchmarks) && sa.benchmarks.length) {
+            const tbl = document.createElement("table");
+            tbl.className = "stk-tbl";
+            const thead = document.createElement("thead");
+            const htr = document.createElement("tr");
+            ["标的 / 角色", "现价", "5d", "20d", "60d", "相关/RSI"].forEach((h) => {
+              const th = document.createElement("th");
+              th.textContent = h;
+              htr.appendChild(th);
+            });
+            thead.appendChild(htr);
+            tbl.appendChild(thead);
+            const tbody = document.createElement("tbody");
+            sa.benchmarks.forEach((bm) => {
+              const tr = document.createElement("tr");
+              const td0 = document.createElement("td");
+              td0.textContent = bm.name;
+              const sub0 = document.createElement("span");
+              sub0.className = "stk-peer-sub";
+              sub0.textContent = bm.role + " · " + bm.symbol;
+              td0.appendChild(sub0);
+              tr.appendChild(td0);
+
+              const tdPx = document.createElement("td");
+              tdPx.textContent = bm.close != null ? Number(bm.close).toFixed(2) : "—";
+              tr.appendChild(tdPx);
+
+              [bm.ret_5d_pct, bm.ret_20d_pct, bm.ret_60d_pct].forEach((rv) => {
+                const td = document.createElement("td");
+                td.className = toneCls(rv);
+                td.textContent = fmtSigned(rv);
+                tr.appendChild(td);
+              });
+
+              const tdCr = document.createElement("td");
+              tdCr.textContent = bm.role === "本股"
+                ? (bm.rsi14 != null ? "RSI " + Number(bm.rsi14).toFixed(0) : "—")
+                : (bm.corr_60d != null ? Number(bm.corr_60d).toFixed(2) : "—");
+              tr.appendChild(tdCr);
+              tbody.appendChild(tr);
+            });
+            tbl.appendChild(tbody);
+            bSec.appendChild(tbl);
+          }
+
+          const secNote = document.createElement("div");
+          secNote.className = "note";
+          const cm = sa.signal_comove || {};
+          const cmTxt = cm.buy_signals_evaluated
+            ? " 历史买点出现时板块 1~5 天同向上涨率 " + fmtRate(cm.sector_up_1_5_rate) +
+              (cm.stock_hit_1_5_when_sector_up != null ? "，板块同涨时本股 1~5 天命中率达 " + fmtRate(cm.stock_hit_1_5_when_sector_up) + "。" : "。")
+            : "";
+          secNote.textContent = (sa.takeaway || "") + cmTxt;
+          bSec.appendChild(secNote);
+        }
+
+        // 3) 同板块相邻/相近股票对比分析
+        const pa = data.peer_analysis;
+        if (pa && Array.isArray(pa.peers) && pa.peers.length) {
+          const ps = pa.summary || {};
+          const bPeer = addBlock(aside, "相邻 / 同板块股票对比分析 (" + pa.peers.length + " 只)");
+          const pLeadNote = document.createElement("div");
+          pLeadNote.className = "note";
+          pLeadNote.textContent = ps.takeaway || "";
+          bPeer.appendChild(pLeadNote);
+
+          const ptbl = document.createElement("table");
+          ptbl.className = "stk-tbl";
+          const phead = document.createElement("thead");
+          const phtr = document.createElement("tr");
+          ["相邻股票 / 关联", "现价", "5d", "20d", "5d领先差", "60d相关"].forEach((h) => {
+            const th = document.createElement("th");
+            th.textContent = h;
+            phtr.appendChild(th);
+          });
+          phead.appendChild(phtr);
+          ptbl.appendChild(phead);
+          const pbody = document.createElement("tbody");
+          pa.peers.forEach((p) => {
+            const tr = document.createElement("tr");
+            const tdName = document.createElement("td");
+            if (p.path && MARKETS[p.path.replace(/^\//, "")]) {
+              const targetKey = p.path.replace(/^\//, "");
+              const a = document.createElement("a");
+              a.href = p.path;
+              a.className = "stk-peer-link";
+              a.textContent = p.name + " ↗";
+              a.addEventListener("click", (ev) => {
+                ev.preventDefault();
+                loadMarket(targetKey, { pushHistory: true });
+              });
+              tdName.appendChild(a);
+            } else {
+              tdName.textContent = p.name;
+            }
+            const sub = document.createElement("span");
+            sub.className = "stk-peer-sub";
+            sub.textContent = p.symbol + " · " + p.relation;
+            tdName.appendChild(sub);
+            tr.appendChild(tdName);
+
+            const tdClose = document.createElement("td");
+            tdClose.textContent = p.close != null ? Number(p.close).toFixed(2) : "—";
+            tr.appendChild(tdClose);
+
+            const td5 = document.createElement("td");
+            td5.className = toneCls(p.ret_5d_pct);
+            td5.textContent = fmtSigned(p.ret_5d_pct);
+            tr.appendChild(td5);
+
+            const td20 = document.createElement("td");
+            td20.className = toneCls(p.ret_20d_pct);
+            td20.textContent = fmtSigned(p.ret_20d_pct);
+            tr.appendChild(td20);
+
+            const tdSp = document.createElement("td");
+            tdSp.className = toneCls(p.spread_5d_pct);
+            tdSp.textContent = fmtSigned(p.spread_5d_pct);
+            tdSp.title = "相邻股5d涨幅 − 本股5d涨幅（正值代表同业先行领涨）";
+            tr.appendChild(tdSp);
+
+            const tdCorr = document.createElement("td");
+            const coTxt = p.signal_co_hit_1_5_rate != null ? " / 同向" + Math.round(p.signal_co_hit_1_5_rate * 100) + "%" : "";
+            tdCorr.textContent = (p.corr_60d != null ? Number(p.corr_60d).toFixed(2) : "—") + coTxt;
+            tr.appendChild(tdCorr);
+
+            pbody.appendChild(tr);
+          });
+          ptbl.appendChild(pbody);
+          bPeer.appendChild(ptbl);
+        }
+
+        // 4) 盘前 5 因子权重与风控门控
+        if (Array.isArray(data.factors) && data.factors.length) {
+          const bFac = addBlock(aside, "最新盘前 5 因子拆解与风控仓位");
+          bFac.appendChild(makeTable(
+            data.factors.map((f) => [
+              f.label.replace(/\s*\([^)]*\)$/, ""),
+              Math.round((f.weight || 0) * 100) + "%",
+              f.z == null ? "超期降级" : (f.z >= 0 ? "+" : "−") + Math.abs(f.z).toFixed(2),
+              f.contribution == null ? "—" : (f.contribution >= 0 ? "+" : "−") + Math.abs(f.contribution).toFixed(3),
+            ]),
+            ["盘前因子 (< T)", "权重", "Z分数", "贡献"]
+          ));
+          const rw = data.risk_wall || {};
+          const gt = data.gates || {};
+          const lk = gt.next_lockup;
+          const gateParts = [
+            rw.summary_cn || "",
+            gt.tnx_surge_veto ? "10Y美债急升否决中" : "10Y美债正常",
+            gt.open_gap_or_stretch_veto ? "高开/过热保护触发" : "开盘跳空正常",
+            lk ? (lk.label + " (" + lk.date + "，距今 " + lk.days_to + " 天)") : "无限售解禁冲击",
+          ].filter(Boolean);
+          const fNote = document.createElement("div");
+          fNote.className = "note";
+          fNote.textContent = gateParts.join(" · ");
+          bFac.appendChild(fNote);
+        }
+
+        // 5) 近期历史预测与范围命中逐笔审计表
+        const bAudit = addBlock(aside, "近期历史信号逐笔范围审计（点击定位 K 线）");
+        const sigRows = [];
+        for (let i = (data.time || []).length - 1; i >= 0 && sigRows.length < 30; i -= 1) {
+          const isB = Boolean(activeBuyFlags && activeBuyFlags[i]);
+          const isS = !isB && Boolean(activeSellFlags && activeSellFlags[i]);
+          if (!isB && !isS) continue;
+          if (signalFilter === "buy" && !isB) continue;
+          if (signalFilter === "sell" && !isS) continue;
+          sigRows.push({ i, isB });
+        }
+        if (sigRows.length) {
+          const wrap = document.createElement("div");
+          wrap.className = "stk-audit-wrap";
+          const atbl = document.createElement("table");
+          atbl.className = "stk-tbl";
+          const ahead = document.createElement("thead");
+          const ahtr = document.createElement("tr");
+          ["信号日", "方向", "开盘基准", "1~3天", "3~5天", "1~5天结果"].forEach((h) => {
+            const th = document.createElement("th");
+            th.textContent = h;
+            ahtr.appendChild(th);
+          });
+          ahead.appendChild(ahtr);
+          atbl.appendChild(ahead);
+          const abody = document.createElement("tbody");
+          sigRows.forEach(({ i, isB }) => {
+            const dStr = data.time[i];
+            const base = data.base_close ? data.base_close[i] : data.open[i];
+            const h13 = isB ? data.hit_1_3[i] : data.sell_hit_1_3[i];
+            const h35 = isB ? data.hit_3_5[i] : data.sell_hit_3_5[i];
+            const h15 = isB ? data.hit_1_5[i] : data.sell_hit_1_5[i];
+            const tr = document.createElement("tr");
+            tr.className = "stk-audit-row";
+            const cells = [
+              dStr,
+              isB ? "▲ 看涨" : "▼ 看跌",
+              base != null ? Number(base).toFixed(2) : "—",
+              h15 == null ? "…" : (h13 === 1 ? "✓ 命中" : "—"),
+              h15 == null ? "…" : (h35 === 1 ? "✓ 命中" : "—"),
+              h15 == null ? "⏳ 待结算" : (h13 === 1 ? "✓ 1~3天中" : h15 === 1 ? "✓ 4~5天补中" : "✗ 未中"),
+            ];
+            cells.forEach((txt, cIdx) => {
+              const td = document.createElement("td");
+              td.textContent = txt;
+              if (cIdx === 5 && h15 != null) {
+                td.className = h15 === 1 ? (isCn ? "stk-neg" : "stk-pos") : "";
+              }
+              tr.appendChild(td);
+            });
+            tr.addEventListener("click", () => {
+              const from = Math.max(0, i - 25);
+              const to = Math.min(data.time.length - 1, i + 25);
+              chart.timeScale().setVisibleLogicalRange({ from, to });
+              const mId = marketKey + ":" + dStr + ":" + (isB ? "BUY" : "SELL");
+              const arr = arrowByMarkerId.get(mId);
+              if (arr) openArrowPopover(arr, { pin: true });
+            });
+            abody.appendChild(tr);
+          });
+          atbl.appendChild(abody);
+          wrap.appendChild(atbl);
+          bAudit.appendChild(wrap);
+        } else {
+          const emptyEl = document.createElement("div");
+          emptyEl.className = "note";
+          emptyEl.textContent = "当前模式与筛选条件下暂无触发信号。";
+          bAudit.appendChild(emptyEl);
+        }
+      }
+
       function renderAside(marketKey, data) {
         const statsBox = document.querySelector("#stats-view-inner");
         if (!statsBox) return;
         statsBox.textContent = "";
+        if (MARKETS[marketKey] && MARKETS[marketKey].isStock) {
+          renderStockAside(statsBox, marketKey, data);
+          statsBox.scrollTop = 0;
+          return;
+        }
         renderFreqModeComparison(statsBox, data);
         if (marketKey === "spy") renderNdxAside(statsBox, data);
         else if (marketKey === "qqq") renderQqqAside(statsBox, data);
@@ -3543,6 +4100,31 @@
       function renderChampionRuleSummary(flags, sellFlags, data, mode) {
         const ruleEl = document.querySelector("#rule");
         if (!ruleEl || !data || !Array.isArray(data.time)) return;
+        const fmtPct = (num, den) => (den > 0 ? ((num / den) * 100).toFixed(1) + "%" : "—");
+        const modeTag = mode === "low" ? "低频模式" : "高频模式";
+
+        if (Array.isArray(data.hit_1_5)) {
+          const rs = computeStockRangeTally(data, flags, sellFlags);
+          const fmtR = (v) => (v == null ? "—" : (v * 100).toFixed(1) + "%");
+          ruleEl.textContent = "";
+          const line1 = document.createElement("span");
+          line1.className = "rule-line";
+          line1.textContent =
+            "总信号 " + rs.total.signals + "笔" +
+            " · 第1~3天 " + fmtR(rs.total.rate13) +
+            " · 第3~5天 " + fmtR(rs.total.rate35) +
+            " · 第1~5天 " + fmtR(rs.total.rate15) +
+            " · 未中 " + rs.total.misses + "笔";
+          const line2 = document.createElement("span");
+          line2.className = "rule-line";
+          line2.textContent =
+            "▲ 看涨 " + rs.buy.signals + "笔 (1~3天 " + fmtR(rs.buy.rate13) + " · 3~5天 " + fmtR(rs.buy.rate35) + " · 1~5天 " + fmtR(rs.buy.rate15) + ")" +
+            " · ▼ 看跌 " + rs.sell.signals + "笔 (1~5天 " + fmtR(rs.sell.rate15) + ") · " + modeTag;
+          ruleEl.appendChild(line1);
+          ruleEl.appendChild(line2);
+          return;
+        }
+
         const holdout = (data.summary && data.summary.holdout_from) || "2015-01-01";
         let bHeld = 0, bHeldHit5 = 0, bHeldHit35 = 0, bRetSum = 0, bRetN = 0, upTot = 0, upHit = 0;
         let sHeld = 0, sHeldHit5 = 0, sHeldHit35 = 0, dnTot = 0, dnHit = 0;
@@ -3576,7 +4158,6 @@
             }
           }
         }
-        const fmtPct = (num, den) => (den > 0 ? ((num / den) * 100).toFixed(1) + "%" : "—");
         const avgRetTxt = bRetN > 0 ? ((bRetSum / bRetN >= 0 ? "+" : "−") + Math.abs(bRetSum / bRetN).toFixed(2) + "%") : "—";
         const totHeld = bHeld + sHeld;
         const totHeldHits = bHeldHit5 + sHeldHit5;
@@ -3587,7 +4168,7 @@
           : "";
         const oosYears = Math.max(1, upTot / 252);
         const freqTxt = " (" + (bHeld / oosYears).toFixed(1) + "次/年)";
-        const modeTag = mode === "low"
+        const fullModeTag = mode === "low"
           ? "低频模式 (极端错杀精选)"
           : "高频模式 (常规高频主力)";
 
@@ -3606,7 +4187,7 @@
           "▼ 2015+ 样本外看跌 " + sHeld + "次" +
           " · 5d收盘胜率 " + fmtPct(sHeldHit5, sHeld) +
           " · d3/d5止盈胜率 " + fmtPct(sHeldHit35, sHeld) +
-          " · 买卖总胜率 " + fmtPct(totHeldHits, totHeld) + " (d3/d5 " + fmtPct(totHeld35, totHeld) + ") · " + modeTag;
+          " · 买卖总胜率 " + fmtPct(totHeldHits, totHeld) + " (d3/d5 " + fmtPct(totHeld35, totHeld) + ") · " + fullModeTag;
         ruleEl.appendChild(buyLine);
         ruleEl.appendChild(sellLine);
       }
@@ -3668,18 +4249,33 @@
         }
         let didUpdate = false;
         try {
-          const url = force ? "/api/refresh?force=1" : "/api/refresh";
-          const res = await fetch(url, { method: "POST" });
-          if (res.ok) {
-            const payload = await res.json();
-            if (!payload.cached) {
-              didUpdate = true;
-              cache.clear();
-              await loadMarket(activeMarket);
+          const curCfg = MARKETS[activeMarket];
+          if (curCfg && curCfg.isStock) {
+            if (force) {
+              const res = await fetch(curCfg.file + "?force=1&t=" + Date.now(), { method: "POST" });
+              if (res.ok) {
+                const payload = await res.json();
+                if (payload && payload.ok) {
+                  didUpdate = true;
+                  cache.set(curCfg.key, payload);
+                  await loadMarket(activeMarket);
+                }
+              }
             }
-          }
-          if (activeMarket === "spy" || activeMarket === "qqq") {
-            loadExtendedHours(activeMarket, { force });
+          } else {
+            const url = force ? "/api/refresh?force=1" : "/api/refresh";
+            const res = await fetch(url, { method: "POST" });
+            if (res.ok) {
+              const payload = await res.json();
+              if (!payload.cached) {
+                didUpdate = true;
+                cache.clear();
+                await loadMarket(activeMarket);
+              }
+            }
+            if (activeMarket === "spy" || activeMarket === "qqq") {
+              loadExtendedHours(activeMarket, { force });
+            }
           }
         } catch (_) {
           // Static server without /api/refresh: ignore gracefully
@@ -3704,21 +4300,32 @@
         }
       }
 
-      async function loadMarket(marketKey) {
+      let enteredStockMode = false;
+
+      async function loadMarket(marketKey, { pushHistory = false } = {}) {
         const cfg = MARKETS[marketKey] || MARKETS.spy;
         const seq = ++loadSeq;
         activeMarket = cfg.key;
         closeSignalPopover();
         closeEventPopover();
 
-        document.querySelectorAll("#market-tabs .market-tab").forEach((btn) => {
-          const isCurrent = btn.dataset.market === cfg.key;
-          btn.classList.toggle("active", isCurrent);
-          btn.setAttribute("aria-selected", String(isCurrent));
-        });
+        syncMarketTabsForMode(cfg);
+        const statsDef = asideTabDefs.find((d) => d.key === "stats");
+        if (statsDef) {
+          statsDef.title = cfg.isStock ? "范围命中 · 板块与同业分析" : "历史回测统计";
+        }
+        if (cfg.isStock && !enteredStockMode) {
+          enteredStockMode = true;
+          switchAsideTab("stats");
+        } else if (!cfg.isStock && enteredStockMode) {
+          enteredStockMode = false;
+        }
 
-        // 干净地址：/spy、/qqq、/a-shares（旧 ?market= 与 /ndx 仍兼容）
-        window.history.replaceState({}, "", cfg.path);
+        if (pushHistory && window.location.pathname !== cfg.path) {
+          window.history.pushState({}, "", cfg.path);
+        } else {
+          window.history.replaceState({}, "", cfg.path);
+        }
 
         document.title = cfg.docTitle;
         document.querySelector("#page-title").textContent = cfg.title;
@@ -3761,11 +4368,6 @@
             scheduleEventRender();
           });
 
-          renderAside(cfg.key, data);
-          loadExtendedHours(cfg.key);
-          if (newsBundle) renderNewsPanel(newsBundle);
-          loadMarketChat(cfg.key);
-          loadMajorEvents(cfg.key);
           initializingCtxbar = true;
           initCtxbar(
             data,
@@ -3778,6 +4380,9 @@
               if (engineMode === "rules" || !data.champion) {
                 applyMarkers(flags, sellFlags, data, cfg.key);
                 updateLiveCall(flags, sellFlags, data, cfg.key);
+                if (!initializingCtxbar && cfg.isStock) {
+                  renderAside(cfg.key, data);
+                }
               }
             },
             { marketKey: cfg.key }
@@ -3785,6 +4390,15 @@
           initializingCtxbar = false;
           syncEngineButtons();
           applyActiveEngine(data, cfg.key);
+          renderAside(cfg.key, data);
+          if (!cfg.isStock) loadExtendedHours(cfg.key);
+          else {
+            const extEl = document.querySelector("#extended-hours-badge");
+            if (extEl) extEl.style.display = "none";
+          }
+          if (newsBundle) renderNewsPanel(newsBundle);
+          loadMarketChat(cfg.key);
+          loadMajorEvents(cfg.key);
 
           // 页面首次打开时向后端发起一次非强制检查：
           // 1) 行情刷新：检查是否有已过收盘的残缺行或超过 5 分钟冷却的盘中行，无需刷新时毫秒级返回 cached: true
@@ -3932,7 +4546,12 @@
             b.classList.toggle("active", isActive);
             b.setAttribute("aria-pressed", String(isActive));
           });
-          if (shown.data) applyMarkers(shown.flags, shown.sellFlags, shown.data, shown.market);
+          if (shown.data) {
+            applyMarkers(shown.flags, shown.sellFlags, shown.data, shown.market);
+            if (MARKETS[shown.market] && MARKETS[shown.market].isStock) {
+              renderAside(shown.market, shown.data);
+            }
+          }
         });
       }
 
@@ -3963,7 +4582,7 @@
       document.querySelector("#market-tabs").addEventListener("click", (e) => {
         const btn = e.target.closest(".market-tab");
         if (!btn || btn.dataset.market === activeMarket) return;
-        loadMarket(btn.dataset.market);
+        loadMarket(btn.dataset.market, { pushHistory: true });
       });
 
       const toggleEventsBtn = document.querySelector("#toggle-events");
@@ -3985,9 +4604,46 @@
         togglePanel.setAttribute("aria-expanded", String(!hidden));
       });
 
-      const MARKET_BY_PATH = { "/": "spy", "/signals": "spy", "/spy": "spy", "/ndx": "spy", "/qqq": "qqq", "/a-shares": "ssec", "/ssec": "ssec" };
-      const fromPath = MARKET_BY_PATH[window.location.pathname.replace(/\/$/, "") || "/"];
-      const initialMarket = fromPath || new URLSearchParams(window.location.search).get("market");
+      const MARKET_BY_PATH = {
+        "/": "spy",
+        "/signals": "spy",
+        "/spy": "spy",
+        "/ndx": "spy",
+        "/qqq": "qqq",
+        "/a-shares": "ssec",
+        "/ssec": "ssec",
+        "/minimax": "minimax",
+        "/0100.hk": "minimax",
+        "/changjiang": "changjiang",
+        "/600900": "changjiang",
+        "/600900.ss": "changjiang",
+        "/xiangnong": "xiangnong",
+        "/300475": "xiangnong",
+        "/300475.sz": "xiangnong",
+        "/shannon": "xiangnong",
+        "/haiguang": "haiguang",
+        "/688041": "haiguang",
+        "/688041.ss": "haiguang",
+        "/hygon": "haiguang",
+        "/changxin": "changxin",
+        "/688825": "changxin",
+        "/688825.ss": "changxin",
+        "/cxmt": "changxin",
+        "/jushi": "jushi",
+        "/600176": "jushi",
+        "/600176.ss": "jushi",
+      };
+      const resolveMarketFromLocation = () => {
+        const cleanPath = (window.location.pathname.replace(/\/$/, "") || "/").toLowerCase();
+        return MARKET_BY_PATH[cleanPath] || (new URLSearchParams(window.location.search).get("market") || "").toLowerCase();
+      };
+      window.addEventListener("popstate", () => {
+        const nextKey = resolveMarketFromLocation();
+        if (MARKETS[nextKey] && nextKey !== activeMarket) {
+          loadMarket(nextKey);
+        }
+      });
+      const initialMarket = resolveMarketFromLocation();
       loadMarket(MARKETS[initialMarket] ? initialMarket : "spy");
     });
   </script>

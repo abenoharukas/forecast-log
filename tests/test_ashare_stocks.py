@@ -134,17 +134,24 @@ def test_changxin_ipo_lockup_gate_and_real_db_honest_hits_and_misses() -> None:
     assert _lockup_veto_at(date(2027, 1, 27), cx_cfg) is True
     assert _lockup_veto_at(date(2026, 12, 21), cx_cfg) is False
 
-    assert "/stock_desk.css" in ASSET_FILES
-    assert "/stock_desk.js" in ASSET_FILES
+    assert "/stock_desk.css" not in ASSET_FILES
+    assert "/stock_desk.js" not in ASSET_FILES
+    assert not (REPO_ROOT / "web" / "stock_desk.css").exists()
+    assert not (REPO_ROOT / "web" / "stock_desk.js").exists()
+
+    points_text = (REPO_ROOT / "web" / "points.html").read_text(encoding="utf-8")
+    header_html = points_text.split("</header>")[0]
     for slug, code in (("xiangnong", "300475"), ("haiguang", "688041"), ("changxin", "688825"), ("jushi", "600176")):
         assert resolve_stock_slug(slug) == slug
         assert resolve_stock_slug(code) == slug
-        assert PAGES.get(f"/{slug}") == f"web/{slug}.html"
+        assert PAGES.get(f"/{slug}") == "web/points.html"
         assert LEGACY.get(f"/{code}") == f"/{slug}"
-        assert (REPO_ROOT / "web" / f"{slug}.html").is_file()
+        assert not (REPO_ROOT / "web" / f"{slug}.html").exists()
+        assert f'"/{slug}": "{slug}"' in points_text
+        assert f'data-market="{slug}"' not in header_html
 
-    for main_html in ("points.html", "index.html", "sim.html", "agent.html"):
-        text = (REPO_ROOT / "web" / main_html).read_text(encoding="utf-8")
+    for other_html in ("index.html", "sim.html", "agent.html"):
+        text = (REPO_ROOT / "web" / other_html).read_text(encoding="utf-8")
         for forbidden in ("/xiangnong", "/haiguang", "/changxin", "/jushi", "300475", "688041", "688825", "600176"):
             assert forbidden not in text
 
@@ -157,6 +164,16 @@ def test_changxin_ipo_lockup_gate_and_real_db_honest_hits_and_misses() -> None:
             assert sh["misses"] > 0
             assert sh["hits"] + sh["misses"] == sh["signals"]
             assert 0.40 <= sh["hit"] <= 0.85
+            rs = doc["range_summary"]["holdout"]["high"]["total"]
+            assert rs["signals"] >= 15
+            assert 0.55 <= rs["rate_1_3"] <= rs["rate_1_5"] <= 0.95
+            assert rs["hits_1_5"] + rs["misses"] == rs["signals"]
+            sa = doc["sector_analysis"]
+            pa = doc["peer_analysis"]
+            assert sa["as_of"] == doc["time"][-1]
+            assert len(sa["benchmarks"]) >= 3
+            assert len(pa["peers"]) >= 2
+            assert pa["summary"]["peer_count"] == len(pa["peers"])
 
 
 def test_all_six_stocks_persisted_in_sqlite_signals_table(tmp_path: Path) -> None:

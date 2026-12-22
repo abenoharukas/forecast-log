@@ -274,12 +274,49 @@
     updateToggleUI(open);
   }
 
+  function summariseRangeStock(flags, sellFlags) {
+    const holdout = (data.summary && data.summary.holdout_from) || "1900-01-01";
+    function tally(pairs) {
+      const m = pairs.length;
+      if (!m) return { signals: 0, hits13: 0, hits35: 0, hits15: 0, misses: 0, rate13: null, rate35: null, rate15: null };
+      let c13 = 0, c35 = 0, c15 = 0;
+      pairs.forEach(([idx, isSell]) => {
+        if ((isSell ? data.sell_hit_1_3[idx] : data.hit_1_3[idx]) === 1) c13 += 1;
+        if ((isSell ? data.sell_hit_3_5[idx] : data.hit_3_5[idx]) === 1) c35 += 1;
+        if ((isSell ? data.sell_hit_1_5[idx] : data.hit_1_5[idx]) === 1) c15 += 1;
+      });
+      return {
+        signals: m,
+        hits13: c13,
+        hits35: c35,
+        hits15: c15,
+        misses: m - c15,
+        rate13: c13 / m,
+        rate35: c35 / m,
+        rate15: c15 / m,
+      };
+    }
+    const bPairs = [], sPairs = [];
+    data.time.forEach((day, idx) => {
+      if (day < holdout) return;
+      if (data.hit_1_5[idx] === null || data.hit_1_5[idx] === undefined) return;
+      if (flags[idx]) bPairs.push([idx, false]);
+      else if (sellFlags[idx]) sPairs.push([idx, true]);
+    });
+    return {
+      total: tally(bPairs.concat(sPairs)),
+      buy: tally(bPairs),
+      sell: tally(sPairs),
+    };
+  }
+
   function render() {
     if (!data) return;
     saveMarketState();
     const flags = applyContexts(selected, ruleConfig);
     const sellFlags = applySellContexts(selected, flags);
     onFlags(flags, sellFlags);
+    const isRangeStock = Array.isArray(data.hit_1_5);
     const now = summarise(flags);
     const sellNow = summariseSell(sellFlags);
     const actual = summariseActual();
@@ -298,29 +335,46 @@
       (sellNow.holdoutPrecision != null ? Math.round(sellNow.holdoutPrecision * sellNow.holdoutSignals) : 0);
     const totalHoldoutPrecision = totalHoldoutSignals ? totalHoldoutHits / totalHoldoutSignals : null;
 
+    const rangeStats = isRangeStock ? summariseRangeStock(flags, sellFlags) : null;
+
     const table = document.querySelector("#ctx-table");
     if (table) {
       table.textContent = "";
-      row(table, ["", "预测上涨 (BUY)", "真实上涨 (基率)", "预测下跌 (SELL)", "真实下跌 (基率)"], true);
-      row(table, ["样本 / 信号数", String(now.signals), String(actual.up.total), String(sellNow.signals), String(actual.down.total)]);
-      row(table, ["1–3d 命中率", pct(now.precision3), pct(actual.up.precision3), pct(sellNow.precision3), pct(actual.down.precision3)]);
-      row(table, ["4–5d 补中率", pct(now.precision45), pct(actual.up.precision45), pct(sellNow.precision45), pct(actual.down.precision45)]);
-      row(table, ["5d 收盘命中率", pct(now.precision), pct(actual.up.precision), pct(sellNow.precision), pct(actual.down.precision)]);
-      row(table, ["2015+ 样本外", pct(now.holdoutPrecision) + " (" + now.holdoutSignals + ")", pct(actual.up.holdoutPrecision), pct(sellNow.holdoutPrecision) + " (" + sellNow.holdoutSignals + ")", pct(actual.down.holdoutPrecision)]);
-      row(table, [
-        "买卖合并总准确率",
-        "全样本 " + pct(totalPrecision) + " (" + totalSignals + ")",
-        "—",
-        "2015+ " + pct(totalHoldoutPrecision) + " (" + totalHoldoutSignals + ")",
-        "—",
-      ]);
-      row(table, [
-        "最新交易日",
-        latestFlag ? "BUY" : "—",
-        "—",
-        latestSellFlag ? "SELL" : "—",
-        "—",
-      ]);
+      if (isRangeStock && rangeStats) {
+        row(table, ["范围指标", "买+卖合计", "看涨 (BUY)", "看跌 (SELL)"], true);
+        row(table, ["已结算信号数", String(rangeStats.total.signals), String(rangeStats.buy.signals), String(rangeStats.sell.signals)]);
+        row(table, ["第 1~3 天命中率", pct(rangeStats.total.rate13), pct(rangeStats.buy.rate13), pct(rangeStats.sell.rate13)]);
+        row(table, ["第 3~5 天命中率", pct(rangeStats.total.rate35), pct(rangeStats.buy.rate35), pct(rangeStats.sell.rate35)]);
+        row(table, ["第 1~5 天总命中率", pct(rangeStats.total.rate15), pct(rangeStats.buy.rate15), pct(rangeStats.sell.rate15)]);
+        row(table, ["1~5 天未中笔数", String(rangeStats.total.misses), String(rangeStats.buy.misses), String(rangeStats.sell.misses)]);
+        row(table, [
+          "最新交易日",
+          latestFlag ? "BUY" : latestSellFlag ? "SELL" : "HOLD",
+          latestFlag ? "BUY" : "—",
+          latestSellFlag ? "SELL" : "—",
+        ]);
+      } else {
+        row(table, ["", "预测上涨 (BUY)", "真实上涨 (基率)", "预测下跌 (SELL)", "真实下跌 (基率)"], true);
+        row(table, ["样本 / 信号数", String(now.signals), String(actual.up.total), String(sellNow.signals), String(actual.down.total)]);
+        row(table, ["1–3d 命中率", pct(now.precision3), pct(actual.up.precision3), pct(sellNow.precision3), pct(actual.down.precision3)]);
+        row(table, ["4–5d 补中率", pct(now.precision45), pct(actual.up.precision45), pct(sellNow.precision45), pct(actual.down.precision45)]);
+        row(table, ["5d 收盘命中率", pct(now.precision), pct(actual.up.precision), pct(sellNow.precision), pct(actual.down.precision)]);
+        row(table, ["2015+ 样本外", pct(now.holdoutPrecision) + " (" + now.holdoutSignals + ")", pct(actual.up.holdoutPrecision), pct(sellNow.holdoutPrecision) + " (" + sellNow.holdoutSignals + ")", pct(actual.down.holdoutPrecision)]);
+        row(table, [
+          "买卖合并总准确率",
+          "全样本 " + pct(totalPrecision) + " (" + totalSignals + ")",
+          "—",
+          "2015+ " + pct(totalHoldoutPrecision) + " (" + totalHoldoutSignals + ")",
+          "—",
+        ]);
+        row(table, [
+          "最新交易日",
+          latestFlag ? "BUY" : "—",
+          "—",
+          latestSellFlag ? "SELL" : "—",
+          "—",
+        ]);
+      }
     }
 
     const active = data.contexts.filter((item) => selected.has(item.key) || item.required);
@@ -334,21 +388,40 @@
     const rule = document.querySelector("#rule");
     if (rule) {
       rule.textContent = "";
-      const buyLine = document.createElement("span");
-      buyLine.className = "rule-line";
-      buyLine.textContent =
-        "▲ 预测上涨 " + now.signals +
-        " · 5d " + pct(now.precision) + " (2015+ " + pct(now.holdoutPrecision) + ") vs 基率 " + pct(actual.up.precision) +
-        " · 1-3d " + pct(now.precision3);
-      const sellLine = document.createElement("span");
-      sellLine.className = "rule-line";
-      sellLine.textContent =
-        "▼ 预测下跌 " + sellNow.signals +
-        " · 5d " + pct(sellNow.precision) + " (2015+ " + pct(sellNow.holdoutPrecision) + ") vs 基率 " + pct(actual.down.precision) +
-        " · 总准确率 " + pct(totalHoldoutPrecision) +
-        " · " + active.length + "/" + data.contexts.length + " factors (" + ruleLabel + ")";
-      rule.appendChild(buyLine);
-      rule.appendChild(sellLine);
+      if (isRangeStock && rangeStats) {
+        const line1 = document.createElement("span");
+        line1.className = "rule-line";
+        line1.textContent =
+          "总信号 " + rangeStats.total.signals + "笔" +
+          " · 1~3天 " + pct(rangeStats.total.rate13) +
+          " · 3~5天 " + pct(rangeStats.total.rate35) +
+          " · 1~5天 " + pct(rangeStats.total.rate15) +
+          " · 未中 " + rangeStats.total.misses + "笔";
+        const line2 = document.createElement("span");
+        line2.className = "rule-line";
+        line2.textContent =
+          "▲ 看涨 " + rangeStats.buy.signals + "笔 (1~5天 " + pct(rangeStats.buy.rate15) + ")" +
+          " · ▼ 看跌 " + rangeStats.sell.signals + "笔 (1~5天 " + pct(rangeStats.sell.rate15) + ")" +
+          " · 规则开关 " + active.length + "/" + data.contexts.length;
+        rule.appendChild(line1);
+        rule.appendChild(line2);
+      } else {
+        const buyLine = document.createElement("span");
+        buyLine.className = "rule-line";
+        buyLine.textContent =
+          "▲ 预测上涨 " + now.signals +
+          " · 5d " + pct(now.precision) + " (2015+ " + pct(now.holdoutPrecision) + ") vs 基率 " + pct(actual.up.precision) +
+          " · 1-3d " + pct(now.precision3);
+        const sellLine = document.createElement("span");
+        sellLine.className = "rule-line";
+        sellLine.textContent =
+          "▼ 预测下跌 " + sellNow.signals +
+          " · 5d " + pct(sellNow.precision) + " (2015+ " + pct(sellNow.holdoutPrecision) + ") vs 基率 " + pct(actual.down.precision) +
+          " · 总准确率 " + pct(totalHoldoutPrecision) +
+          " · " + active.length + "/" + data.contexts.length + " factors (" + ruleLabel + ")";
+        rule.appendChild(buyLine);
+        rule.appendChild(sellLine);
+      }
     }
 
     const statusElem = document.querySelector("#ctx-status");

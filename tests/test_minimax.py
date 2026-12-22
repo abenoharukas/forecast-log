@@ -135,15 +135,20 @@ def test_minimax_staleness_renormalization_and_blind_fail_closed(tmp_path: Path)
 
 
 def test_minimax_real_db_honest_hits_and_misses_and_route_isolation() -> None:
-    assert PAGES.get("/minimax") == "web/minimax.html"
+    assert PAGES.get("/minimax") == "web/points.html"
+    assert not (REPO_ROOT / "web" / "minimax.html").exists()
     assert LEGACY.get("/0100.hk") == "/minimax"
     assert LEGACY.get("/stocks/minimax") == "/minimax"
     assert "0100.HK" in MINIMAX_HK_SYMBOLS
 
-    for main_html in ("points.html", "index.html", "sim.html", "agent.html"):
-        text = (REPO_ROOT / "web" / main_html).read_text(encoding="utf-8")
+    for other_html in ("index.html", "sim.html", "agent.html"):
+        text = (REPO_ROOT / "web" / other_html).read_text(encoding="utf-8")
         assert "/minimax" not in text
         assert "0100.HK" not in text
+
+    points_text = (REPO_ROOT / "web" / "points.html").read_text(encoding="utf-8")
+    assert '"/minimax": "minimax"' in points_text
+    assert 'data-market="minimax"' not in points_text.split("</header>")[0]
 
     if (REPO_ROOT / "data" / "forecast.db").is_file():
         doc = compute_minimax_forecast(REPO_ROOT, auto_fetch=False)
@@ -153,3 +158,9 @@ def test_minimax_real_db_honest_hits_and_misses_and_route_isolation() -> None:
         assert sh["misses"] > 0
         assert sh["hits"] + sh["misses"] == sh["signals"]
         assert 0.35 <= sh["hit"] <= 0.85
+        rs = doc["range_summary"]["holdout"]["high"]["total"]
+        assert rs["signals"] >= 20
+        assert 0.55 <= rs["rate_1_3"] <= rs["rate_1_5"] <= 0.95
+        assert rs["hits_1_5"] + rs["misses"] == rs["signals"]
+        assert len(doc["sector_analysis"]["benchmarks"]) >= 3
+        assert len(doc["peer_analysis"]["peers"]) >= 2

@@ -103,6 +103,17 @@ PAGES = {
     "/haiguang": "web/points.html",
     "/changxin": "web/points.html",
     "/jushi": "web/points.html",
+    "/shuguang": "web/points.html",
+    "/hudian": "web/points.html",
+    "/tongfu": "web/points.html",
+    "/baiwei": "web/points.html",
+    "/zhaoshang": "web/points.html",
+    "/zhaoyi": "web/points.html",
+    "/dongshan": "web/points.html",
+    "/shenghong": "web/points.html",
+    "/jiuan": "web/points.html",
+    "/jingce": "web/points.html",
+    "/changdian": "web/points.html",
 }
 
 # 路径本身携带市场，前端据此选中标签页
@@ -119,6 +130,17 @@ MARKET_PATHS = {
     "/haiguang": "haiguang",
     "/changxin": "changxin",
     "/jushi": "jushi",
+    "/shuguang": "shuguang",
+    "/hudian": "hudian",
+    "/tongfu": "tongfu",
+    "/baiwei": "baiwei",
+    "/zhaoshang": "zhaoshang",
+    "/zhaoyi": "zhaoyi",
+    "/dongshan": "dongshan",
+    "/shenghong": "shenghong",
+    "/jiuan": "jiuan",
+    "/jingce": "jingce",
+    "/changdian": "changdian",
 }
 
 LEGACY_MARKET = {"ndx": "/spy", "spy": "/spy", "qqq": "/qqq", "ssec": "/a-shares"}
@@ -198,6 +220,76 @@ LEGACY = {
     "/600176": "/jushi",
     "/600176.ss": "/jushi",
     "/600176.sh": "/jushi",
+    "/stocks/shuguang": "/shuguang",
+    "/stocks/603019": "/shuguang",
+    "/stocks/603019.ss": "/shuguang",
+    "/603019": "/shuguang",
+    "/603019.ss": "/shuguang",
+    "/603019.sh": "/shuguang",
+    "/sugon": "/shuguang",
+    "/stocks/hudian": "/hudian",
+    "/stocks/002463": "/hudian",
+    "/stocks/002463.sz": "/hudian",
+    "/002463": "/hudian",
+    "/002463.sz": "/hudian",
+    "/wus": "/hudian",
+    "/stocks/tongfu": "/tongfu",
+    "/stocks/002156": "/tongfu",
+    "/stocks/002156.sz": "/tongfu",
+    "/002156": "/tongfu",
+    "/002156.sz": "/tongfu",
+    "/tfme": "/tongfu",
+    "/stocks/baiwei": "/baiwei",
+    "/stocks/688525": "/baiwei",
+    "/stocks/688525.ss": "/baiwei",
+    "/688525": "/baiwei",
+    "/688525.ss": "/baiwei",
+    "/688525.sh": "/baiwei",
+    "/biwin": "/baiwei",
+    "/stocks/zhaoshang": "/zhaoshang",
+    "/stocks/601872": "/zhaoshang",
+    "/stocks/601872.ss": "/zhaoshang",
+    "/601872": "/zhaoshang",
+    "/601872.ss": "/zhaoshang",
+    "/601872.sh": "/zhaoshang",
+    "/cmes": "/zhaoshang",
+    "/stocks/zhaoyi": "/zhaoyi",
+    "/stocks/603986": "/zhaoyi",
+    "/stocks/603986.ss": "/zhaoyi",
+    "/603986": "/zhaoyi",
+    "/603986.ss": "/zhaoyi",
+    "/603986.sh": "/zhaoyi",
+    "/gigadevice": "/zhaoyi",
+    "/stocks/dongshan": "/dongshan",
+    "/stocks/002384": "/dongshan",
+    "/stocks/002384.sz": "/dongshan",
+    "/002384": "/dongshan",
+    "/002384.sz": "/dongshan",
+    "/dsbj": "/dongshan",
+    "/stocks/shenghong": "/shenghong",
+    "/stocks/300476": "/shenghong",
+    "/stocks/300476.sz": "/shenghong",
+    "/300476": "/shenghong",
+    "/300476.sz": "/shenghong",
+    "/vgt": "/shenghong",
+    "/stocks/jiuan": "/jiuan",
+    "/stocks/002432": "/jiuan",
+    "/stocks/002432.sz": "/jiuan",
+    "/002432": "/jiuan",
+    "/002432.sz": "/jiuan",
+    "/andon": "/jiuan",
+    "/stocks/jingce": "/jingce",
+    "/stocks/300567": "/jingce",
+    "/stocks/300567.sz": "/jingce",
+    "/300567": "/jingce",
+    "/300567.sz": "/jingce",
+    "/stocks/changdian": "/changdian",
+    "/stocks/600584": "/changdian",
+    "/stocks/600584.ss": "/changdian",
+    "/600584": "/changdian",
+    "/600584.ss": "/changdian",
+    "/600584.sh": "/changdian",
+    "/jcet": "/changdian",
 }
 
 # 顶层静态资源：/theme.css → /web/theme.css
@@ -206,12 +298,13 @@ ASSET_DIRS = ("/fonts/", "/vendor/")
 
 
 def all_refresh_symbols(root: Path = ROOT) -> list[str]:
-    """汇总项目中所有行情品种（含信号因子、对照 ETF、A 股、VXN 波动率族及库内全部已有品种）。"""
+    """汇总项目中所有行情品种（含信号因子、对照 ETF、A 股、17 只个股及同业、VXN 波动率族及库内全部已有品种）。"""
     from forecast_log.china import CHINA_SYMBOLS
     from forecast_log.commands import COMPARE_SYMBOLS, SYMBOLS
     from forecast_log.cross import CROSS_SYMBOLS
     from forecast_log.db import list_db_symbols
     from forecast_log.features import FEATURE_SYMBOLS
+    from forecast_log.stock_signals import all_required_stock_symbols
 
     return list(
         dict.fromkeys(
@@ -221,6 +314,7 @@ def all_refresh_symbols(root: Path = ROOT) -> list[str]:
                 *CROSS_SYMBOLS,
                 *COMPARE_SYMBOLS,
                 *CHINA_SYMBOLS,
+                *all_required_stock_symbols(),
                 *list_db_symbols(root),
             )
         )

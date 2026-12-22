@@ -64,7 +64,14 @@ def fetch_command(root: Path) -> dict:
             f"{symbol} {len(series.bars)} 根，{series.bars[0].date.isoformat()} → "
             f"{last.date.isoformat()} 收盘 {last.close}（{'已收盘' if last.is_closed else '盘中未收盘'}），已存入 data/forecast.db 的 bars 表"
         )
-    for symbol in (*CROSS_SYMBOLS, *COMPARE_SYMBOLS, *CHINA_SYMBOLS):
+    from forecast_log.stock_signals import all_required_stock_symbols
+
+    extra_symbols = tuple(
+        dict.fromkeys((*CROSS_SYMBOLS, *COMPARE_SYMBOLS, *CHINA_SYMBOLS, *all_required_stock_symbols()))
+    )
+    for symbol in extra_symbols:
+        if symbol in SYMBOLS or symbol in FEATURE_SYMBOLS:
+            continue
         try:
             series = fetch_market_incremental(symbol, get_series(root, symbol), root=root)
         except (RuntimeError, OSError, ValueError) as error:

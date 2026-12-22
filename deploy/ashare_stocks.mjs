@@ -1,48 +1,36 @@
 import {
+  ALL_STOCK_ALIASES,
+  SECTOR_AND_PEER_SPECS,
   STOCK_REGISTRY,
   computeStockSignalsFromDbMap,
   requiredSymbolsForStock,
 } from "./stock_signals.mjs";
 
+const ASHARE_SLUGS = Object.keys(STOCK_REGISTRY).filter(
+  (slug) => slug !== "minimax" && slug !== "changjiang",
+);
+
 export const STOCK_CONFIGS = Object.fromEntries(
-  ["xiangnong", "haiguang", "changxin", "jushi"].map((slug) => {
+  ASHARE_SLUGS.map((slug) => {
     const cfg = STOCK_REGISTRY[slug];
+    const extraPeers = (SECTOR_AND_PEER_SPECS[slug]?.peers || []).map((p) => p.symbol);
+    const cnSyms = [...new Set([...cfg.local_symbols, ...extraPeers])];
     const req = requiredSymbolsForStock(slug);
     return [
       slug,
       {
         ...cfg,
-        cn_symbols: cfg.local_symbols,
-        macro_symbols: req.filter((s) => !cfg.local_symbols.includes(s)),
+        cn_symbols: cnSyms,
+        macro_symbols: req.filter((s) => !cnSyms.includes(s)),
       },
     ];
   }),
 );
 
-const SLUG_ALIASES = {
-  xiangnong: "xiangnong",
-  shannon: "xiangnong",
-  "300475": "xiangnong",
-  "300475.sz": "xiangnong",
-  haiguang: "haiguang",
-  hygon: "haiguang",
-  "688041": "haiguang",
-  "688041.ss": "haiguang",
-  "688041.sh": "haiguang",
-  changxin: "changxin",
-  cxmt: "changxin",
-  "688825": "changxin",
-  "688825.ss": "changxin",
-  "688825.sh": "changxin",
-  jushi: "jushi",
-  "600176": "jushi",
-  "600176.ss": "jushi",
-  "600176.sh": "jushi",
-};
-
 export function resolveStockSlug(raw) {
   if (!raw) return null;
-  return SLUG_ALIASES[String(raw).trim().toLowerCase()] || null;
+  const slug = ALL_STOCK_ALIASES[String(raw).trim().toLowerCase()] || null;
+  return slug && slug !== "minimax" && slug !== "changjiang" ? slug : null;
 }
 
 export function computeAshareStockFromRows(slug, bySym, opts = {}) {

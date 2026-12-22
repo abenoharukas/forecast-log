@@ -23,6 +23,7 @@ import { createDb } from "./db.mjs";
 import { STOCK_CONFIGS, computeAshareStockFromRows, resolveStockSlug } from "./ashare_stocks.mjs";
 import { CHANGJIANG_CN_SYMBOLS, OPTIONAL_MACRO_SYMBOLS, computeChangjiangFromRows } from "./changjiang.mjs";
 import { MINIMAX_HK_SYMBOLS, OPTIONAL_US_SYMBOLS, computeMinimaxFromRows } from "./minimax.mjs";
+import { allRequiredStockSymbols } from "./stock_signals.mjs";
 import {
   NATIONAL_TEAM_ETFS,
   computeNationalTeamHistory,
@@ -48,6 +49,17 @@ const MARKET_BY_SLUG = {
   haiguang: "haiguang",
   changxin: "changxin",
   jushi: "jushi",
+  shuguang: "shuguang",
+  hudian: "hudian",
+  tongfu: "tongfu",
+  baiwei: "baiwei",
+  zhaoshang: "zhaoshang",
+  zhaoyi: "zhaoyi",
+  dongshan: "dongshan",
+  shenghong: "shenghong",
+  jiuan: "jiuan",
+  jingce: "jingce",
+  changdian: "changdian",
 };
 const INSTRUMENT = {
   ndx: "^NDX",
@@ -60,6 +72,17 @@ const INSTRUMENT = {
   haiguang: "688041.SS",
   changxin: "688825.SS",
   jushi: "600176.SS",
+  shuguang: "603019.SS",
+  hudian: "002463.SZ",
+  tongfu: "002156.SZ",
+  baiwei: "688525.SS",
+  zhaoshang: "601872.SS",
+  zhaoyi: "603986.SS",
+  dongshan: "002384.SZ",
+  shenghong: "300476.SZ",
+  jiuan: "002432.SZ",
+  jingce: "300567.SZ",
+  changdian: "600584.SS",
 };
 const HORIZON = 5;
 const HOLDOUT = "2015-01-01";
@@ -80,6 +103,17 @@ const PAGES = {
   "/haiguang": "/web/points.html",
   "/changxin": "/web/points.html",
   "/jushi": "/web/points.html",
+  "/shuguang": "/web/points.html",
+  "/hudian": "/web/points.html",
+  "/tongfu": "/web/points.html",
+  "/baiwei": "/web/points.html",
+  "/zhaoshang": "/web/points.html",
+  "/zhaoyi": "/web/points.html",
+  "/dongshan": "/web/points.html",
+  "/shenghong": "/web/points.html",
+  "/jiuan": "/web/points.html",
+  "/jingce": "/web/points.html",
+  "/changdian": "/web/points.html",
 };
 
 const LEGACY_MARKET = { ndx: "/spy", spy: "/spy", qqq: "/qqq", ssec: "/a-shares" };
@@ -158,6 +192,76 @@ const LEGACY = {
   "/600176": "/jushi",
   "/600176.ss": "/jushi",
   "/600176.sh": "/jushi",
+  "/stocks/shuguang": "/shuguang",
+  "/stocks/603019": "/shuguang",
+  "/stocks/603019.ss": "/shuguang",
+  "/603019": "/shuguang",
+  "/603019.ss": "/shuguang",
+  "/603019.sh": "/shuguang",
+  "/sugon": "/shuguang",
+  "/stocks/hudian": "/hudian",
+  "/stocks/002463": "/hudian",
+  "/stocks/002463.sz": "/hudian",
+  "/002463": "/hudian",
+  "/002463.sz": "/hudian",
+  "/wus": "/hudian",
+  "/stocks/tongfu": "/tongfu",
+  "/stocks/002156": "/tongfu",
+  "/stocks/002156.sz": "/tongfu",
+  "/002156": "/tongfu",
+  "/002156.sz": "/tongfu",
+  "/tfme": "/tongfu",
+  "/stocks/baiwei": "/baiwei",
+  "/stocks/688525": "/baiwei",
+  "/stocks/688525.ss": "/baiwei",
+  "/688525": "/baiwei",
+  "/688525.ss": "/baiwei",
+  "/688525.sh": "/baiwei",
+  "/biwin": "/baiwei",
+  "/stocks/zhaoshang": "/zhaoshang",
+  "/stocks/601872": "/zhaoshang",
+  "/stocks/601872.ss": "/zhaoshang",
+  "/601872": "/zhaoshang",
+  "/601872.ss": "/zhaoshang",
+  "/601872.sh": "/zhaoshang",
+  "/cmes": "/zhaoshang",
+  "/stocks/zhaoyi": "/zhaoyi",
+  "/stocks/603986": "/zhaoyi",
+  "/stocks/603986.ss": "/zhaoyi",
+  "/603986": "/zhaoyi",
+  "/603986.ss": "/zhaoyi",
+  "/603986.sh": "/zhaoyi",
+  "/gigadevice": "/zhaoyi",
+  "/stocks/dongshan": "/dongshan",
+  "/stocks/002384": "/dongshan",
+  "/stocks/002384.sz": "/dongshan",
+  "/002384": "/dongshan",
+  "/002384.sz": "/dongshan",
+  "/dsbj": "/dongshan",
+  "/stocks/shenghong": "/shenghong",
+  "/stocks/300476": "/shenghong",
+  "/stocks/300476.sz": "/shenghong",
+  "/300476": "/shenghong",
+  "/300476.sz": "/shenghong",
+  "/vgt": "/shenghong",
+  "/stocks/jiuan": "/jiuan",
+  "/stocks/002432": "/jiuan",
+  "/stocks/002432.sz": "/jiuan",
+  "/002432": "/jiuan",
+  "/002432.sz": "/jiuan",
+  "/andon": "/jiuan",
+  "/stocks/jingce": "/jingce",
+  "/stocks/300567": "/jingce",
+  "/stocks/300567.sz": "/jingce",
+  "/300567": "/jingce",
+  "/300567.sz": "/jingce",
+  "/stocks/changdian": "/changdian",
+  "/stocks/600584": "/changdian",
+  "/stocks/600584.ss": "/changdian",
+  "/600584": "/changdian",
+  "/600584.ss": "/changdian",
+  "/600584.sh": "/changdian",
+  "/jcet": "/changdian",
 };
 
 const ASSET_FILES = new Set(["/theme.css", "/theme.js", "/ctxbar.js"]);
@@ -1099,7 +1203,7 @@ async function getDbState(db) {
                 MAX(s.fetched_at) AS fetched_at,
                 SUM(CASE WHEN COALESCE(b.is_closed, 1) = 0 THEN 1 ELSE 0 END) AS unclosed_count
          FROM signals s
-         LEFT JOIN bars b ON b.symbol = CASE s.market WHEN 'ndx' THEN '^NDX' WHEN 'spy' THEN 'SPY' WHEN 'qqq' THEN 'QQQ' WHEN 'minimax' THEN '0100.HK' WHEN 'changjiang' THEN '600900.SS' WHEN 'xiangnong' THEN '300475.SZ' WHEN 'haiguang' THEN '688041.SS' WHEN 'changxin' THEN '688825.SS' WHEN 'jushi' THEN '600176.SS' ELSE '000001.SS' END
+         LEFT JOIN bars b ON b.symbol = CASE s.market WHEN 'ndx' THEN '^NDX' WHEN 'spy' THEN 'SPY' WHEN 'qqq' THEN 'QQQ' WHEN 'minimax' THEN '0100.HK' WHEN 'changjiang' THEN '600900.SS' WHEN 'xiangnong' THEN '300475.SZ' WHEN 'haiguang' THEN '688041.SS' WHEN 'changxin' THEN '688825.SS' WHEN 'jushi' THEN '600176.SS' WHEN 'shuguang' THEN '603019.SS' WHEN 'hudian' THEN '002463.SZ' WHEN 'tongfu' THEN '002156.SZ' WHEN 'baiwei' THEN '688525.SS' WHEN 'zhaoshang' THEN '601872.SS' WHEN 'zhaoyi' THEN '603986.SS' WHEN 'dongshan' THEN '002384.SZ' WHEN 'shenghong' THEN '300476.SZ' WHEN 'jiuan' THEN '002432.SZ' WHEN 'jingce' THEN '300567.SZ' WHEN 'changdian' THEN '600584.SS' ELSE '000001.SS' END
                           AND b.date = s.date
          GROUP BY s.market`,
       },
@@ -1341,14 +1445,16 @@ function isSessionClosed(sessionDate, tzName = "America/New_York", now = new Dat
  */
 async function checkNeedsRefresh(db, now = new Date()) {
   const freshCutMs = now.getTime() - 5 * 60 * 1000;
+  const instSyms = [...new Set(Object.values(INSTRUMENT))];
+  const instPlaceholders = instSyms.map(() => "?").join(", ");
   const [unclosed, markets, barHeads] = await db.batch([
     { sql: "SELECT symbol, date, fetched_at FROM bars WHERE is_closed = 0" },
     { sql: "SELECT market, MAX(date) AS last_session, MAX(fetched_at) AS fetched_at FROM signals GROUP BY market" },
-    { sql: "SELECT symbol, MAX(date) AS max_date FROM bars WHERE symbol IN ('^NDX', 'SPY', 'QQQ', '000001.SS') GROUP BY symbol" },
+    { sql: `SELECT symbol, MAX(date) AS max_date FROM bars WHERE symbol IN (${instPlaceholders}) GROUP BY symbol`, params: instSyms },
   ]);
 
   const sessions = Object.fromEntries(markets.map((row) => [row.market, row.last_session]));
-  if (markets.length < 4) return { needed: true, sessions };
+  if (markets.length < Object.keys(INSTRUMENT).length) return { needed: true, sessions };
 
   const barMaxBySym = new Map(barHeads.map((r) => [r.symbol, r.max_date]));
   for (const row of markets) {
@@ -1403,6 +1509,9 @@ const FUYAO_SYMBOL_MAP = {
   "510500.SS": ["etf", "510500.SH"],
   "159919.SZ": ["etf", "159919.SZ"],
   "510880.SS": ["etf", "510880.SH"],
+  "512480.SS": ["etf", "512480.SH"],
+  "515880.SS": ["etf", "515880.SH"],
+  "512170.SS": ["etf", "512170.SH"],
   "159915.SZ": ["etf", "159915.SZ"],
 };
 
@@ -1877,7 +1986,17 @@ async function refreshFromYahoo(db, env, url, force = false) {
     );
     if (!symbolStats.length) return json({ ok: false, error: "数据库尚未初始化，请先同步数据" }, 404);
 
-    if (!force) {
+    const seenSyms = new Set(symbolStats.map((r) => r.symbol));
+    let hasMissingStockSyms = false;
+    for (const sym of allRequiredStockSymbols()) {
+      if (!seenSyms.has(sym)) {
+        seenSyms.add(sym);
+        symbolStats.push({ symbol: sym, max_date: null, min_unclosed: null });
+        hasMissingStockSyms = true;
+      }
+    }
+
+    if (!force && !hasMissingStockSyms) {
       const check = await checkNeedsRefresh(db, now);
       if (!check.needed) {
         return json({
@@ -1897,9 +2016,14 @@ async function refreshFromYahoo(db, env, url, force = false) {
 
     await mapConcurrent(symbolStats, 6, async ({ symbol, max_date: maxDate, min_unclosed: minUnclosed }) => {
       try {
-        if (!maxDate) return;
-        const anchor = minUnclosed && minUnclosed < maxDate ? minUnclosed : maxDate;
-        const startUnix = Math.floor(new Date(`${anchor}T00:00:00Z`).getTime() / 1000) - 86400 * 6;
+        let startUnix;
+        if (!maxDate) {
+          const initIso = symbol.endsWith(".HK") || symbol === "^HSI" ? "2024-12-01T00:00:00Z" : "2020-01-01T00:00:00Z";
+          startUnix = Math.floor(Date.parse(initIso) / 1000);
+        } else {
+          const anchor = minUnclosed && minUnclosed < maxDate ? minUnclosed : maxDate;
+          startUnix = Math.floor(new Date(`${anchor}T00:00:00Z`).getTime() / 1000) - 86400 * 6;
+        }
         let bars = null;
         if (symbol === "CN_RZRQ.EM") {
           bars = await fetchEastMoneyRzrqBars();

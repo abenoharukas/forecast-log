@@ -41,6 +41,17 @@ STOCK_INSTRUMENTS = {
     "haiguang": "688041.SS",
     "changxin": "688825.SS",
     "jushi": "600176.SS",
+    "shuguang": "603019.SS",
+    "hudian": "002463.SZ",
+    "tongfu": "002156.SZ",
+    "baiwei": "688525.SS",
+    "zhaoshang": "601872.SS",
+    "zhaoyi": "603986.SS",
+    "dongshan": "002384.SZ",
+    "shenghong": "300476.SZ",
+    "jiuan": "002432.SZ",
+    "jingce": "300567.SZ",
+    "changdian": "600584.SS",
 }
 
 

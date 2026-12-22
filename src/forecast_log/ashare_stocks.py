@@ -1,4 +1,4 @@
-"""A 股核心个股 5 日涨跌盘前预测与历史回测入口（香农芯创、海光信息、长鑫科技、中国巨石）。
+"""A 股 15 只核心个股 5 日涨跌盘前预测与历史回测入口（香农芯创、海光信息、长鑫科技、中国巨石、中科曙光、沪电股份、通富微电、佰维存储、招商轮船、兆易创新、东山精密、胜宏科技、九安医疗、精测电子、长电科技）。
 
 委托 `forecast_log.stock_signals` 统一盘前（`< T` 已收盘日线 + `Open[T]` 入场 → `d3 Close[T+2]` / `d5 Close[T+4]`）
 跨资产 + 宽基资金流 + T-1 量价 5 日涨跌预测与 8 色命中/猜错历史回测引擎。
@@ -16,34 +16,30 @@ import forecast_log.stock_signals as _ss
 MAX_STALENESS_DAYS = 14
 MIN_ACTIVE_FACTORS = 4
 
+ASHARE_SLUGS: tuple[str, ...] = tuple(
+    k for k in _ss.STOCK_REGISTRY if k not in ("minimax", "changjiang")
+)
+
 STOCK_CONFIGS: dict[str, dict[str, Any]] = {
     k: {
         **v,
-        "cn_symbols": v["local_symbols"],
+        "cn_symbols": tuple(
+            dict.fromkeys(
+                (
+                    *v["local_symbols"],
+                    *(p["symbol"] for p in (_ss.SECTOR_AND_PEER_SPECS.get(k, {}).get("peers") or ())),
+                )
+            )
+        ),
     }
     for k, v in _ss.STOCK_REGISTRY.items()
-    if k in ("xiangnong", "haiguang", "changxin", "jushi")
+    if k in ASHARE_SLUGS
 }
 
 SLUG_ALIASES: dict[str, str] = {
-    "xiangnong": "xiangnong",
-    "shannon": "xiangnong",
-    "300475": "xiangnong",
-    "300475.sz": "xiangnong",
-    "haiguang": "haiguang",
-    "hygon": "haiguang",
-    "688041": "haiguang",
-    "688041.ss": "haiguang",
-    "688041.sh": "haiguang",
-    "changxin": "changxin",
-    "cxmt": "changxin",
-    "688825": "changxin",
-    "688825.ss": "changxin",
-    "688825.sh": "changxin",
-    "jushi": "jushi",
-    "600176": "jushi",
-    "600176.ss": "jushi",
-    "600176.sh": "jushi",
+    alias: slug
+    for alias, slug in _ss.ALL_STOCK_ALIASES.items()
+    if slug in ASHARE_SLUGS
 }
 
 _SS_MTIME: float = 0.0
@@ -62,13 +58,18 @@ def _fresh_ss():
 
 
 def resolve_stock_slug(key: str) -> str | None:
-    return SLUG_ALIASES.get(key.strip().lower())
+    ss = _fresh_ss()
+    slug = ss.resolve_any_stock_slug(key)
+    return slug if (slug and slug not in ("minimax", "changjiang")) else None
 
 
 def all_ashare_stock_symbols() -> tuple[str, ...]:
     seen: dict[str, None] = {}
-    for slug in ("xiangnong", "haiguang", "changxin", "jushi"):
-        for s in _fresh_ss().required_symbols_for_stock(slug):
+    ss = _fresh_ss()
+    for slug in ss.STOCK_REGISTRY:
+        if slug in ("minimax", "changjiang"):
+            continue
+        for s in ss.required_symbols_for_stock(slug):
             seen[s] = None
     return tuple(seen.keys())
 

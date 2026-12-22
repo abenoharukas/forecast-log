@@ -1,0 +1,1987 @@
+"""统一盘前（`< T`）跨资产 + 宽基资金流 + 个股 T-1 量价 5 日涨跌预测与历史回测引擎。
+
+适用全部 6 只独立隐藏个股看板（与 `/qqq`、`/a-shares` 共享同一套盘前开盘入场与 8 色命中/猜错评估体系）：
+- `/minimax`    (`0100.HK`)   : MiniMax Group Inc.（港股 AI 大模型）
+- `/changjiang` (`600900.SS`) : 长江电力（A 股水电红利龙头）
+- `/xiangnong`  (`300475.SZ`) : 香农芯创（A 股 AI 存储分销与企业级存储）
+- `/haiguang`   (`688041.SS`) : 海光信息（A 股国产 CPU + DCU 算力芯片）
+- `/changxin`   (`688825.SS`) : 长鑫科技（A 股科创板国产 DRAM 存储晶圆）
+- `/jushi`      (`600176.SS`) : 中国巨石（A 股全球玻纤与 AI Low-Dk 电子布）
+
+核心铁律（100% 对齐 `/qqq` 与 `/a-shares`）：
+1. **严格开盘前口径（Strictly `< T` Closed Bars + `Open[T]` 入场）**：
+   - 在交易日 `T` 开盘（09:30 HKT/BJT）决策时，无论是美股跨资产（`^TNX`、`DX-Y.NYB`、`HYG`、`TLT`、`^VIX`、`QQQ`、`SOXX`、`MU`）、
+     本土宽基/板块对标，还是目标个股自身量价特征，**一律只读取严格早于 `T`（`bar.date < T` 且 `is_closed = 1`）的已收盘日线**。
+   - `T` 日当日仅在集合竞价开盘瞬间读取 `Open[T]` 作为真实成交入场基准（`entry = base_close = Open[T]`）及高开防追高闸门（`open_gap_veto`）；
+     `T` 日的 `High[T]`、`Low[T]`、`Close[T]`、`Volume[T]` 及任何 `>= T` 的未来/同日收盘数据绝不参与 `T` 日信号生成。
+2. **统一 3 日 / 5 日结算与透明猜错审计（Zero Overfitting）**：
+   - 入场基准 `base_close = Open[T]`，观察窗口 `T .. T+4` 共 5 个交易日收盘：
+     - `close3 = Close[T+2]`（入场起第 3 个交易日收盘），`hit3 = 1` 若 `Close[T+2] > Open[T]` 否则 `0`；
+     - `close5 = Close[T+4]`（入场起第 5 个交易日收盘），`outcome = 1` 若 `Close[T+4] > Open[T]` 否则 `0`；
+     - K 线箭头严格按结果渲染 8 色：
+       看涨 `BUY`：`▲ green`（1–3d 命中）、`▲ amber`（4–5d 命中）、`▲ grey`（5d 猜错/未命中）、`▲ blue`（最后 `<5` 根待结算）；
+       看跌 `SELL`：`▼ red`（1–3d 命中）、`▼ violet`（4–5d 命中）、`▼ grey`（5d 猜错/未命中）、`▼ pink`（待结算）。
+3. **V6.2 14 自然日陈旧上限与 Fail-Closed 盲区治理**：
+   - 全部跨资产、宽基、同业序列强制 `MAX_STALENESS_DAYS = 14` 自然日保鲜上限；
+   - 预热完成后若单个辅助因子超期缺失（有效因子 `>= 4/5`），按剩余有效权重重归一化并标注 `degraded_factors`；
+   - 若目标个股停更 `> 14` 天或有效因子 `< 4/5`，立即触发 `BLIND` 闭锁（`buy_flag = 0`、`sell_flag = 0`、仓位上限 `0%`）。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from bisect import bisect_left, bisect_right, insort
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from forecast_log import yahoo
+from forecast_log.bars import Series, save_series
+from forecast_log.db import get_series
+
+HORIZON = 5
+HOLDOUT_DEFAULT = "2020-01-01"
+MAX_STALENESS_DAYS = 14
+MIN_ACTIVE_FACTORS = 4
+TNX_SURGE_5D_BP = 0.15
+SHORT_RESONANCE_Z20 = 1.0
+SHORT_SQUEEZE_Z20 = 1.5
+HUIJIN_SHARE_Z20_THRESHOLD = 1.5
+VOL_CONFIRM_Z20 = 0.80
+VOL_SURGE_Z20 = 1.35
+OVERSOLD_EXEMPT_S5 = -1.15
+DEEP_OVERSOLD_S5 = -1.65
+GAP_VETO_Z = 1.25
+STRETCH_VETO_S5 = 1.25
+STRETCH_WEAK_VOL_Z20 = 0.80
+
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+HONG_KONG = ZoneInfo("Asia/Hong_Kong")
+
+NATIONAL_TEAM_ETFS: tuple[str, ...] = ("510300.SS", "510050.SS", "510500.SS", "159919.SZ")
+US_CORE_MACRO_SYMBOLS: tuple[str, ...] = (
+    "SPY",
+    "QQQ",
+    "^TNX",
+    "DX-Y.NYB",
+    "HYG",
+    "TLT",
+    "^VIX",
+    "SH",
+    "SDS",
+    "PSQ",
+    "QID",
+)
+
+STOCK_REGISTRY: dict[str, dict[str, Any]] = {
+    "minimax": {
+        "slug": "minimax",
+        "symbol": "0100.HK",
+        "code": "00100",
+        "exchange": "HKEX",
+        "market_type": "hk",
+        "currency": "HKD",
+        "timezone": "Asia/Hong_Kong",
+        "short_name": "MiniMax",
+        "name": "MiniMax (0100.HK)",
+        "full_name": "MINIMAX-W · MiniMax Group Inc.（稀宇科技）",
+        "holdout_from": "2026-01-09",
+        "bench_symbol": "3033.HK",
+        "bench_name": "恒生科技ETF (3033.HK)",
+        "broad_symbol": "^HSI",
+        "broad_name": "恒生指数 (^HSI)",
+        "peers": ("2513.HK", "3086.HK"),
+        "peer_labels": "2513.HK 智谱 / 3086.HK 纳指ETF",
+        "us_lead_symbol": "QQQ",
+        "us_lead_label": "纳指100 QQQ",
+        "local_symbols": ("0100.HK", "2513.HK", "3033.HK", "^HSI", "3086.HK"),
+        "macro_symbols": ("QQQ", "^VXN", "^TNX", "SPY", "DX-Y.NYB", "HYG", "TLT", "^VIX"),
+        "target_portfolio_vol": 0.18,
+        "single_stock_max_weight": 0.20,
+        "ipo_date": "2026-01-09",
+        "ipo_offer_price": 165.0,
+        "lockups": (
+            {"date": "2026-07-09", "label": "上市满 6 个月基石/Pre-IPO 解禁窗口", "pre": 12, "post": 3},
+            {"date": "2027-01-09", "label": "上市满 12 个月禁售期满窗口", "pre": 12, "post": 3},
+        ),
+    },
+    "changjiang": {
+        "slug": "changjiang",
+        "symbol": "600900.SS",
+        "code": "600900",
+        "exchange": "SSE",
+        "market_type": "cn",
+        "currency": "CNY",
+        "timezone": "Asia/Shanghai",
+        "short_name": "长江电力",
+        "name": "长江电力 (600900.SS)",
+        "full_name": "长江电力 · 中国长江电力股份有限公司",
+        "holdout_from": "2022-01-01",
+        "bench_symbol": "510880.SS",
+        "bench_name": "红利ETF (510880.SS)",
+        "broad_symbol": "000001.SS",
+        "broad_name": "上证综指 (000001.SS)",
+        "peers": ("600025.SS", "600886.SS"),
+        "peer_labels": "600025.SS 华能水电 / 600886.SS 国投电力",
+        "us_lead_symbol": "TLT",
+        "us_lead_label": "20Y+美债 TLT",
+        "local_symbols": ("600900.SS", "600025.SS", "600886.SS", "510880.SS", "510300.SS", "159915.SZ", "000001.SS"),
+        "macro_symbols": ("^TNX", "CNY=X", "TLT", "SPY", "QQQ", "DX-Y.NYB", "HYG", "^VIX"),
+        "target_portfolio_vol": 0.15,
+        "single_stock_max_weight": 0.25,
+        "lockups": (),
+    },
+    "xiangnong": {
+        "slug": "xiangnong",
+        "symbol": "300475.SZ",
+        "code": "300475",
+        "exchange": "SZSE",
+        "market_type": "cn",
+        "currency": "CNY",
+        "timezone": "Asia/Shanghai",
+        "short_name": "香农芯创",
+        "name": "香农芯创 (300475.SZ)",
+        "full_name": "香农芯创 · 香农芯创科技股份有限公司",
+        "holdout_from": "2022-01-01",
+        "bench_symbol": "512480.SS",
+        "bench_name": "半导体ETF (512480.SS)",
+        "broad_symbol": "000001.SS",
+        "broad_name": "上证综指 (000001.SS)",
+        "peers": ("688008.SS", "001309.SZ", "688525.SS"),
+        "peer_labels": "688008 澜起 / 001309 德明利 / 688525 佰维",
+        "us_lead_symbol": "MU",
+        "us_lead_label": "美光科技 MU",
+        "local_symbols": ("300475.SZ", "688008.SS", "001309.SZ", "688525.SS", "512480.SS", "510300.SS", "159915.SZ", "000001.SS"),
+        "macro_symbols": ("MU", "SOXX", "^TNX", "CNY=X", "SPY", "QQQ", "DX-Y.NYB", "HYG", "TLT", "^VIX"),
+        "target_portfolio_vol": 0.18,
+        "single_stock_max_weight": 0.18,
+        "lockups": (),
+    },
+    "haiguang": {
+        "slug": "haiguang",
+        "symbol": "688041.SS",
+        "code": "688041",
+        "exchange": "SSE",
+        "market_type": "cn",
+        "currency": "CNY",
+        "timezone": "Asia/Shanghai",
+        "short_name": "海光信息",
+        "name": "海光信息 (688041.SS)",
+        "full_name": "海光信息 · 海光信息技术股份有限公司",
+        "holdout_from": "2023-01-01",
+        "bench_symbol": "512480.SS",
+        "bench_name": "半导体ETF (512480.SS)",
+        "broad_symbol": "000001.SS",
+        "broad_name": "上证综指 (000001.SS)",
+        "peers": ("603019.SS", "688256.SS", "688008.SS"),
+        "peer_labels": "603019 中科曙光 / 688256 寒武纪 / 688008 澜起",
+        "us_lead_symbol": "SOXX",
+        "us_lead_label": "费城半导体 SOXX",
+        "local_symbols": ("688041.SS", "603019.SS", "688256.SS", "688008.SS", "512480.SS", "510300.SS", "159915.SZ", "000001.SS"),
+        "macro_symbols": ("SOXX", "^TNX", "CNY=X", "SPY", "QQQ", "DX-Y.NYB", "HYG", "TLT", "^VIX"),
+        "target_portfolio_vol": 0.18,
+        "single_stock_max_weight": 0.20,
+        "lockups": (),
+    },
+    "changxin": {
+        "slug": "changxin",
+        "symbol": "688825.SS",
+        "code": "688825",
+        "exchange": "SSE",
+        "market_type": "cn",
+        "currency": "CNY",
+        "timezone": "Asia/Shanghai",
+        "short_name": "长鑫科技",
+        "name": "长鑫科技 (688825.SS)",
+        "full_name": "长鑫科技 · 长鑫科技集团股份有限公司",
+        "holdout_from": "2026-07-27",
+        "bench_symbol": "512480.SS",
+        "bench_name": "半导体ETF (512480.SS)",
+        "broad_symbol": "000001.SS",
+        "broad_name": "上证综指 (000001.SS)",
+        "peers": ("688008.SS", "300475.SZ", "688525.SS"),
+        "peer_labels": "688008 澜起 / 300475 香农 / 688525 佰维",
+        "us_lead_symbol": "MU",
+        "us_lead_label": "美光科技 MU",
+        "local_symbols": ("688825.SS", "688008.SS", "300475.SZ", "688525.SS", "512480.SS", "510300.SS", "159915.SZ", "000001.SS"),
+        "macro_symbols": ("MU", "SOXX", "^TNX", "CNY=X", "SPY", "QQQ", "DX-Y.NYB", "HYG", "TLT", "^VIX"),
+        "target_portfolio_vol": 0.18,
+        "single_stock_max_weight": 0.15,
+        "ipo_date": "2026-07-27",
+        "ipo_offer_price": 8.66,
+        "lockups": (
+            {"date": "2027-01-27", "label": "首发网下配售 6 个月限售股解禁窗口", "pre": 12, "post": 3},
+            {"date": "2027-07-27", "label": "首发战略配售 12 个月解禁窗口", "pre": 12, "post": 3},
+        ),
+    },
+    "jushi": {
+        "slug": "jushi",
+        "symbol": "600176.SS",
+        "code": "600176",
+        "exchange": "SSE",
+        "market_type": "cn",
+        "currency": "CNY",
+        "timezone": "Asia/Shanghai",
+        "short_name": "中国巨石",
+        "name": "中国巨石 (600176.SS)",
+        "full_name": "中国巨石 · 中国巨石股份有限公司",
+        "holdout_from": "2022-01-01",
+        "bench_symbol": "510300.SS",
+        "bench_name": "沪深300ETF (510300.SS)",
+        "broad_symbol": "000001.SS",
+        "broad_name": "上证综指 (000001.SS)",
+        "peers": ("002080.SZ", "301526.SZ"),
+        "peer_labels": "002080.SZ 中材科技 / 301526.SZ 国际复材",
+        "us_lead_symbol": "SOXX",
+        "us_lead_label": "费城半导体 SOXX",
+        "local_symbols": ("600176.SS", "002080.SZ", "301526.SZ", "510300.SS", "159915.SZ", "000001.SS"),
+        "macro_symbols": ("^TNX", "CNY=X", "SOXX", "SPY", "QQQ", "DX-Y.NYB", "HYG", "TLT", "^VIX"),
+        "target_portfolio_vol": 0.16,
+        "single_stock_max_weight": 0.22,
+        "lockups": (),
+    },
+}
+
+ALL_STOCK_ALIASES: dict[str, str] = {
+    "minimax": "minimax",
+    "0100.hk": "minimax",
+    "00100": "minimax",
+    "0100": "minimax",
+    "changjiang": "changjiang",
+    "600900": "changjiang",
+    "600900.ss": "changjiang",
+    "600900.sh": "changjiang",
+    "xiangnong": "xiangnong",
+    "shannon": "xiangnong",
+    "300475": "xiangnong",
+    "300475.sz": "xiangnong",
+    "haiguang": "haiguang",
+    "hygon": "haiguang",
+    "688041": "haiguang",
+    "688041.ss": "haiguang",
+    "688041.sh": "haiguang",
+    "changxin": "changxin",
+    "cxmt": "changxin",
+    "688825": "changxin",
+    "688825.ss": "changxin",
+    "688825.sh": "changxin",
+    "jushi": "jushi",
+    "600176": "jushi",
+    "600176.ss": "jushi",
+    "600176.sh": "jushi",
+}
+
+UNIFIED_FACTOR_SPECS: tuple[dict[str, Any], ...] = (
+    {
+        "key": "cross_macro",
+        "label": "盘前跨资产风险偏好与海外映射 (D_us < T)",
+        "prior_weight": 0.24,
+        "desc": "融合 10Y 美债(20d/5d)、美元 DXY、HYG/TLT 信用利差、VIX 年均中位偏离与隔夜海外关联指数（严格 < T 收盘）。",
+    },
+    {
+        "key": "broad_liquidity",
+        "label": "本土宽基护盘资金流与市场洗盘度 (T-1)",
+        "prior_weight": 0.22,
+        "desc": "A 股采用昨日四大宽基 ETF (510300/510050/510500/159919) 成交占比 Z20 与大盘洗盘度；港股采用昨日恒科/恒指超跌洗盘与量能脉冲。",
+    },
+    {
+        "key": "peer_convergence",
+        "label": "板块与同业 T-1 领涨补涨收敛差 (T-1)",
+        "prior_weight": 0.18,
+        "desc": "同赛道可比公司昨日已收盘 5D 均值收益减个股昨日 5D 收益的因果 Z 分数（严格 < T）。",
+    },
+    {
+        "key": "pullback_elasticity",
+        "label": "个股 T-1 超跌势能释放与中周期回归 (T-1)",
+        "prior_weight": 0.20,
+        "desc": "融合昨日 20D/60D 涨幅均值回归、5D 波动率标准化伸展度 -S5 与 (50 - RSI) 超卖赔率（严格 < T）。",
+    },
+    {
+        "key": "micro_calendar",
+        "label": "个股 T-1 量价承接与月末流动性窗口 (T-1)",
+        "prior_weight": 0.16,
+        "desc": "融合昨日成交量 Z20、下影线/收盘重心 CLV 承接强度及月末月初机构调仓窗口（Turn-of-Month）。",
+    },
+)
+
+
+def resolve_any_stock_slug(key: str | None) -> str | None:
+    if not key:
+        return None
+    return ALL_STOCK_ALIASES.get(str(key).strip().lower())
+
+
+def required_symbols_for_stock(slug: str) -> tuple[str, ...]:
+    cfg = STOCK_REGISTRY[slug]
+    seen: dict[str, None] = {}
+    for s in (*cfg["local_symbols"], *cfg["macro_symbols"], *NATIONAL_TEAM_ETFS, *US_CORE_MACRO_SYMBOLS):
+        seen[s] = None
+    return tuple(seen.keys())
+
+
+def ensure_stock_bars(
+    root: Path,
+    slug: str,
+    *,
+    force_refresh: bool = False,
+    timeout: float = 25.0,
+) -> dict[str, Any]:
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    cfg = STOCK_REGISTRY[slug]
+    updated: dict[str, str] = {}
+    errors: dict[str, str] = {}
+    start_floor = date(2024, 12, 1) if cfg["market_type"] == "hk" else date(2020, 1, 1)
+
+    to_fetch: list[tuple[str, Series | None]] = []
+    for sym in (*cfg["local_symbols"], *cfg["macro_symbols"]):
+        existing = get_series(root, sym)
+        if force_refresh or existing is None or not existing.bars:
+            to_fetch.append((sym, existing))
+
+    if not to_fetch:
+        return {"fetched": False, "updated": updated, "errors": errors}
+
+    def _pull(item: tuple[str, Series | None]) -> tuple[str, Series]:
+        sym, existing = item
+        if existing is None or not existing.bars:
+            return sym, yahoo.fetch_daily(sym, timeout=timeout, start=start_floor)
+        return sym, yahoo.fetch_incremental(sym, existing, timeout=timeout)
+
+    with ThreadPoolExecutor(max_workers=min(6, len(to_fetch))) as pool:
+        futs = {pool.submit(_pull, item): item[0] for item in to_fetch}
+        for fut in as_completed(futs):
+            sym = futs[fut]
+            try:
+                _, ser = fut.result()
+                save_series(root, ser)
+                updated[sym] = ser.bars[-1].date.isoformat()
+            except Exception as exc:
+                errors[sym] = str(exc)
+
+    return {"fetched": True, "updated": updated, "errors": errors}
+
+
+# ---------------- Pure closed-form math helpers (1:1 portable to JS) ----------------
+
+def _mean(vals: list[float]) -> float:
+    return sum(vals) / len(vals) if vals else float("nan")
+
+
+def _std_pop(vals: list[float]) -> float:
+    if not vals:
+        return 0.0
+    m = sum(vals) / len(vals)
+    return math.sqrt(sum((x - m) ** 2 for x in vals) / len(vals))
+
+
+def _quantile_sorted(sorted_vals: list[float], q: float) -> float:
+    m = len(sorted_vals)
+    if m == 0:
+        return float("nan")
+    if q <= 0.0:
+        return sorted_vals[0]
+    if q >= 1.0:
+        return sorted_vals[-1]
+    pos = (m - 1) * q
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return sorted_vals[lo]
+    frac = pos - lo
+    return sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac
+
+
+def _median(vals: list[float]) -> float:
+    if not vals:
+        return float("nan")
+    return _quantile_sorted(sorted(vals), 0.50)
+
+
+def _expanding_z_list(arr: list[float], min_periods: int = 40) -> list[float]:
+    n = len(arr)
+    out = [float("nan")] * n
+    cnt = 0
+    s1 = 0.0
+    s2 = 0.0
+    for i, v in enumerate(arr):
+        if not math.isfinite(v):
+            continue
+        cnt += 1
+        s1 += v
+        s2 += v * v
+        if cnt >= min_periods:
+            mu = s1 / cnt
+            var = max(0.0, s2 / cnt - mu * mu)
+            sd = math.sqrt(var)
+            out[i] = 0.0 if sd < 1e-9 else max(-3.5, min(3.5, (v - mu) / sd))
+    return out
+
+
+def _roll_z_list(arr: list[float], window: int, min_periods: int) -> list[float]:
+    n = len(arr)
+    out = [float("nan")] * n
+    for i, v in enumerate(arr):
+        if not math.isfinite(v):
+            continue
+        wf = [arr[j] for j in range(max(0, i - window + 1), i + 1) if math.isfinite(arr[j])]
+        if len(wf) < min_periods:
+            continue
+        mu = _mean(wf)
+        sd = _std_pop(wf)
+        out[i] = 0.0 if sd < 1e-9 else max(-3.2, min(3.2, (v - mu) / sd))
+    return out
+
+
+def _log_ret_list(arr: list[float], k: int) -> list[float]:
+    n = len(arr)
+    out = [float("nan")] * n
+    for i in range(k, n):
+        a = arr[i]
+        b = arr[i - k]
+        if math.isfinite(a) and math.isfinite(b) and a > 0.0 and b > 0.0:
+            out[i] = math.log(a / b)
+    return out
+
+
+def _diff_k_list(arr: list[float], k: int) -> list[float]:
+    n = len(arr)
+    out = [float("nan")] * n
+    for i in range(k, n):
+        if math.isfinite(arr[i]) and math.isfinite(arr[i - k]):
+            out[i] = arr[i] - arr[i - k]
+    return out
+
+
+def _calc_rsi_wilder(closes: list[float], period: int) -> list[float]:
+    n = len(closes)
+    out = [float("nan")] * n
+    avg_g = float("nan")
+    avg_l = float("nan")
+    g_buf: list[float] = []
+    l_buf: list[float] = []
+    for i in range(1, n):
+        c0 = closes[i - 1]
+        c1 = closes[i]
+        if not (math.isfinite(c0) and math.isfinite(c1)):
+            continue
+        d = c1 - c0
+        g = d if d > 0.0 else 0.0
+        l = -d if d < 0.0 else 0.0
+        if not math.isfinite(avg_g):
+            g_buf.append(g)
+            l_buf.append(l)
+            if len(g_buf) == period:
+                avg_g = sum(g_buf) / period
+                avg_l = sum(l_buf) / period
+                out[i] = 100.0 if avg_l < 1e-12 else 100.0 - 100.0 / (1.0 + avg_g / avg_l)
+        else:
+            avg_g = (avg_g * (period - 1) + g) / period
+            avg_l = (avg_l * (period - 1) + l) / period
+            out[i] = 100.0 if avg_l < 1e-12 else 100.0 - 100.0 / (1.0 + avg_g / avg_l)
+    return out
+
+
+def _norm_ssec_vol(vol: float | int | None) -> float | None:
+    if vol is None:
+        return None
+    v = float(vol)
+    if not math.isfinite(v) or v <= 0.0:
+        return None
+    return v / 10000.0 if v > 50_000_000.0 else v
+
+
+def _closed_rows_from_series(series: Series | None) -> list[dict[str, Any]]:
+    if series is None or not series.bars:
+        return []
+    out: list[dict[str, Any]] = []
+    for b in series.bars:
+        if b.is_closed and math.isfinite(b.close) and b.close > 0:
+            out.append(
+                {
+                    "date": b.date.isoformat(),
+                    "ord": b.date.toordinal(),
+                    "open": float(b.open) if (b.open is not None and math.isfinite(b.open) and b.open > 0) else float(b.close),
+                    "high": float(b.high) if (b.high is not None and math.isfinite(b.high) and b.high > 0) else float(b.close),
+                    "low": float(b.low) if (b.low is not None and math.isfinite(b.low) and b.low > 0) else float(b.close),
+                    "close": float(b.close),
+                    "volume": float(b.volume) if (b.volume is not None and math.isfinite(b.volume) and b.volume >= 0) else 0.0,
+                }
+            )
+    return out
+
+
+def _intraday_tail_from_series(series: Series | None, last_closed_iso: str | None) -> dict[str, Any] | None:
+    if series is None or not series.bars:
+        return None
+    tail = series.bars[-1]
+    if tail.is_closed:
+        return None
+    t_iso = tail.date.isoformat()
+    if last_closed_iso is not None and t_iso <= last_closed_iso:
+        return None
+    return {
+        "date": t_iso,
+        "ord": tail.date.toordinal(),
+        "open": round(float(tail.open), 2) if (tail.open is not None and tail.open > 0) else round(float(tail.close), 2),
+        "high": round(float(tail.high), 2) if (tail.high is not None and tail.high > 0) else round(float(tail.close), 2),
+        "low": round(float(tail.low), 2) if (tail.low is not None and tail.low > 0) else round(float(tail.close), 2),
+        "close": round(float(tail.close), 2),
+        "volume": int(tail.volume) if tail.volume is not None else None,
+        "fetched_at": series.fetched_at,
+    }
+
+
+def _align_closed_rows(
+    target_dates: list[str],
+    target_ords: list[int],
+    rows: list[dict[str, Any]],
+    *,
+    strict_before: bool = True,
+    max_staleness_days: int = MAX_STALENESS_DAYS,
+) -> tuple[list[float], list[float], list[str | None], int | None]:
+    n = len(target_dates)
+    out_c = [float("nan")] * n
+    out_v = [float("nan")] * n
+    out_d: list[str | None] = [None] * n
+    if not rows:
+        return out_c, out_v, out_d, None
+    odates = [r["date"] for r in rows]
+    oords = [int(r["ord"]) for r in rows]
+    last_gap: int | None = None
+    for i in range(n):
+        td = target_dates[i]
+        idx = bisect_left(odates, td) - 1 if strict_before else bisect_right(odates, td) - 1
+        if idx >= 0:
+            gap = target_ords[i] - oords[idx]
+            if i == n - 1:
+                last_gap = gap
+            if gap <= max_staleness_days:
+                out_c[i] = float(rows[idx]["close"])
+                out_v[i] = float(rows[idx]["volume"])
+                out_d[i] = odates[idx]
+    return out_c, out_v, out_d, last_gap
+
+
+_US_MACRO_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
+_HUIJIN_CACHE: dict[tuple[Any, ...], dict[str, dict[str, Any]]] = {}
+
+
+def _rows_sig(rows_by_sym: dict[str, list[dict[str, Any]]], syms: tuple[str, ...]) -> tuple[Any, ...]:
+    sig: list[Any] = []
+    for s in syms:
+        r = rows_by_sym.get(s) or []
+        if r:
+            last = r[-1]
+            mid = r[len(r) // 2]
+            sig.append((s, len(r), last["date"], round(float(last["close"]), 6), round(float(mid["close"]), 6), round(float(last["volume"]), 2)))
+        else:
+            sig.append((s, 0))
+    return tuple(sig)
+
+
+def _build_us_macro_table(rows_by_sym: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    cache_key = _rows_sig(rows_by_sym, US_CORE_MACRO_SYMBOLS)
+    cached = _US_MACRO_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    anchor = rows_by_sym.get("SPY") or rows_by_sym.get("QQQ") or rows_by_sym.get("^TNX") or []
+    if len(anchor) < 60:
+        return {"dates": [], "ords": []}
+
+    u_dates = [r["date"] for r in anchor]
+    u_ords = [int(r["ord"]) for r in anchor]
+    m = len(u_dates)
+
+    tnx_c, _, _, _ = _align_closed_rows(u_dates, u_ords, rows_by_sym.get("^TNX") or [], strict_before=False)
+    dxy_c, _, _, _ = _align_closed_rows(u_dates, u_ords, rows_by_sym.get("DX-Y.NYB") or [], strict_before=False)
+    hyg_c, _, _, _ = _align_closed_rows(u_dates, u_ords, rows_by_sym.get("HYG") or [], strict_before=False)
+    tlt_c, _, _, _ = _align_closed_rows(u_dates, u_ords, rows_by_sym.get("TLT") or [], strict_before=False)
+    vix_c, _, _, _ = _align_closed_rows(u_dates, u_ords, rows_by_sym.get("^VIX") or [], strict_before=False)
+    spy_c, spy_v, _, _ = _align_closed_rows(u_dates, u_ords, rows_by_sym.get("SPY") or [], strict_before=False)
+    qqq_c, qqq_v, _, _ = _align_closed_rows(u_dates, u_ords, rows_by_sym.get("QQQ") or [], strict_before=False)
+
+    hyg_tlt = [
+        (hyg_c[i] / tlt_c[i]) if (math.isfinite(hyg_c[i]) and math.isfinite(tlt_c[i]) and tlt_c[i] > 0) else float("nan")
+        for i in range(m)
+    ]
+    vix_off = [float("nan")] * m
+    for i in range(252, m):
+        win = [vix_c[j] for j in range(i - 251, i + 1) if math.isfinite(vix_c[j]) and vix_c[j] > 0]
+        if len(win) == 252 and math.isfinite(vix_c[i]) and vix_c[i] > 0:
+            med = _median(win)
+            if med > 0:
+                vix_off[i] = math.log(vix_c[i] / med)
+
+    tnx_d20 = _diff_k_list(tnx_c, 20)
+    tnx_d5 = _diff_k_list(tnx_c, 5)
+    dxy_r20 = _log_ret_list(dxy_c, 20)
+    ht_r20 = _log_ret_list(hyg_tlt, 20)
+
+    min_exp = 60 if m < 400 else 120
+    z1 = [-x if math.isfinite(x) else float("nan") for x in _expanding_z_list(tnx_d20, min_exp)]
+    z2 = [-x if math.isfinite(x) else float("nan") for x in _expanding_z_list(tnx_d5, min_exp)]
+    z3 = [-x if math.isfinite(x) else float("nan") for x in _expanding_z_list(dxy_r20, min_exp)]
+    z4 = _expanding_z_list(ht_r20, min_exp)
+    z5 = _expanding_z_list(vix_off, min_exp)
+
+    comp = [float("nan")] * m
+    warmed = False
+    for i in range(m):
+        vals = [z1[i], z2[i], z3[i], z4[i], z5[i]]
+        fin = [v for v in vals if math.isfinite(v)]
+        if len(fin) == 5:
+            warmed = True
+        if len(fin) == 5 or (warmed and len(fin) >= 4):
+            comp[i] = sum(fin) / len(fin)
+
+    q90 = [float("nan")] * m
+    q50 = [float("nan")] * m
+    q10 = [float("nan")] * m
+    hist_sorted: list[float] = []
+    min_q_hist = min(252, max(30, m // 3))
+    for i, val in enumerate(comp):
+        if math.isfinite(val):
+            insort(hist_sorted, val)
+            if len(hist_sorted) >= min_q_hist:
+                q90[i] = _quantile_sorted(hist_sorted, 0.90)
+                q50[i] = _quantile_sorted(hist_sorted, 0.50)
+                q10[i] = _quantile_sorted(hist_sorted, 0.10)
+
+    qqq_spy = [
+        (qqq_c[i] / spy_c[i]) if (math.isfinite(qqq_c[i]) and math.isfinite(spy_c[i]) and spy_c[i] > 0) else float("nan")
+        for i in range(m)
+    ]
+    qqq_spy_r20 = _log_ret_list(qqq_spy, 20)
+
+    sh_c, sh_v, _, _ = _align_closed_rows(u_dates, u_ords, rows_by_sym.get("SH") or [], strict_before=False)
+    sds_c, sds_v, _, _ = _align_closed_rows(u_dates, u_ords, rows_by_sym.get("SDS") or [], strict_before=False)
+    psq_c, psq_v, _, _ = _align_closed_rows(u_dates, u_ords, rows_by_sym.get("PSQ") or [], strict_before=False)
+    qid_c, qid_v, _, _ = _align_closed_rows(u_dates, u_ords, rows_by_sym.get("QID") or [], strict_before=False)
+    short_log = [float("nan")] * m
+    for i in range(m):
+        if all(
+            math.isfinite(x) and x > 0
+            for x in (sh_c[i], sh_v[i], sds_c[i], sds_v[i], psq_c[i], psq_v[i], qid_c[i], qid_v[i], spy_c[i], spy_v[i], qqq_c[i], qqq_v[i])
+        ):
+            num = sh_c[i] * sh_v[i] + 2.0 * sds_c[i] * sds_v[i] + psq_c[i] * psq_v[i] + 2.0 * qid_c[i] * qid_v[i]
+            den = spy_c[i] * spy_v[i] + qqq_c[i] * qqq_v[i]
+            if num > 0 and den > 0:
+                short_log[i] = math.log(num / den)
+    short_z20 = _roll_z_list(short_log, 20, 20)
+
+    res = {
+        "dates": u_dates,
+        "ords": u_ords,
+        "comp": comp,
+        "q90": q90,
+        "q50": q50,
+        "q10": q10,
+        "f3_dxy": z3,
+        "f4_hyg": z4,
+        "tnx_c": tnx_c,
+        "tnx_d5": tnx_d5,
+        "qqq_spy_r20": qqq_spy_r20,
+        "short_z20": short_z20,
+    }
+    if len(_US_MACRO_CACHE) > 8:
+        _US_MACRO_CACHE.clear()
+    _US_MACRO_CACHE[cache_key] = res
+    return res
+
+
+def _build_huijin_table(rows_by_sym: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+    cache_key = _rows_sig(rows_by_sym, ("000001.SS", *NATIONAL_TEAM_ETFS))
+    cached = _HUIJIN_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    ssec_rows = rows_by_sym.get("000001.SS") or []
+    if not ssec_rows:
+        return {}
+    ssec_denom: dict[str, float] = {}
+    for r in ssec_rows:
+        nv = _norm_ssec_vol(r["volume"])
+        if nv is not None and nv > 0 and r["close"] > 0:
+            ssec_denom[r["date"]] = float(r["close"]) * nv
+    if not ssec_denom:
+        return {}
+
+    per_z: dict[str, dict[str, float]] = {}
+    per_yi: dict[str, dict[str, float]] = {}
+    for sym in NATIONAL_TEAM_ETFS:
+        erows = rows_by_sym.get(sym) or []
+        pts_d: list[str] = []
+        pts_v: list[float] = []
+        yi_m: dict[str, float] = {}
+        for r in erows:
+            if r["close"] > 0 and r["volume"] > 0:
+                dv = float(r["close"]) * float(r["volume"])
+                yi_m[r["date"]] = dv / 1e8
+                den = ssec_denom.get(r["date"])
+                if den and den > 0:
+                    pts_d.append(r["date"])
+                    pts_v.append(math.log(dv / den))
+        per_yi[sym] = yi_m
+        if len(pts_v) >= 20:
+            z_arr = _roll_z_list(pts_v, 20, 20)
+            per_z[sym] = {pts_d[k]: z_arr[k] for k in range(len(pts_d)) if math.isfinite(z_arr[k])}
+
+    out: dict[str, dict[str, Any]] = {}
+    for d_iso in sorted(ssec_denom):
+        zs = [per_z[sym][d_iso] for sym in NATIONAL_TEAM_ETFS if sym in per_z and d_iso in per_z[sym]]
+        total_yi = sum(per_yi[sym][d_iso] for sym in NATIONAL_TEAM_ETFS if sym in per_yi and d_iso in per_yi[sym])
+        if not zs and total_yi <= 0:
+            continue
+        mz = _mean(zs) if zs else None
+        trig = bool(len(zs) >= 3 and mz is not None and mz >= HUIJIN_SHARE_Z20_THRESHOLD)
+        out[d_iso] = {
+            "date": d_iso,
+            "active_count": len(zs),
+            "mean_z20": mz,
+            "total_rmb_yi": round(total_yi, 2),
+            "triggered": trig,
+        }
+    if len(_HUIJIN_CACHE) > 8:
+        _HUIJIN_CACHE.clear()
+    _HUIJIN_CACHE[cache_key] = out
+    return out
+
+
+def _days_to_next_event(sorted_event_ords: list[int], cur_ord: int) -> int:
+    if not sorted_event_ords:
+        return 999
+    pos = bisect_left(sorted_event_ords, cur_ord)
+    return (sorted_event_ords[pos] - cur_ord) if pos < len(sorted_event_ords) else 999
+
+
+def _lockup_active_at(cur_ord: int, lockups: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> tuple[bool, dict[str, Any] | None]:
+    active = False
+    nearest: dict[str, Any] | None = None
+    nearest_days: int | None = None
+    for lk in lockups:
+        ev_ord = date.fromisoformat(lk["date"]).toordinal()
+        days_to = ev_ord - cur_ord
+        pre_d = int(lk.get("pre", 12))
+        post_d = int(lk.get("post", 3))
+        if -post_d <= days_to <= pre_d:
+            active = True
+        if days_to >= -post_d and (nearest_days is None or days_to < nearest_days):
+            nearest_days = days_to
+            nearest = {
+                "date": lk["date"],
+                "label": lk["label"],
+                "days_to": days_to,
+                "in_window": -post_d <= days_to <= pre_d,
+                "is_lockup": True,
+            }
+    return active, nearest
+
+
+def _stock_contexts(cfg: dict[str, Any], first_day: str | None) -> list[dict[str, Any]]:
+    is_hk = cfg["market_type"] == "hk"
+    broad_lbl = (
+        "HK Tech panic-washout surge (3033.HK Washout Z ≥ +1.35)"
+        if is_hk
+        else "National Team broad-ETF surge (Share Z20 ≥ +1.5)"
+    )
+    broad_note = (
+        "昨日恒生科技 3033.HK 超跌放量洗盘 Z ≥ +1.35 时触发港股买点并豁免个股放量门槛"
+        if is_hk
+        else "昨日四大宽基 ETF (510300/510050/510500/159919) 占大盘成交比均值 Z20 ≥ +1.5 触发护盘买点并屏蔽做空"
+    )
+    return [
+        {
+            "key": "composite",
+            "label": "Pre-open 5-factor trend & cross-asset composite (≥ 90th pct)",
+            "kind": "trigger",
+            "required": True,
+            "note": "严格开盘前 (< T) 跨资产 5 因子复合得分达到扩张历史前 10% 分位时触发买点",
+            "available_from": first_day,
+        },
+        {
+            "key": "cal_cpi",
+            "label": "CPI window (0–3 days before, score ≥ median)",
+            "kind": "trigger",
+            "default": True,
+            "note": "距下一次美国 CPI 披露 0–3 天且盘前复合分 ≥ 历史中位数时增补买点",
+            "available_from": first_day,
+        },
+        {
+            "key": "cal_nfp",
+            "label": "NFP window (3–7 days before, score ≥ median)",
+            "kind": "trigger",
+            "default": True,
+            "note": "距下一次非农就业 NFP 披露 3–7 天且盘前复合分 ≥ 历史中位数时增补买点",
+            "available_from": first_day,
+        },
+        {
+            "key": "huijin_etf_buy",
+            "label": broad_lbl,
+            "kind": "trigger",
+            "default": True,
+            "note": broad_note,
+            "available_from": first_day,
+        },
+        {
+            "key": "ssec_vol_confirm",
+            "label": f"{cfg['short_name']} T-1 volume / peer confirmation (Vol Z20 ≥ +0.8, rescue/oversold exempt)",
+            "kind": "buy_confirm",
+            "default": True,
+            "exempt_triggers": ["huijin_etf_buy"],
+            "exempt_by": ["ssec_oversold_exempt"],
+            "note": "T-1 放量或同业共振确认：盘前常规买点需昨日个股成交量 Z20 ≥ +0.8 或同业领涨确认（宽基护盘脉冲与 S5 ≤ -1.15 深跌坑自动豁免）",
+            "available_from": first_day,
+        },
+        {
+            "key": "ssec_oversold_exempt",
+            "label": f"{cfg['short_name']} T-1 deep-oversold exemption (S5 ≤ -1.15 or RSI ≤ 38)",
+            "kind": "buy_exempt",
+            "default": True,
+            "note": "深跌负势能地量豁免：昨日个股 5 日无量纲跌幅 S5 ≤ -1.15 或 RSI ≤ 38 时豁免放量门槛，保留缩量回调买点",
+            "available_from": first_day,
+        },
+        {
+            "key": "tnx_surge_veto",
+            "label": "US 10Y Treasury pre-open guard (5d ≥ +15bp)",
+            "kind": "veto",
+            "required": True,
+            "note": "基本必选否决：开盘前 10Y 美债收益率 5 日急升 ≥ +15bp 时否决追多",
+            "available_from": first_day,
+        },
+        {
+            "key": "stock_gap_veto",
+            "label": f"{cfg['short_name']} open gap (Gap Z > +1.25) & high-stretch guard",
+            "kind": "veto",
+            "default": True,
+            "note": "开盘防追高与限售解禁门控：T 日开盘大幅高开 (Gap Z > +1.25)、T-1 高位无量虚涨 (S5 ≥ +1.25 且 Vol Z20 < +0.8) 或处于首发解禁保护窗时否决买入",
+            "available_from": first_day,
+        },
+        {
+            "key": "short_vol_resonance",
+            "label": "Short-volume / T-1 overbought resonance (Short Z20 ≥ +1.0 or S5 ≥ +1.0)",
+            "kind": "sell_confirm",
+            "default": True,
+            "note": "卖出共振确认：盘前复合分 ≤ 10% 分位，且叠加隔夜反向 ETF 做空放量 (Z20 ≥ +1.0) 或昨日短线过热拉伸 (S5 ≥ +1.0) 时确认看跌信号",
+            "available_from": first_day,
+        },
+    ]
+
+
+def compute_stock_signals_from_rows(
+    slug: str,
+    rows_by_sym: dict[str, list[dict[str, Any]]],
+    *,
+    calendar: dict[str, list[str]] | None = None,
+    intraday_preview: dict[str, Any] | None = None,
+    fetched_at: str | None = None,
+    reference_date_iso: str | None = None,
+    refresh_meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    cfg = STOCK_REGISTRY[slug]
+    target_sym = cfg["symbol"]
+    is_hk = cfg["market_type"] == "hk"
+    closed_rows = rows_by_sym.get(target_sym) or []
+
+    min_bars_needed = 22 if len(closed_rows) < 150 else 32
+    if len(closed_rows) < min_bars_needed:
+        raise RuntimeError(f"{target_sym} 已收盘日线不足（当前 {len(closed_rows)} 根，至少需要 {min_bars_needed} 根）")
+
+    session_rows = [dict(r, is_closed=1) for r in closed_rows]
+    if (
+        intraday_preview is not None
+        and intraday_preview.get("date")
+        and str(intraday_preview["date"]) > closed_rows[-1]["date"]
+        and intraday_preview.get("open") is not None
+        and float(intraday_preview["open"]) > 0
+    ):
+        ic = float(intraday_preview.get("close") or intraday_preview["open"])
+        io = float(intraday_preview["open"])
+        ih = float(intraday_preview.get("high") or max(io, ic))
+        il = float(intraday_preview.get("low") or min(io, ic))
+        iv = float(intraday_preview.get("volume") or 0.0)
+        d_iso = str(intraday_preview["date"])
+        session_rows.append(
+            {
+                "date": d_iso,
+                "ord": date.fromisoformat(d_iso).toordinal(),
+                "open": io,
+                "high": ih,
+                "low": il,
+                "close": ic,
+                "volume": iv,
+                "is_closed": 0,
+            }
+        )
+
+    n = len(session_rows)
+    dates = [r["date"] for r in session_rows]
+    ords = [int(r["ord"]) for r in session_rows]
+    opens = [float(r["open"]) for r in session_rows]
+    highs = [float(r["high"]) for r in session_rows]
+    lows = [float(r["low"]) for r in session_rows]
+    closes = [float(r["close"]) for r in session_rows]
+    volumes = [int(round(float(r["volume"]))) for r in session_rows]
+    is_closed_col = [int(r["is_closed"]) for r in session_rows]
+
+    is_short = len(closed_rows) < 150
+    is_medium = len(closed_rows) < 320
+    z_win = 30 if is_short else (60 if is_medium else 120)
+    z_min = 8 if is_short else (14 if is_medium else 22)
+    rsi_period = 7 if is_short else 14
+    warmup = 15 if is_short else (25 if is_medium else 45)
+
+    c_prev = [float("nan")] * n
+    o_prev = [float("nan")] * n
+    h_prev = [float("nan")] * n
+    l_prev = [float("nan")] * n
+    v_prev = [float("nan")] * n
+    for i in range(1, n):
+        c_prev[i] = closes[i - 1]
+        o_prev[i] = opens[i - 1]
+        h_prev[i] = highs[i - 1]
+        l_prev[i] = lows[i - 1]
+        v_prev[i] = float(volumes[i - 1])
+
+    r1_p = _log_ret_list(c_prev, 1)
+    r5_p = _log_ret_list(c_prev, 5)
+    r20_p = _log_ret_list(c_prev, 20)
+    r60_p = _log_ret_list(c_prev, 60)
+
+    sig20 = [float("nan")] * n
+    atr20_pct = [float("nan")] * n
+    for i in range(7, n):
+        rw = [r1_p[j] for j in range(max(2, i - 19), i + 1) if math.isfinite(r1_p[j])]
+        if len(rw) >= 5:
+            sig20[i] = max(_std_pop(rw), 0.005)
+        tr_w: list[float] = []
+        for j in range(max(2, i - 19), i + 1):
+            if math.isfinite(h_prev[j]) and math.isfinite(l_prev[j]) and math.isfinite(c_prev[j - 1]) and c_prev[j - 1] > 0:
+                tr = max(
+                    h_prev[j] - l_prev[j],
+                    abs(h_prev[j] - c_prev[j - 1]),
+                    abs(l_prev[j] - c_prev[j - 1]),
+                )
+                tr_w.append(tr / c_prev[j - 1])
+        if len(tr_w) >= 5:
+            atr20_pct[i] = _mean(tr_w)
+
+    s5_p = [
+        (r5_p[i] / (math.sqrt(5.0) * sig20[i])) if (math.isfinite(r5_p[i]) and math.isfinite(sig20[i]) and sig20[i] > 0) else float("nan")
+        for i in range(n)
+    ]
+    rsi_p = _calc_rsi_wilder(c_prev, rsi_period)
+    log_vp = [math.log(v_prev[i]) if (math.isfinite(v_prev[i]) and v_prev[i] > 0) else float("nan") for i in range(n)]
+    vol_z20 = _roll_z_list(log_vp, 20 if not is_short else 12, 8 if not is_short else 6)
+
+    clv_wick_raw = [float("nan")] * n
+    for i in range(1, n):
+        if math.isfinite(h_prev[i]) and math.isfinite(l_prev[i]) and math.isfinite(c_prev[i]) and math.isfinite(o_prev[i]):
+            rng = max(h_prev[i] - l_prev[i], 1e-6)
+            clv = ((c_prev[i] - l_prev[i]) - (h_prev[i] - c_prev[i])) / rng
+            lwick = (min(o_prev[i], c_prev[i]) - l_prev[i]) / rng
+            uwick = (h_prev[i] - max(o_prev[i], c_prev[i])) / rng
+            clv_wick_raw[i] = 0.50 * clv + 0.50 * (lwick - uwick)
+
+    gap_ret = [float("nan")] * n
+    gap_z = [0.0] * n
+    for i in range(1, n):
+        if opens[i] > 0 and math.isfinite(c_prev[i]) and c_prev[i] > 0:
+            gr = math.log(opens[i] / c_prev[i])
+            gap_ret[i] = opens[i] / c_prev[i] - 1.0
+            s_ref = sig20[i] if (math.isfinite(sig20[i]) and sig20[i] > 0) else 0.02
+            gap_z[i] = max(-6.0, min(6.0, gr / s_ref))
+
+    feed_gaps: dict[str, int | None] = {}
+    bench_c, bench_v, _, bench_gap = _align_closed_rows(dates, ords, rows_by_sym.get(cfg["bench_symbol"]) or [], strict_before=True)
+    broad_c, broad_v, _, broad_gap = _align_closed_rows(dates, ords, rows_by_sym.get(cfg["broad_symbol"]) or [], strict_before=True)
+    us_lead_c, _, _, us_lead_gap = _align_closed_rows(dates, ords, rows_by_sym.get(cfg["us_lead_symbol"]) or [], strict_before=True)
+    feed_gaps[cfg["bench_symbol"]] = bench_gap
+    feed_gaps[cfg["broad_symbol"]] = broad_gap
+    feed_gaps[cfg["us_lead_symbol"]] = us_lead_gap
+
+    peer_closes: list[list[float]] = []
+    for psym in cfg["peers"]:
+        pc, _, _, pgap = _align_closed_rows(dates, ords, rows_by_sym.get(psym) or [], strict_before=True)
+        peer_closes.append(pc)
+        feed_gaps[psym] = pgap
+
+    us_tbl = _build_us_macro_table(rows_by_sym)
+    u_dates = us_tbl["dates"]
+    u_ords = us_tbl["ords"]
+    nt_tbl = _build_huijin_table(rows_by_sym) if not is_hk else {}
+    nt_dates = sorted(nt_tbl.keys())
+
+    cpi_ords = sorted(date.fromisoformat(d).toordinal() for d in (calendar or {}).get("cpi", []))
+    nfp_ords = sorted(date.fromisoformat(d).toordinal() for d in (calendar or {}).get("nfp", []))
+
+    bench_r5 = _log_ret_list(bench_c, 5)
+    bench_r10 = _log_ret_list(bench_c, 10)
+    broad_r5 = _log_ret_list(broad_c, 5)
+    us_lead_r3 = _log_ret_list(us_lead_c, 3)
+    us_lead_z = _roll_z_list(us_lead_r3, z_win, z_min)
+    bench_vz = _roll_z_list([math.log(v) if (math.isfinite(v) and v > 0) else float("nan") for v in bench_v], 20, 8)
+
+    peer_k = 3 if is_short else 5
+    self_rk = _log_ret_list(c_prev, peer_k)
+    peer_rks = [_log_ret_list(pc, peer_k) for pc in peer_closes]
+    peer_lag_raw = [float("nan")] * n
+    for i in range(n):
+        if math.isfinite(self_rk[i]):
+            pvals = [pr[i] for pr in peer_rks if math.isfinite(pr[i])]
+            if pvals:
+                peer_lag_raw[i] = _mean(pvals) - self_rk[i]
+
+    hs300_c, hs300_v, _, _ = _align_closed_rows(dates, ords, rows_by_sym.get("510300.SS") or [], strict_before=True)
+    cyb_c, cyb_v, _, _ = _align_closed_rows(dates, ords, rows_by_sym.get("159915.SZ") or [], strict_before=True)
+    broad_etf_dv = [
+        math.log(hs300_c[i] * hs300_v[i] + (cyb_c[i] * cyb_v[i] if (math.isfinite(cyb_c[i]) and math.isfinite(cyb_v[i]) and cyb_v[i] > 0) else 0.0))
+        if (math.isfinite(hs300_c[i]) and math.isfinite(hs300_v[i]) and hs300_c[i] > 0 and hs300_v[i] > 0)
+        else float("nan")
+        for i in range(n)
+    ]
+    broad_etf_dv_z20 = _roll_z_list(broad_etf_dv, 20, 10)
+
+    raw_f1 = [float("nan")] * n
+    raw_f2 = [float("nan")] * n
+    raw_f3 = peer_lag_raw
+    raw_f4 = [float("nan")] * n
+    raw_f5 = [float("nan")] * n
+
+    us_ref_dates: list[str | None] = [None] * n
+    us_comp_aligned = [float("nan")] * n
+    us_q90_aligned = [float("nan")] * n
+    us_q10_aligned = [float("nan")] * n
+    us_f3_dxy = [0.0] * n
+    us_f4_hyg = [0.0] * n
+    us_qs20 = [0.0] * n
+    us_tnx_c = [float("nan")] * n
+    us_tnx_d5 = [float("nan")] * n
+    us_short_z = [float("nan")] * n
+    us_comp_hit = [0] * n
+    us_sell_hit = [0] * n
+    cal_cpi_col = [0] * n
+    cal_nfp_col = [0] * n
+    tnx_veto_col = [0] * n
+    huijin_z_col = [0.0] * n
+    huijin_buy_col = [0] * n
+
+    for i in range(n):
+        d_iso = dates[i]
+        d_ord = ords[i]
+
+        has_us = False
+        if u_dates:
+            uidx = bisect_left(u_dates, d_iso) - 1
+            if uidx >= 0 and (d_ord - u_ords[uidx]) <= MAX_STALENESS_DAYS:
+                us_ref_dates[i] = u_dates[uidx]
+                uc = us_tbl["comp"][uidx]
+                us_tnx_c[i] = us_tbl["tnx_c"][uidx]
+                us_tnx_d5[i] = us_tbl["tnx_d5"][uidx]
+                us_short_z[i] = us_tbl["short_z20"][uidx]
+                if math.isfinite(us_tnx_d5[i]) and us_tnx_d5[i] >= TNX_SURGE_5D_BP:
+                    tnx_veto_col[i] = 1
+                if math.isfinite(uc):
+                    has_us = True
+                    us_comp_aligned[i] = uc
+                    us_q90_aligned[i] = us_tbl["q90"][uidx]
+                    us_q10_aligned[i] = us_tbl["q10"][uidx]
+                    if math.isfinite(us_tbl["f3_dxy"][uidx]):
+                        us_f3_dxy[i] = us_tbl["f3_dxy"][uidx]
+                    if math.isfinite(us_tbl["f4_hyg"][uidx]):
+                        us_f4_hyg[i] = us_tbl["f4_hyg"][uidx]
+                    if math.isfinite(us_tbl["qqq_spy_r20"][uidx]):
+                        us_qs20[i] = us_tbl["qqq_spy_r20"][uidx]
+                    if math.isfinite(us_tbl["q90"][uidx]) and uc >= us_tbl["q90"][uidx]:
+                        us_comp_hit[i] = 1
+                    if math.isfinite(us_tbl["q10"][uidx]) and uc <= us_tbl["q10"][uidx]:
+                        us_sell_hit[i] = 1
+                    if math.isfinite(us_tbl["q50"][uidx]) and uc >= us_tbl["q50"][uidx]:
+                        if _days_to_next_event(cpi_ords, d_ord) <= 3:
+                            cal_cpi_col[i] = 1
+                        nfp_d = _days_to_next_event(nfp_ords, d_ord)
+                        if 3 <= nfp_d <= 7:
+                            cal_nfp_col[i] = 1
+
+        if has_us:
+            ul = us_lead_z[i] if math.isfinite(us_lead_z[i]) else 0.0
+            raw_f1[i] = 0.72 * us_comp_aligned[i] + 0.28 * ul
+        elif math.isfinite(us_lead_z[i]):
+            raw_f1[i] = us_lead_z[i]
+        elif is_hk:
+            hk_ndq_c, _, _, _ = _align_closed_rows([d_iso], [d_ord], rows_by_sym.get("3086.HK") or [], strict_before=True)
+            if math.isfinite(hk_ndq_c[0]) and math.isfinite(broad_r5[i]):
+                raw_f1[i] = -broad_r5[i]
+        elif math.isfinite(broad_r5[i]) and math.isfinite(bench_r5[i]):
+            raw_f1[i] = 0.5 * (-broad_r5[i]) + 0.5 * bench_r5[i]
+
+        if is_hk:
+            if math.isfinite(bench_r10[i]):
+                bv = bench_vz[i] if math.isfinite(bench_vz[i]) else 0.0
+                wash = -bench_r10[i] * 8.0 + 0.25 * max(0.0, bv)
+                raw_f2[i] = wash
+                huijin_z_col[i] = wash
+                if wash >= 1.35:
+                    huijin_buy_col[i] = 1
+        else:
+            nt_idx = bisect_left(nt_dates, d_iso) - 1
+            hz = float("nan")
+            if nt_idx >= 0 and (d_ord - date.fromisoformat(nt_dates[nt_idx]).toordinal()) <= MAX_STALENESS_DAYS:
+                rec = nt_tbl[nt_dates[nt_idx]]
+                if rec.get("mean_z20") is not None:
+                    hz = float(rec["mean_z20"])
+                if rec.get("triggered"):
+                    huijin_buy_col[i] = 1
+            elif math.isfinite(broad_etf_dv_z20[i]):
+                hz = broad_etf_dv_z20[i]
+                if hz >= HUIJIN_SHARE_Z20_THRESHOLD:
+                    huijin_buy_col[i] = 1
+            if math.isfinite(hz):
+                huijin_z_col[i] = hz
+            if math.isfinite(broad_r5[i]):
+                raw_f2[i] = -broad_r5[i] * 8.0 + 0.45 * (hz if math.isfinite(hz) else 0.0)
+            elif math.isfinite(hz):
+                raw_f2[i] = hz
+
+        r_med = r60_p[i] if math.isfinite(r60_p[i]) else r20_p[i]
+        if math.isfinite(s5_p[i]) or math.isfinite(rsi_p[i]):
+            s5_term = -0.45 * max(-2.2, min(2.2, s5_p[i])) if math.isfinite(s5_p[i]) else 0.0
+            rsi_term = 0.35 * ((50.0 - rsi_p[i]) / 15.0) if math.isfinite(rsi_p[i]) else 0.0
+            med_term = -3.0 * max(-0.22, min(0.22, r_med)) if math.isfinite(r_med) else 0.0
+            raw_f4[i] = s5_term + rsi_term + med_term
+
+        day_num = int(d_iso[8:10])
+        tom = 1.0 if (day_num <= 4 or day_num >= 27) else 0.0
+        if math.isfinite(vol_z20[i]) or math.isfinite(clv_wick_raw[i]):
+            vz_t = 0.35 * max(-1.0, min(2.2, vol_z20[i])) if math.isfinite(vol_z20[i]) else 0.0
+            cw_t = 0.40 * clv_wick_raw[i] if math.isfinite(clv_wick_raw[i]) else 0.0
+            raw_f5[i] = vz_t + cw_t + 0.55 * tom
+
+    z_f1 = _roll_z_list(raw_f1, z_win, z_min)
+    z_f2 = _roll_z_list(raw_f2, z_win, z_min)
+    z_f3 = _roll_z_list(raw_f3, z_win, z_min)
+    z_f4 = _roll_z_list(raw_f4, z_win, z_min)
+    z_f5 = _roll_z_list(raw_f5, z_win, z_min)
+    z_cols = [z_f1, z_f2, z_f3, z_f4, z_f5]
+    prior_weights = [float(s["prior_weight"]) for s in UNIFIED_FACTOR_SPECS]
+    factor_keys = [str(s["key"]) for s in UNIFIED_FACTOR_SPECS]
+
+    base_close = [None] * n
+    entry_col = [None] * n
+    entry_at_col: list[str | None] = [None] * n
+    close3_col = [None] * n
+    close5_col = [None] * n
+    hit3_col: list[int | None] = [None] * n
+    outcome_col: list[int | None] = [None] * n
+    target_col: list[str | None] = [None] * n
+    peak_col = [None] * n
+    peak_at_col: list[str | None] = [None] * n
+    ret5_open_to_c5 = [float("nan")] * n
+    peak_tp_hit = [0] * n
+
+    for i in range(n):
+        if opens[i] > 0:
+            entry_col[i] = round(opens[i], 2)
+            entry_at_col[i] = dates[i]
+            base_close[i] = round(opens[i], 2)
+        if i + HORIZON - 1 < n and opens[i] > 0 and all(is_closed_col[k] == 1 for k in range(i, i + HORIZON)):
+            b0 = opens[i]
+            c3 = closes[i + 2]
+            c5 = closes[i + HORIZON - 1]
+            win_c = closes[i : i + HORIZON]
+            win_h = highs[i : i + HORIZON]
+            best_off = 0
+            for off in range(1, HORIZON):
+                if win_c[off] > win_c[best_off]:
+                    best_off = off
+            close3_col[i] = round(c3, 2)
+            close5_col[i] = round(c5, 2)
+            hit3_col[i] = 1 if c3 > b0 else 0
+            outcome_col[i] = 1 if c5 > b0 else 0
+            target_col[i] = dates[i + HORIZON - 1]
+            peak_col[i] = round(win_c[best_off], 2)
+            peak_at_col[i] = dates[i + best_off]
+            if c5 > 0:
+                ret5_open_to_c5[i] = math.log(c5 / b0)
+            sig_ref = sig20[i] if (math.isfinite(sig20[i]) and sig20[i] > 0) else 0.02
+            if max(win_h) >= b0 * (1.0 + max(0.015, 1.1 * sig_ref)):
+                peak_tp_hit[i] = 1
+
+    composite = [float("nan")] * n
+    active_counts = [0] * n
+    eff_weights_last = list(prior_weights)
+    warmed_up = False
+    shrink_k = 24.0 if is_short else 65.0
+    min_ic_obs = 12 if is_short else 30
+
+    for i in range(n):
+        mask = [math.isfinite(z_cols[j][i]) for j in range(5)]
+        cnt = sum(1 for ok in mask if ok)
+        active_counts[i] = cnt
+        if cnt == 5:
+            warmed_up = True
+        bench_ok = math.isfinite(bench_c[i])
+        if not bench_ok or not (cnt == 5 or (warmed_up and cnt >= MIN_ACTIVE_FACTORS)):
+            continue
+
+        hi_k = i - HORIZON
+        lo_k = max(z_min, hi_k - 450)
+        w_raw = [0.0] * 5
+        for j in range(5):
+            if not mask[j]:
+                continue
+            xs: list[float] = []
+            ys: list[float] = []
+            if hi_k >= lo_k:
+                for k in range(lo_k, hi_k + 1):
+                    if math.isfinite(z_cols[j][k]) and math.isfinite(ret5_open_to_c5[k]):
+                        xs.append(z_cols[j][k])
+                        ys.append(max(-0.25, min(0.25, ret5_open_to_c5[k])))
+            m_obs = len(xs)
+            ic = 0.0
+            if m_obs >= min_ic_obs:
+                sx = _std_pop(xs)
+                sy = _std_pop(ys)
+                if sx > 1e-9 and sy > 1e-9:
+                    mx = _mean(xs)
+                    my = _mean(ys)
+                    ic = sum((xs[idx] - mx) * (ys[idx] - my) for idx in range(m_obs)) / m_obs / (sx * sy)
+            emp = max(0.03, min(0.45, prior_weights[j] + 0.55 * ic))
+            lam = m_obs / (m_obs + shrink_k)
+            w_raw[j] = (1.0 - lam) * prior_weights[j] + lam * emp
+
+        denom = sum(abs(w_raw[j]) for j in range(5) if mask[j])
+        if denom > 1e-9:
+            w_norm = [w_raw[j] / denom if mask[j] else 0.0 for j in range(5)]
+            composite[i] = sum(z_cols[j][i] * w_norm[j] for j in range(5) if mask[j])
+            if i == n - 1:
+                eff_weights_last = w_norm
+
+    comp_trig_col = [0] * n
+    sell_comp_col = [0] * n
+    vol_confirm_col = [0] * n
+    oversold_exempt_col = [0] * n
+    gap_veto_col = [0] * n
+    short_res_col = [0] * n
+    rule_buy_flags = [0] * n
+    rule_sell_flags = [0] * n
+    threshold_col = [None] * n
+    sell_threshold_col = [None] * n
+
+    prior_score = [float("nan")] * n
+    p_up_5d = [None] * n
+    p_tp_5d = [None] * n
+    p_sniper_buy = [None] * n
+    hf_buy_flags = [0] * n
+    hf_sell_flags = [0] * n
+    lf_buy_flags = [0] * n
+    lf_sell_flags = [0] * n
+    lockup_flags = [False] * n
+
+    comp_hist_sorted: list[float] = []
+    prior_hist_sorted: list[float] = []
+
+    for i in range(n):
+        lk_act, _ = _lockup_active_at(ords[i], cfg["lockups"])
+        lockup_flags[i] = lk_act
+
+        vz = vol_z20[i] if math.isfinite(vol_z20[i]) else float("nan")
+        p_lag = z_f3[i] if math.isfinite(z_f3[i]) else 0.0
+        if (math.isfinite(vz) and vz >= VOL_SURGE_Z20) or p_lag >= 1.10:
+            vol_confirm_col[i] = 2
+        elif (math.isfinite(vz) and vz >= VOL_CONFIRM_Z20) or p_lag >= 0.55:
+            vol_confirm_col[i] = 1
+
+        s5v = s5_p[i] if math.isfinite(s5_p[i]) else float("nan")
+        rsiv = rsi_p[i] if math.isfinite(rsi_p[i]) else float("nan")
+        if (math.isfinite(s5v) and s5v <= DEEP_OVERSOLD_S5) or (math.isfinite(rsiv) and rsiv <= 30.0):
+            oversold_exempt_col[i] = 2
+        elif (math.isfinite(s5v) and s5v <= OVERSOLD_EXEMPT_S5) or (math.isfinite(rsiv) and rsiv <= 38.0):
+            oversold_exempt_col[i] = 1
+
+        stretch_bad = (
+            math.isfinite(s5v)
+            and s5v >= STRETCH_VETO_S5
+            and (not math.isfinite(vz) or vz < STRETCH_WEAK_VOL_Z20)
+        )
+        if gap_z[i] > GAP_VETO_Z or stretch_bad or lk_act:
+            gap_veto_col[i] = 1
+
+        sz = us_short_z[i]
+        if (math.isfinite(sz) and sz >= SHORT_SQUEEZE_Z20) or (math.isfinite(s5v) and s5v >= 1.45):
+            short_res_col[i] = 2
+        elif (math.isfinite(sz) and sz >= SHORT_RESONANCE_Z20) or (math.isfinite(s5v) and s5v >= 1.00) or (math.isfinite(rsiv) and rsiv >= 68.0):
+            short_res_col[i] = 1
+
+        c_val = composite[i]
+        has_us_row = math.isfinite(us_comp_aligned[i])
+        if math.isfinite(c_val):
+            insort(comp_hist_sorted, c_val)
+            if i >= warmup and len(comp_hist_sorted) >= z_min:
+                th_b = us_q90_aligned[i] if (has_us_row and math.isfinite(us_q90_aligned[i])) else _quantile_sorted(comp_hist_sorted, 0.88)
+                th_m = _quantile_sorted(comp_hist_sorted, 0.50)
+                th_s = us_q10_aligned[i] if (has_us_row and math.isfinite(us_q10_aligned[i])) else _quantile_sorted(comp_hist_sorted, 0.12)
+                threshold_col[i] = round(th_b, 4)
+                sell_threshold_col[i] = round(th_s, 4)
+
+                if has_us_row:
+                    comp_trig_col[i] = us_comp_hit[i]
+                    sell_comp_col[i] = us_sell_hit[i]
+                else:
+                    if c_val >= th_b:
+                        comp_trig_col[i] = 1
+                    if c_val <= th_s:
+                        sell_comp_col[i] = 1
+                    if c_val >= th_m:
+                        if _days_to_next_event(cpi_ords, ords[i]) <= 3:
+                            cal_cpi_col[i] = 1
+                        nfp_d = _days_to_next_event(nfp_ords, ords[i])
+                        if 3 <= nfp_d <= 7:
+                            cal_nfp_col[i] = 1
+
+                base_trig = bool(comp_trig_col[i] or cal_cpi_col[i] or cal_nfp_col[i])
+                confirmed = vol_confirm_col[i] >= 1 or oversold_exempt_col[i] >= 1
+                vetoed = bool(tnx_veto_col[i] or gap_veto_col[i])
+                rb = int(opens[i] > 0 and ((base_trig and confirmed) or bool(huijin_buy_col[i])) and not vetoed)
+                rs = int(opens[i] > 0 and not rb and bool(sell_comp_col[i]) and short_res_col[i] >= 1)
+                rule_buy_flags[i] = rb
+                rule_sell_flags[i] = rs
+
+        if i >= z_min and math.isfinite(c_val):
+            uc = us_comp_aligned[i] if has_us_row else c_val
+            r_med = r60_p[i] if math.isfinite(r60_p[i]) else (r20_p[i] if math.isfinite(r20_p[i]) else 0.0)
+            s5_clean = s5v if math.isfinite(s5v) else 0.0
+            vz_clean = vz if math.isfinite(vz) else 0.0
+            day_num = int(dates[i][8:10])
+            tom = 1.0 if (day_num <= 4 or day_num >= 27) else 0.0
+            sc = (
+                0.50 * float(rule_buy_flags[i])
+                + 0.45 * uc
+                - 3.5 * max(-0.20, min(0.20, r_med))
+                - 0.28 * max(-1.5, min(2.0, s5_clean - 0.4))
+                + 0.50 * tom
+                + 4.5 * max(-0.04, min(0.05, us_qs20[i]))
+                + 0.30 * max(-1.5, min(2.0, us_f4_hyg[i]))
+                + 0.22 * max(-1.5, min(2.0, us_f3_dxy[i]))
+                + 0.38 * max(0.0, min(3.0, huijin_z_col[i]))
+                + 0.22 * max(-0.5, min(2.2, vz_clean))
+                + 0.12 * max(-1.5, min(2.0, p_lag))
+                - 0.48 * max(0.0, min(3.0, gap_z[i] - 0.5))
+            )
+            if tnx_veto_col[i]:
+                sc -= 0.85
+            if lk_act:
+                sc -= 0.55
+            prior_score[i] = sc
+            insort(prior_hist_sorted, sc)
+
+            hi_k = i - HORIZON
+            cal_c: list[float] = []
+            cal_y: list[float] = []
+            cal_tp: list[float] = []
+            if hi_k >= warmup:
+                for k in range(warmup, hi_k + 1):
+                    if math.isfinite(prior_score[k]) and outcome_col[k] is not None:
+                        cal_c.append(prior_score[k])
+                        cal_y.append(float(outcome_col[k]))
+                        cal_tp.append(float(peak_tp_hit[k]))
+            p_base = (16.0 * 0.50 + sum(cal_y)) / (16.0 + len(cal_y)) if cal_y else 0.50
+            tp_base = (16.0 * 0.62 + sum(cal_tp)) / (16.0 + len(cal_tp)) if cal_tp else 0.62
+            b0 = math.log(max(0.05, min(0.95, p_base)) / max(0.05, 1.0 - p_base))
+            b1 = 0.38
+            if len(cal_c) >= min_ic_obs:
+                mc = _mean(cal_c)
+                my = _mean(cal_y)
+                var_c = sum((x - mc) ** 2 for x in cal_c) / len(cal_c)
+                cov_cy = sum((cal_c[idx] - mc) * (cal_y[idx] - my) for idx in range(len(cal_c))) / len(cal_c)
+                b1_emp = max(0.08, min(1.20, (cov_cy / max(var_c, 0.08)) / max(p_base * (1.0 - p_base), 0.18)))
+                b1 = (30.0 * 0.38 + len(cal_c) * b1_emp) / (30.0 + len(cal_c))
+
+            sc_cent = sc - (_median(prior_hist_sorted) if prior_hist_sorted else 0.0)
+            raw_p5 = 1.0 / (1.0 + math.exp(-max(-6.0, min(6.0, b0 + b1 * sc_cent))))
+            if active_counts[i] < 5:
+                raw_p5 = 0.50 + (raw_p5 - 0.50) * 0.88
+            p5_clamped = max(0.12, min(0.88, raw_p5))
+            ptp_clamped = max(p5_clamped, min(0.93, tp_base + 0.75 * (p5_clamped - p_base)))
+            p_up_5d[i] = round(p5_clamped, 4)
+            p_tp_5d[i] = round(ptp_clamped, 4)
+            p_sniper_buy[i] = round(max(0.08, min(0.92, 0.50 + 1.15 * (p5_clamped - 0.50))), 4)
+
+            if i >= warmup and len(prior_hist_sorted) >= z_min and opens[i] > 0:
+                q_hf_buy = _quantile_sorted(prior_hist_sorted, 0.88)
+                q_lf_buy = _quantile_sorted(prior_hist_sorted, 0.95)
+                q_hf_sell = _quantile_sorted(prior_hist_sorted, 0.10)
+                q_lf_sell = _quantile_sorted(prior_hist_sorted, 0.04)
+                veto_now = bool(tnx_veto_col[i] or gap_veto_col[i])
+                if not veto_now and sc >= q_hf_buy:
+                    hf_buy_flags[i] = 1
+                if not veto_now and sc >= q_lf_buy:
+                    lf_buy_flags[i] = 1
+                if not hf_buy_flags[i] and (rule_sell_flags[i] == 1 or (sc <= q_hf_sell and short_res_col[i] >= 1)):
+                    hf_sell_flags[i] = 1
+                if not lf_buy_flags[i] and sc <= q_lf_sell and short_res_col[i] >= 1:
+                    lf_sell_flags[i] = 1
+
+    last_i = n - 1
+    last_closed_ord = int(closed_rows[-1]["ord"])
+    if reference_date_iso:
+        ref_ord = date.fromisoformat(reference_date_iso).toordinal()
+    else:
+        tz = HONG_KONG if is_hk else SHANGHAI
+        today_ord = datetime.now(tz).date().toordinal()
+        ref_ord = max(last_closed_ord, min(today_ord, last_closed_ord + MAX_STALENESS_DAYS))
+    target_staleness_days = ref_ord - last_closed_ord
+    feed_gaps[target_sym] = target_staleness_days
+
+    blind_reasons: list[str] = []
+    if target_staleness_days > MAX_STALENESS_DAYS:
+        blind_reasons.append(f"{target_sym} 日线停更 {target_staleness_days} 天 (> {MAX_STALENESS_DAYS} 天上限)")
+    if active_counts[last_i] < MIN_ACTIVE_FACTORS:
+        blind_reasons.append(f"有效盘前子因子不足 ({active_counts[last_i]}/5 < {MIN_ACTIVE_FACTORS})")
+    if bench_gap is None or bench_gap > MAX_STALENESS_DAYS or not math.isfinite(bench_c[last_i]):
+        blind_reasons.append(f"核心板块基准 {cfg['bench_symbol']} 缺失或超期")
+
+    blind_live = len(blind_reasons) > 0
+    if blind_live:
+        rule_buy_flags[last_i] = 0
+        rule_sell_flags[last_i] = 0
+        hf_buy_flags[last_i] = 0
+        hf_sell_flags[last_i] = 0
+        lf_buy_flags[last_i] = 0
+        lf_sell_flags[last_i] = 0
+        p_up_5d[last_i] = None
+        p_tp_5d[last_i] = None
+        p_sniper_buy[last_i] = None
+
+    degraded_factors = [factor_keys[j] for j in range(5) if not math.isfinite(z_cols[j][last_i])]
+
+    holdout_from = cfg["holdout_from"]
+
+    def _window_summary(low_iso: str, flags_arr: list[int], *, sell: bool = False) -> dict[str, Any]:
+        usable = [
+            i
+            for i in range(warmup, n)
+            if dates[i] >= low_iso and outcome_col[i] is not None and base_close[i] is not None and close5_col[i] is not None
+        ]
+        chosen = [i for i in usable if flags_arr[i] == 1]
+
+        def _is_hit5(idx: int) -> int:
+            if sell:
+                return 1 if float(close5_col[idx]) < float(base_close[idx]) else 0
+            return int(outcome_col[idx])
+
+        def _is_hit3(idx: int) -> int:
+            if sell:
+                return 1 if (close3_col[idx] is not None and float(close3_col[idx]) < float(base_close[idx])) else 0
+            return int(hit3_col[idx] == 1)
+
+        def _split(sample: list[int]) -> dict[str, Any]:
+            if not sample:
+                return {"hit3": None, "hit45": None, "miss": None, "hit35": None, "hits": 0, "misses": 0}
+            m_s = len(sample)
+            fast_cnt = sum(1 for i in sample if _is_hit5(i) == 1 and _is_hit3(i) == 1)
+            late_cnt = sum(1 for i in sample if _is_hit5(i) == 1 and _is_hit3(i) == 0)
+            miss_cnt = m_s - fast_cnt - late_cnt
+            any35_cnt = sum(1 for i in sample if _is_hit5(i) == 1 or _is_hit3(i) == 1)
+            return {
+                "hit3": round(fast_cnt / m_s, 4),
+                "hit45": round(late_cnt / m_s, 4),
+                "miss": round(miss_cnt / m_s, 4),
+                "hit35": round(any35_cnt / m_s, 4),
+                "fast_count": fast_cnt,
+                "late_count": late_cnt,
+                "hits": fast_cnt + late_cnt,
+                "misses": miss_cnt,
+            }
+
+        base_r = round(_mean([float(_is_hit5(i)) for i in usable]), 4) if usable else None
+        hit_r = round(_mean([float(_is_hit5(i)) for i in chosen]), 4) if chosen else None
+        cs = _split(chosen)
+        us = _split(usable)
+        rets = [
+            ((float(base_close[i]) / float(close5_col[i]) - 1.0) if sell else (float(close5_col[i]) / float(base_close[i]) - 1.0)) * 100.0
+            for i in chosen
+        ]
+        return {
+            "sessions": len(usable),
+            "signals": len(chosen),
+            "hits": cs["hits"],
+            "misses": cs["misses"],
+            "fast_count": cs.get("fast_count", 0),
+            "late_count": cs.get("late_count", 0),
+            "hit": hit_r,
+            "miss": cs["miss"],
+            "hit3": cs["hit3"],
+            "hit45": cs["hit45"],
+            "hit35": cs["hit35"],
+            "base_rate": base_r,
+            "base3": us["hit3"],
+            "base45": us["hit45"],
+            "base35": us["hit35"],
+            "lift": round(hit_r - base_r, 4) if (hit_r is not None and base_r is not None) else None,
+            "mean_ret_5d_pct": round(_mean(rets), 2) if rets else None,
+            "median_ret_5d_pct": round(_median(rets), 2) if rets else None,
+        }
+
+    bench_row_map = {r["date"]: r for r in (rows_by_sym.get(cfg["bench_symbol"]) or [])}
+    bench_usable: list[tuple[int, int]] = []
+    for i in range(warmup, n - HORIZON + 1):
+        b_t = bench_row_map.get(dates[i])
+        b_t4 = bench_row_map.get(dates[i + HORIZON - 1])
+        if b_t and b_t4 and b_t["open"] > 0 and b_t4["close"] > 0:
+            bench_usable.append((i, 1 if b_t4["close"] > b_t["open"] else 0))
+
+    def _bench_ref_stats(flags_arr: list[int]) -> dict[str, Any]:
+        all_u = bench_usable
+        held_u = [(i, h) for i, h in bench_usable if dates[i] >= holdout_from]
+        all_c = [(i, h) for i, h in all_u if flags_arr[i] == 1]
+        held_c = [(i, h) for i, h in held_u if flags_arr[i] == 1]
+        b_all = round(_mean([float(h) for _, h in all_u]), 4) if all_u else None
+        h_all = round(_mean([float(h) for _, h in all_c]), 4) if all_c else None
+        b_hld = round(_mean([float(h) for _, h in held_u]), 4) if held_u else None
+        h_hld = round(_mean([float(h) for _, h in held_c]), 4) if held_c else None
+        return {
+            "instrument": cfg["bench_symbol"],
+            "name": cfg["bench_name"],
+            "signals": len(all_c),
+            "hit": h_all,
+            "base_rate": b_all,
+            "lift": round(h_all - b_all, 4) if (h_all is not None and b_all is not None) else None,
+            "holdout_signals": len(held_c),
+            "holdout_hit": h_hld,
+            "holdout_base_rate": b_hld,
+            "holdout_lift": round(h_hld - b_hld, 4) if (h_hld is not None and b_hld is not None) else None,
+        }
+
+    scored_pairs = [
+        (prior_score[i], int(outcome_col[i]))
+        for i in range(warmup, n)
+        if math.isfinite(prior_score[i]) and outcome_col[i] is not None
+    ]
+    bands: list[dict[str, Any]] = []
+    if len(scored_pairs) >= 20:
+        ordered = sorted(scored_pairs, key=lambda kv: (kv[0], kv[1]))
+        b_cnt = 5 if len(ordered) < 100 else 10
+        sz_b = len(ordered) // b_cnt
+        for b_idx in range(b_cnt):
+            chunk = ordered[b_idx * sz_b : (b_idx + 1) * sz_b] if b_idx < b_cnt - 1 else ordered[(b_cnt - 1) * sz_b :]
+            bands.append(
+                {
+                    "band": b_idx + 1,
+                    "n": len(chunk),
+                    "hit": round(_mean([float(h) for _, h in chunk]), 4),
+                }
+            )
+
+    hf_all = _window_summary("1900-01-01", hf_buy_flags, sell=False)
+    hf_hold = _window_summary(holdout_from, hf_buy_flags, sell=False)
+    hf_sell_all = _window_summary("1900-01-01", hf_sell_flags, sell=True)
+    hf_sell_hold = _window_summary(holdout_from, hf_sell_flags, sell=True)
+    lf_hold = _window_summary(holdout_from, lf_buy_flags, sell=False)
+    rule_all = _window_summary("1900-01-01", rule_buy_flags, sell=False)
+    rule_hold = _window_summary(holdout_from, rule_buy_flags, sell=False)
+    rule_sell_all = _window_summary("1900-01-01", rule_sell_flags, sell=True)
+    rule_sell_hold = _window_summary(holdout_from, rule_sell_flags, sell=True)
+
+    sig_last = sig20[last_i] if (math.isfinite(sig20[last_i]) and sig20[last_i] > 0) else 0.022
+    ann_vol = sig_last * math.sqrt(252.0)
+    tgt_vol = float(cfg["target_portfolio_vol"])
+    max_cap = float(cfg["single_stock_max_weight"])
+    vol_cap = min(max_cap, tgt_vol / max(ann_vol, 0.14))
+    p5_live = float(p_up_5d[last_i]) if p_up_5d[last_i] is not None else 0.50
+    q_kelly = 0.25 * max(0.0, p5_live - (1.0 - p5_live) / 1.15)
+    active_cap = 0.0 if blind_live else min(vol_cap, max(0.04, q_kelly if p5_live > 0.51 else vol_cap * 0.5))
+    if degraded_factors and active_cap > 0:
+        active_cap = min(active_cap, 0.08)
+    rec_pos = active_cap if (not blind_live and hf_buy_flags[last_i] == 1) else 0.0
+    atr_last = atr20_pct[last_i] if (math.isfinite(atr20_pct[last_i]) and atr20_pct[last_i] > 0) else sig_last * 1.25
+    stop_loss_pct = round(min(12.0, max(2.2, 2.0 * atr_last * 100.0)), 1)
+
+    _, next_lk = _lockup_active_at(ords[last_i], cfg["lockups"])
+
+    factor_breakdown = []
+    for j, spec in enumerate(UNIFIED_FACTOR_SPECS):
+        zv = z_cols[j][last_i]
+        ok = math.isfinite(zv)
+        ew = eff_weights_last[j] if ok else 0.0
+        factor_breakdown.append(
+            {
+                "key": spec["key"],
+                "label": spec["label"],
+                "weight": round(abs(ew), 3),
+                "signed_weight": round(ew, 3),
+                "prior_weight": spec["prior_weight"],
+                "z": round(zv, 3) if ok else None,
+                "contribution": round(zv * ew, 3) if ok else None,
+                "active": ok,
+                "desc": spec["desc"],
+            }
+        )
+
+    day_details: dict[str, list[dict[str, Any]]] = {}
+    for i in range(warmup, n):
+        if hf_buy_flags[i] or hf_sell_flags[i] or lf_buy_flags[i] or lf_sell_flags[i] or rule_buy_flags[i] or rule_sell_flags[i] or i == last_i:
+            items: list[dict[str, Any]] = []
+            if p_up_5d[i] is not None:
+                items.append(
+                    {
+                        "symbol": "AI·5D",
+                        "label": "盘前 5d 看涨概率 (Platt 因果校准)",
+                        "date": dates[i],
+                        "close": round(float(p_up_5d[i]) * 100.0, 1),
+                        "display": f"{float(p_up_5d[i]) * 100.0:.1f}%",
+                        "metric": f"5d止盈 {float(p_tp_5d[i] or p_up_5d[i]) * 100.0:.1f}%",
+                        "tone": "bull" if float(p_up_5d[i]) >= 0.54 else "bear" if float(p_up_5d[i]) <= 0.46 else "neutral",
+                        "note": "仅使用 k <= T-5 已完结样本校准，零未来函数",
+                    }
+                )
+            if math.isfinite(us_comp_aligned[i]):
+                d5_bp = round(us_tnx_d5[i] * 100) if math.isfinite(us_tnx_d5[i]) else None
+                items.append(
+                    {
+                        "symbol": "US·5F",
+                        "label": f"隔夜美股跨资产复合 ({us_ref_dates[i] or '<T'})",
+                        "date": us_ref_dates[i] or dates[i],
+                        "close": round(us_comp_aligned[i], 3),
+                        "display": f"{us_comp_aligned[i]:+.2f}",
+                        "metric": f"10Y 5d {d5_bp:+d}bp" if d5_bp is not None else "已收盘 <T",
+                        "tone": "bear" if tnx_veto_col[i] else ("bull" if us_comp_aligned[i] > 0.3 else "neutral"),
+                        "note": "严格早于 T 日开盘的已收盘美股 5 因子风险偏好",
+                    }
+                )
+            items.append(
+                {
+                    "symbol": "BROAD",
+                    "label": "昨日港科洗盘脉冲 (T-1)" if is_hk else "昨日四大宽基护盘 Z20 (T-1)",
+                    "date": dates[i - 1] if i > 0 else dates[i],
+                    "close": round(huijin_z_col[i], 2),
+                    "display": f"Z {huijin_z_col[i]:+.2f}",
+                    "metric": "触发买点" if huijin_buy_col[i] else "常规区间",
+                    "tone": "bull" if huijin_buy_col[i] else "neutral",
+                    "note": "昨日已收盘宽基资金流与洗盘强度",
+                }
+            )
+            if math.isfinite(z_f3[i]):
+                items.append(
+                    {
+                        "symbol": "PEERS",
+                        "label": f"同业领涨收敛 ({cfg['peer_labels'][:16]})",
+                        "date": dates[i - 1] if i > 0 else dates[i],
+                        "close": round(z_f3[i], 2),
+                        "display": f"Z {z_f3[i]:+.2f}",
+                        "metric": "同业先行领涨" if z_f3[i] >= 0.55 else ("个股短期抢跑" if z_f3[i] <= -0.55 else "同步震荡"),
+                        "tone": "bull" if z_f3[i] >= 0.45 else ("bear" if z_f3[i] <= -0.65 else "neutral"),
+                        "note": cfg["peer_labels"],
+                    }
+                )
+            if math.isfinite(s5_p[i]) or math.isfinite(rsi_p[i]):
+                s5_txt = f"S5 {s5_p[i]:+.2f}" if math.isfinite(s5_p[i]) else "—"
+                rsi_txt = f"RSI {rsi_p[i]:.1f}" if math.isfinite(rsi_p[i]) else "—"
+                vz_txt = f" · VolZ {vol_z20[i]:+.2f}" if math.isfinite(vol_z20[i]) else ""
+                items.append(
+                    {
+                        "symbol": f"{cfg['code']}·T-1",
+                        "label": "昨日个股势能与量能 (T-1)",
+                        "date": dates[i - 1] if i > 0 else dates[i],
+                        "close": round(s5_p[i], 2) if math.isfinite(s5_p[i]) else 0.0,
+                        "display": s5_txt,
+                        "metric": rsi_txt + vz_txt,
+                        "tone": "bull" if oversold_exempt_col[i] >= 1 else ("bear" if (math.isfinite(s5_p[i]) and s5_p[i] >= 1.2) else "neutral"),
+                        "note": "仅使用 T-1 已收盘 K 线，零当日收盘偷看",
+                    }
+                )
+            if math.isfinite(gap_ret[i]):
+                gp = gap_ret[i] * 100.0
+                items.append(
+                    {
+                        "symbol": "OPEN·T",
+                        "label": "T 日集合竞价开盘跳空 (Open[T])",
+                        "date": dates[i],
+                        "close": round(opens[i], 2),
+                        "display": f"{opens[i]:.2f}",
+                        "metric": f"{gp:+.2f}% (GapZ {gap_z[i]:+.2f})",
+                        "tone": "bear" if gap_veto_col[i] else "neutral",
+                        "note": "入场成交价与 3d/5d 胜负判定唯一基准价",
+                    }
+                )
+            day_details[dates[i]] = items
+
+    first_day = dates[0] if dates else None
+    contexts = _stock_contexts(cfg, first_day)
+    score_col = [round(us_comp_aligned[i] if math.isfinite(us_comp_aligned[i]) else composite[i], 4) if math.isfinite(composite[i]) else None for i in range(n)]
+
+    rw_summary = {
+        "target_portfolio_vol_pct": round(tgt_vol * 100.0, 1),
+        "single_stock_hard_cap_pct": round(max_cap * 100.0, 1),
+        "vol_budget_cap_pct": round(vol_cap * 100.0, 1),
+        "quarter_kelly_pct": round(q_kelly * 100.0, 1),
+        "active_cap_if_triggered_pct": round(active_cap * 100.0, 1),
+        "recommended_max_position_pct": round(rec_pos * 100.0, 1),
+        "stop_loss_pct": stop_loss_pct,
+        "drift_tripped": False,
+        "summary_cn": f"风控仓位上限 ≤{round(active_cap * 100.0)}%（止损 -{stop_loss_pct:.1f}%）",
+    }
+
+    hf_sig_now = "BUY" if hf_buy_flags[last_i] else ("SELL" if hf_sell_flags[last_i] else "HOLD")
+    lf_sig_now = "BUY" if lf_buy_flags[last_i] else ("SELL" if lf_sell_flags[last_i] else "HOLD")
+
+    return {
+        "ok": True,
+        "slug": slug,
+        "market_type": cfg["market_type"],
+        "instrument": target_sym,
+        "symbol": target_sym,
+        "code": cfg["code"],
+        "exchange": cfg["exchange"],
+        "short_name": cfg["short_name"],
+        "name": cfg["name"],
+        "full_name": cfg["full_name"],
+        "currency": cfg["currency"],
+        "timezone": cfg["timezone"],
+        "ipo_date": cfg.get("ipo_date"),
+        "ipo_offer_price": cfg.get("ipo_offer_price"),
+        "question": {
+            "horizon": HORIZON,
+            "text": (
+                f"Pre-open cross-asset + broad ETF flow + T-1 trend/pullback → is {cfg['name']} close "
+                f"{HORIZON} sessions from open above today's open (Open[T] → d3 Close[T+2] / d5 Close[T+4])?"
+            ),
+            "factors": [
+                f"Factor 1 — Overnight US 5-factor cross-asset risk appetite + {cfg['us_lead_label']} (< T closed)",
+                f"Factor 2 — {'HK Tech 3033.HK washout & turnover Z20' if is_hk else 'National Team 4 broad-ETF share-of-turnover Z20 + SSEC washout'} (T-1 closed)",
+                f"Factor 3 — Sector & peer 5-day lead-lag convergence ({cfg['peer_labels']}, T-1 closed)",
+                "Factor 4 — Stock T-1 medium-term mean reversion + S5 & RSI oversold elasticity (T-1 closed)",
+                "Factor 5 — Stock T-1 volume Z20, lower-wick/CLV absorption & Turn-of-Month liquidity window",
+                "Guards — Veto BUY on US 10Y 5d ≥ +15bp, open gap GapZ > +1.25, T-1 high-stretch weak-vol, or IPO lockup window",
+            ],
+            "rule": (
+                "100% pre-open (`< T` closed bars only) + day-T opening price `Open[T]` entry basis: "
+                "settle 1–3d hit at `Close[T+2] > Open[T]` (green/red), 4–5d hit at `Close[T+4] > Open[T]` (amber/violet), "
+                "and 5d miss/wrong guess at `Close[T+4] <= Open[T]` (grey)."
+            ),
+        },
+        "fetched_at": fetched_at,
+        "refresh": refresh_meta or {"fetched": False, "updated": {}, "errors": {}},
+        "intraday_preview": intraday_preview,
+        "first_session": first_day,
+        "last_session": dates[-1] if dates else None,
+        "time": dates,
+        "open": [round(x, 2) for x in opens],
+        "high": [round(x, 2) for x in highs],
+        "low": [round(x, 2) for x in lows],
+        "close": [round(x, 2) for x in closes],
+        "volume": volumes,
+        "is_closed": is_closed_col,
+        "entry": entry_col,
+        "entry_at": entry_at_col,
+        "base_close": base_close,
+        "close3": close3_col,
+        "close5": close5_col,
+        "hit3": hit3_col,
+        "outcome": outcome_col,
+        "target": target_col,
+        "peak": peak_col,
+        "peak_at": peak_at_col,
+        "score": score_col,
+        "threshold": threshold_col,
+        "sell_threshold": sell_threshold_col,
+        "flag": rule_buy_flags,
+        "sell_flag": rule_sell_flags,
+        "us_date": us_ref_dates,
+        "components": {
+            "composite": comp_trig_col,
+            "cal_cpi": cal_cpi_col,
+            "cal_nfp": cal_nfp_col,
+            "huijin_etf_buy": huijin_buy_col,
+            "ssec_vol_confirm": vol_confirm_col,
+            "ssec_oversold_exempt": oversold_exempt_col,
+            "tnx_surge_veto": tnx_veto_col,
+            "stock_gap_veto": gap_veto_col,
+            "short_vol_resonance": short_res_col,
+            "sell_composite": sell_comp_col,
+        },
+        "contexts": contexts,
+        "summary": {
+            "all": hf_all,
+            "holdout": hf_hold,
+            "rule_all": rule_all,
+            "rule_holdout": rule_hold,
+            "holdout_from": holdout_from,
+        },
+        "summary_sell": {
+            "all": hf_sell_all,
+            "holdout": hf_sell_hold,
+            "rule_all": rule_sell_all,
+            "rule_holdout": rule_sell_hold,
+            "holdout_from": holdout_from,
+        },
+        "bands": bands,
+        "reference": _bench_ref_stats(hf_buy_flags),
+        "reference_rule": _bench_ref_stats(rule_buy_flags),
+        "champion": {
+            "model_version": "stock-preopen-v6.2",
+            "architecture": "Unified Pre-Open (<T) Cross-Asset + Broad-ETF + T-1 Pullback/Microstructure Stationary Ensemble",
+            "p_up_5d": p_up_5d,
+            "p_tp_5d": p_tp_5d,
+            "p_sniper_buy": p_sniper_buy,
+            "buy_flag": hf_buy_flags,
+            "sell_flag": hf_sell_flags,
+            "sniper_buy_flag": lf_buy_flags,
+            "sniper_sell_flag": lf_sell_flags,
+            "oos_metrics": {
+                "holdout_from": holdout_from,
+                "hf_buy_signals": hf_hold["signals"],
+                "hf_buy_hits": hf_hold["hits"],
+                "hf_buy_misses": hf_hold["misses"],
+                "hf_buy_hit5": hf_hold["hit"],
+                "hf_buy_miss5": hf_hold["miss"],
+                "hf_buy_hit35": hf_hold["hit35"],
+                "lf_buy_signals": lf_hold["signals"],
+                "lf_buy_hit5": lf_hold["hit"],
+                "sniper_buy_tp_hit": lf_hold["hit35"],
+            },
+            "latest": {
+                "date": dates[last_i],
+                "blind": blind_live,
+                "blind_reasons": blind_reasons,
+                "signal": hf_sig_now,
+                "high_freq_signal": hf_sig_now,
+                "low_freq_signal": lf_sig_now,
+                "p_up_5d": p_up_5d[last_i],
+                "p_tp_5d": p_tp_5d[last_i],
+                "p_sniper_buy": p_sniper_buy[last_i],
+                "risk_wall": rw_summary,
+            },
+        },
+        "governance": {
+            "max_staleness_days": MAX_STALENESS_DAYS,
+            "min_active_factors": MIN_ACTIVE_FACTORS,
+            "active_factor_count": active_counts[last_i],
+            "total_factor_count": 5,
+            "degraded_factors": degraded_factors,
+            "blind": blind_live,
+            "blind_reasons": blind_reasons,
+            "feed_gaps_days": feed_gaps,
+        },
+        "gates": {
+            "tnx_surge_veto": bool(tnx_veto_col[last_i]),
+            "open_gap_or_stretch_veto": bool(gap_veto_col[last_i]),
+            "lockup_veto": bool(lockup_flags[last_i]),
+            "next_lockup": next_lk,
+        },
+        "risk_wall": rw_summary,
+        "factors": factor_breakdown,
+        "day_details": day_details,
+        "latest": {
+            "date": dates[last_i],
+            "open": round(opens[last_i], 2),
+            "high": round(highs[last_i], 2),
+            "low": round(lows[last_i], 2),
+            "close": round(closes[last_i], 2),
+            "volume": volumes[last_i],
+            "us_date": us_ref_dates[last_i],
+            "score": score_col[last_i],
+            "composite": score_col[last_i],
+            "threshold": threshold_col[last_i],
+            "sell_threshold": sell_threshold_col[last_i],
+            "prob_up_5d": p_up_5d[last_i],
+            "p_tp_5d": p_tp_5d[last_i],
+            "flag": rule_buy_flags[last_i],
+            "sell_flag": rule_sell_flags[last_i],
+            "buy_flag": hf_buy_flags[last_i],
+            "hf_sell_flag": hf_sell_flags[last_i],
+            "lf_buy_flag": lf_buy_flags[last_i],
+            "lf_sell_flag": lf_sell_flags[last_i],
+            "ann_vol_pct": round(ann_vol * 100.0, 1),
+            "rsi14": round(rsi_p[last_i], 1) if math.isfinite(rsi_p[last_i]) else None,
+            "vol_z20": round(vol_z20[last_i], 2) if math.isfinite(vol_z20[last_i]) else None,
+            "is_closed": bool(is_closed_col[last_i]),
+        },
+    }
+
+
+def _load_calendar_strings(root: Path) -> dict[str, list[str]]:
+    ev_path = root / "data" / "events.json"
+    if not ev_path.is_file():
+        return {"cpi": [], "nfp": [], "fomc": []}
+    try:
+        raw = json.loads(ev_path.read_text(encoding="utf-8"))
+        cal = raw.get("calendar") or {}
+        return {
+            "cpi": [str(x)[:10] for x in (cal.get("cpi") or [])],
+            "nfp": [str(x)[:10] for x in (cal.get("nfp") or [])],
+            "fomc": [str(x)[:10] for x in (cal.get("fomc") or [])],
+        }
+    except Exception:
+        return {"cpi": [], "nfp": [], "fomc": []}
+
+
+def save_stock_signals(root: Path, slug: str, doc: dict[str, Any]) -> int:
+    """将个股盘前 5 日涨跌信号与结算结果直接持久化写入 SQLite `data/forecast.db` 的 `signals` 表。"""
+    from forecast_log.artifacts_db import save_cross_market
+
+    n = len(doc.get("time") or [])
+    champ = doc.get("champion") or {}
+    hf_buy = champ.get("buy_flag") or doc.get("flag") or [0] * n
+    hf_sell = champ.get("sell_flag") or doc.get("sell_flag") or [0] * n
+    rule_buy = doc.get("flag") or [0] * n
+    db_doc = {
+        **doc,
+        "flag": hf_buy,
+        "flag_price_only": rule_buy,
+        "sell_flag": hf_sell,
+        "news_veto": [0] * n,
+    }
+    return save_cross_market(root, slug, db_doc)
+
+
+def compute_stock_forecast(
+    root: Path,
+    slug_or_code: str,
+    *,
+    auto_fetch: bool = True,
+    force_refresh: bool = False,
+    reference_date: date | None = None,
+    persist_signals: bool = True,
+) -> dict[str, Any]:
+    slug = resolve_any_stock_slug(slug_or_code)
+    if slug is None or slug not in STOCK_REGISTRY:
+        raise ValueError(f"Unsupported stock slug or code: {slug_or_code}")
+
+    refresh_meta = {"fetched": False, "updated": {}, "errors": {}}
+    if auto_fetch or force_refresh:
+        refresh_meta = ensure_stock_bars(root, slug, force_refresh=force_refresh)
+
+    syms = required_symbols_for_stock(slug)
+    rows_by_sym: dict[str, list[dict[str, Any]]] = {}
+    target_sym = STOCK_REGISTRY[slug]["symbol"]
+    target_series = get_series(root, target_sym)
+    for sym in syms:
+        ser = target_series if sym == target_sym else get_series(root, sym)
+        rows_by_sym[sym] = _closed_rows_from_series(ser)
+
+    closed_target = rows_by_sym.get(target_sym) or []
+    last_closed_iso = closed_target[-1]["date"] if closed_target else None
+    intraday = _intraday_tail_from_series(target_series, last_closed_iso)
+
+    doc = compute_stock_signals_from_rows(
+        slug,
+        rows_by_sym,
+        calendar=_load_calendar_strings(root),
+        intraday_preview=intraday,
+        fetched_at=target_series.fetched_at if target_series else None,
+        reference_date_iso=reference_date.isoformat() if reference_date else None,
+        refresh_meta=refresh_meta,
+    )
+    saved_rows = 0
+    if persist_signals and reference_date is None:
+        saved_rows = save_stock_signals(root, slug, doc)
+    doc["storage"] = {
+        "database": "data/forecast.db",
+        "tables": ["bars", "signals"],
+        "market": slug,
+        "symbol": target_sym,
+        "signals_upserted": saved_rows,
+    }
+    return doc

@@ -1,0 +1,1977 @@
+/**
+ * Unified pre-open (`< T` closed bars + `Open[T]` entry -> `d3 Close[T+2]` / `d5 Close[T+4]`)
+ * 5-day rise/fall prediction & walk-forward backtest engine for all 6 hidden single-stock pages.
+ *
+ * 1:1 deterministic port of `src/forecast_log/stock_signals.py`.
+ */
+
+export const HORIZON = 5;
+export const HOLDOUT_DEFAULT = "2020-01-01";
+export const MAX_STALENESS_DAYS = 14;
+export const MIN_ACTIVE_FACTORS = 4;
+export const TNX_SURGE_5D_BP = 0.15;
+export const SHORT_RESONANCE_Z20 = 1.0;
+export const SHORT_SQUEEZE_Z20 = 1.5;
+export const HUIJIN_SHARE_Z20_THRESHOLD = 1.5;
+export const VOL_CONFIRM_Z20 = 0.80;
+export const VOL_SURGE_Z20 = 1.35;
+export const OVERSOLD_EXEMPT_S5 = -1.15;
+export const DEEP_OVERSOLD_S5 = -1.65;
+export const GAP_VETO_Z = 1.25;
+export const STRETCH_VETO_S5 = 1.25;
+export const STRETCH_WEAK_VOL_Z20 = 0.80;
+
+export const NATIONAL_TEAM_ETFS = ["510300.SS", "510050.SS", "510500.SS", "159919.SZ"];
+export const US_CORE_MACRO_SYMBOLS = [
+  "SPY",
+  "QQQ",
+  "^TNX",
+  "DX-Y.NYB",
+  "HYG",
+  "TLT",
+  "^VIX",
+  "SH",
+  "SDS",
+  "PSQ",
+  "QID",
+];
+
+export const STOCK_REGISTRY = {
+  minimax: {
+    slug: "minimax",
+    symbol: "0100.HK",
+    code: "00100",
+    exchange: "HKEX",
+    market_type: "hk",
+    currency: "HKD",
+    timezone: "Asia/Hong_Kong",
+    short_name: "MiniMax",
+    name: "MiniMax (0100.HK)",
+    full_name: "MINIMAX-W · MiniMax Group Inc.（稀宇科技）",
+    holdout_from: "2026-01-09",
+    bench_symbol: "3033.HK",
+    bench_name: "恒生科技ETF (3033.HK)",
+    broad_symbol: "^HSI",
+    broad_name: "恒生指数 (^HSI)",
+    peers: ["2513.HK", "3086.HK"],
+    peer_labels: "2513.HK 智谱 / 3086.HK 纳指ETF",
+    us_lead_symbol: "QQQ",
+    us_lead_label: "纳指100 QQQ",
+    local_symbols: ["0100.HK", "2513.HK", "3033.HK", "^HSI", "3086.HK"],
+    macro_symbols: ["QQQ", "^VXN", "^TNX", "SPY", "DX-Y.NYB", "HYG", "TLT", "^VIX"],
+    target_portfolio_vol: 0.18,
+    single_stock_max_weight: 0.20,
+    ipo_date: "2026-01-09",
+    ipo_offer_price: 165.0,
+    lockups: [
+      { date: "2026-07-09", label: "上市满 6 个月基石/Pre-IPO 解禁窗口", pre: 12, post: 3 },
+      { date: "2027-01-09", label: "上市满 12 个月禁售期满窗口", pre: 12, post: 3 },
+    ],
+  },
+  changjiang: {
+    slug: "changjiang",
+    symbol: "600900.SS",
+    code: "600900",
+    exchange: "SSE",
+    market_type: "cn",
+    currency: "CNY",
+    timezone: "Asia/Shanghai",
+    short_name: "长江电力",
+    name: "长江电力 (600900.SS)",
+    full_name: "长江电力 · 中国长江电力股份有限公司",
+    holdout_from: "2022-01-01",
+    bench_symbol: "510880.SS",
+    bench_name: "红利ETF (510880.SS)",
+    broad_symbol: "000001.SS",
+    broad_name: "上证综指 (000001.SS)",
+    peers: ["600025.SS", "600886.SS"],
+    peer_labels: "600025.SS 华能水电 / 600886.SS 国投电力",
+    us_lead_symbol: "TLT",
+    us_lead_label: "20Y+美债 TLT",
+    local_symbols: ["600900.SS", "600025.SS", "600886.SS", "510880.SS", "510300.SS", "159915.SZ", "000001.SS"],
+    macro_symbols: ["^TNX", "CNY=X", "TLT", "SPY", "QQQ", "DX-Y.NYB", "HYG", "^VIX"],
+    target_portfolio_vol: 0.15,
+    single_stock_max_weight: 0.25,
+    ipo_date: null,
+    ipo_offer_price: null,
+    lockups: [],
+  },
+  xiangnong: {
+    slug: "xiangnong",
+    symbol: "300475.SZ",
+    code: "300475",
+    exchange: "SZSE",
+    market_type: "cn",
+    currency: "CNY",
+    timezone: "Asia/Shanghai",
+    short_name: "香农芯创",
+    name: "香农芯创 (300475.SZ)",
+    full_name: "香农芯创 · 香农芯创科技股份有限公司",
+    holdout_from: "2022-01-01",
+    bench_symbol: "512480.SS",
+    bench_name: "半导体ETF (512480.SS)",
+    broad_symbol: "000001.SS",
+    broad_name: "上证综指 (000001.SS)",
+    peers: ["688008.SS", "001309.SZ", "688525.SS"],
+    peer_labels: "688008 澜起 / 001309 德明利 / 688525 佰维",
+    us_lead_symbol: "MU",
+    us_lead_label: "美光科技 MU",
+    local_symbols: ["300475.SZ", "688008.SS", "001309.SZ", "688525.SS", "512480.SS", "510300.SS", "159915.SZ", "000001.SS"],
+    macro_symbols: ["MU", "SOXX", "^TNX", "CNY=X", "SPY", "QQQ", "DX-Y.NYB", "HYG", "TLT", "^VIX"],
+    target_portfolio_vol: 0.18,
+    single_stock_max_weight: 0.18,
+    ipo_date: null,
+    ipo_offer_price: null,
+    lockups: [],
+  },
+  haiguang: {
+    slug: "haiguang",
+    symbol: "688041.SS",
+    code: "688041",
+    exchange: "SSE",
+    market_type: "cn",
+    currency: "CNY",
+    timezone: "Asia/Shanghai",
+    short_name: "海光信息",
+    name: "海光信息 (688041.SS)",
+    full_name: "海光信息 · 海光信息技术股份有限公司",
+    holdout_from: "2023-01-01",
+    bench_symbol: "512480.SS",
+    bench_name: "半导体ETF (512480.SS)",
+    broad_symbol: "000001.SS",
+    broad_name: "上证综指 (000001.SS)",
+    peers: ["603019.SS", "688256.SS", "688008.SS"],
+    peer_labels: "603019 中科曙光 / 688256 寒武纪 / 688008 澜起",
+    us_lead_symbol: "SOXX",
+    us_lead_label: "费城半导体 SOXX",
+    local_symbols: ["688041.SS", "603019.SS", "688256.SS", "688008.SS", "512480.SS", "510300.SS", "159915.SZ", "000001.SS"],
+    macro_symbols: ["SOXX", "^TNX", "CNY=X", "SPY", "QQQ", "DX-Y.NYB", "HYG", "TLT", "^VIX"],
+    target_portfolio_vol: 0.18,
+    single_stock_max_weight: 0.20,
+    ipo_date: null,
+    ipo_offer_price: null,
+    lockups: [],
+  },
+  changxin: {
+    slug: "changxin",
+    symbol: "688825.SS",
+    code: "688825",
+    exchange: "SSE",
+    market_type: "cn",
+    currency: "CNY",
+    timezone: "Asia/Shanghai",
+    short_name: "长鑫科技",
+    name: "长鑫科技 (688825.SS)",
+    full_name: "长鑫科技 · 长鑫科技集团股份有限公司",
+    holdout_from: "2026-07-27",
+    bench_symbol: "512480.SS",
+    bench_name: "半导体ETF (512480.SS)",
+    broad_symbol: "000001.SS",
+    broad_name: "上证综指 (000001.SS)",
+    peers: ["688008.SS", "300475.SZ", "688525.SS"],
+    peer_labels: "688008 澜起 / 300475 香农 / 688525 佰维",
+    us_lead_symbol: "MU",
+    us_lead_label: "美光科技 MU",
+    local_symbols: ["688825.SS", "688008.SS", "300475.SZ", "688525.SS", "512480.SS", "510300.SS", "159915.SZ", "000001.SS"],
+    macro_symbols: ["MU", "SOXX", "^TNX", "CNY=X", "SPY", "QQQ", "DX-Y.NYB", "HYG", "TLT", "^VIX"],
+    target_portfolio_vol: 0.18,
+    single_stock_max_weight: 0.15,
+    ipo_date: "2026-07-27",
+    ipo_offer_price: 8.66,
+    lockups: [
+      { date: "2027-01-27", label: "首发网下配售 6 个月限售股解禁窗口", pre: 12, post: 3 },
+      { date: "2027-07-27", label: "首发战略配售 12 个月解禁窗口", pre: 12, post: 3 },
+    ],
+  },
+  jushi: {
+    slug: "jushi",
+    symbol: "600176.SS",
+    code: "600176",
+    exchange: "SSE",
+    market_type: "cn",
+    currency: "CNY",
+    timezone: "Asia/Shanghai",
+    short_name: "中国巨石",
+    name: "中国巨石 (600176.SS)",
+    full_name: "中国巨石 · 中国巨石股份有限公司",
+    holdout_from: "2022-01-01",
+    bench_symbol: "510300.SS",
+    bench_name: "沪深300ETF (510300.SS)",
+    broad_symbol: "000001.SS",
+    broad_name: "上证综指 (000001.SS)",
+    peers: ["002080.SZ", "301526.SZ"],
+    peer_labels: "002080.SZ 中材科技 / 301526.SZ 国际复材",
+    us_lead_symbol: "SOXX",
+    us_lead_label: "费城半导体 SOXX",
+    local_symbols: ["600176.SS", "002080.SZ", "301526.SZ", "510300.SS", "159915.SZ", "000001.SS"],
+    macro_symbols: ["^TNX", "CNY=X", "SOXX", "SPY", "QQQ", "DX-Y.NYB", "HYG", "TLT", "^VIX"],
+    target_portfolio_vol: 0.16,
+    single_stock_max_weight: 0.22,
+    ipo_date: null,
+    ipo_offer_price: null,
+    lockups: [],
+  },
+};
+
+export const ALL_STOCK_ALIASES = {
+  minimax: "minimax",
+  "0100.hk": "minimax",
+  "00100": "minimax",
+  "0100": "minimax",
+  changjiang: "changjiang",
+  "600900": "changjiang",
+  "600900.ss": "changjiang",
+  "600900.sh": "changjiang",
+  xiangnong: "xiangnong",
+  shannon: "xiangnong",
+  "300475": "xiangnong",
+  "300475.sz": "xiangnong",
+  haiguang: "haiguang",
+  hygon: "haiguang",
+  "688041": "haiguang",
+  "688041.ss": "haiguang",
+  "688041.sh": "haiguang",
+  changxin: "changxin",
+  cxmt: "changxin",
+  "688825": "changxin",
+  "688825.ss": "changxin",
+  "688825.sh": "changxin",
+  jushi: "jushi",
+  "600176": "jushi",
+  "600176.ss": "jushi",
+  "600176.sh": "jushi",
+};
+
+export const UNIFIED_FACTOR_SPECS = [
+  {
+    key: "cross_macro",
+    label: "盘前跨资产风险偏好与海外映射 (D_us < T)",
+    prior_weight: 0.24,
+    desc: "融合 10Y 美债(20d/5d)、美元 DXY、HYG/TLT 信用利差、VIX 年均中位偏离与隔夜海外关联指数（严格 < T 收盘）。",
+  },
+  {
+    key: "broad_liquidity",
+    label: "本土宽基护盘资金流与市场洗盘度 (T-1)",
+    prior_weight: 0.22,
+    desc: "A 股采用昨日四大宽基 ETF (510300/510050/510500/159919) 成交占比 Z20 与大盘洗盘度；港股采用昨日恒科/恒指超跌洗盘与量能脉冲。",
+  },
+  {
+    key: "peer_convergence",
+    label: "板块与同业 T-1 领涨补涨收敛差 (T-1)",
+    prior_weight: 0.18,
+    desc: "同赛道可比公司昨日已收盘 5D 均值收益减个股昨日 5D 收益的因果 Z 分数（严格 < T）。",
+  },
+  {
+    key: "pullback_elasticity",
+    label: "个股 T-1 超跌势能释放与中周期回归 (T-1)",
+    prior_weight: 0.20,
+    desc: "融合昨日 20D/60D 涨幅均值回归、5D 波动率标准化伸展度 -S5 与 (50 - RSI) 超卖赔率（严格 < T）。",
+  },
+  {
+    key: "micro_calendar",
+    label: "个股 T-1 量价承接与月末流动性窗口 (T-1)",
+    prior_weight: 0.16,
+    desc: "融合昨日成交量 Z20、下影线/收盘重心 CLV 承接强度及月末月初机构调仓窗口（Turn-of-Month）。",
+  },
+];
+
+export function resolveAnyStockSlug(key) {
+  if (!key) return null;
+  return ALL_STOCK_ALIASES[String(key).trim().toLowerCase()] || null;
+}
+
+export function requiredSymbolsForStock(slug) {
+  const cfg = STOCK_REGISTRY[slug];
+  const seen = new Set([
+    ...cfg.local_symbols,
+    ...cfg.macro_symbols,
+    ...NATIONAL_TEAM_ETFS,
+    ...US_CORE_MACRO_SYMBOLS,
+  ]);
+  return [...seen];
+}
+
+function defaultRnd(value, digits) {
+  if (value === null || value === undefined) return null;
+  const x = Number(value);
+  if (!Number.isFinite(x)) return null;
+  const negative = x < 0;
+  const abs = Math.abs(x);
+  const text = abs.toFixed(digits + 25);
+  const dot = text.indexOf(".");
+  const integerPart = text.slice(0, dot);
+  const fraction = text.slice(dot + 1);
+  const head = fraction.slice(0, digits);
+  const rest = fraction.slice(digits);
+  let scaled = BigInt(integerPart + head);
+  const first = rest[0] || "0";
+  const tail = rest.slice(1);
+  let roundUp = false;
+  if (first > "5") roundUp = true;
+  else if (first === "5") {
+    if (tail.replace(/0+$/, "") !== "") roundUp = true;
+    else roundUp = scaled % 2n === 1n;
+  }
+  if (roundUp) scaled += 1n;
+  const out = Number(scaled) / 10 ** digits;
+  return negative ? -out : out;
+}
+
+/** Exact match to Python `date.fromisoformat(iso).toordinal()` */
+export function isoToOrdinal(iso) {
+  const [y, m, d] = String(iso).slice(0, 10).split("-").map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d) / 86400000) + 719163;
+}
+
+function localTodayIso(tz) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const get = (t) => parts.find((p) => p.type === t)?.value || "01";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+function lowerBound(arr, target) {
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function upperBound(arr, target) {
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid] <= target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function insortNum(sortedArr, val) {
+  let lo = 0;
+  let hi = sortedArr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sortedArr[mid] <= val) lo = mid + 1;
+    else hi = mid;
+  }
+  sortedArr.splice(lo, 0, val);
+}
+
+function meanArr(vals) {
+  if (!vals.length) return NaN;
+  let s = 0;
+  for (let i = 0; i < vals.length; i += 1) s += vals[i];
+  return s / vals.length;
+}
+
+function stdPop(vals) {
+  if (!vals.length) return 0;
+  const m = meanArr(vals);
+  let s = 0;
+  for (let i = 0; i < vals.length; i += 1) {
+    const d = vals[i] - m;
+    s += d * d;
+  }
+  return Math.sqrt(s / vals.length);
+}
+
+function quantileSorted(sortedVals, q) {
+  const m = sortedVals.length;
+  if (m === 0) return NaN;
+  if (q <= 0) return sortedVals[0];
+  if (q >= 1) return sortedVals[m - 1];
+  const pos = (m - 1) * q;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  if (lo === hi) return sortedVals[lo];
+  const frac = pos - lo;
+  return sortedVals[lo] * (1 - frac) + sortedVals[hi] * frac;
+}
+
+function medianArr(vals) {
+  if (!vals.length) return NaN;
+  const s = vals.slice().sort((a, b) => a - b);
+  return quantileSorted(s, 0.5);
+}
+
+function expandingZList(arr, minPeriods = 40) {
+  const n = arr.length;
+  const out = new Array(n).fill(NaN);
+  let cnt = 0;
+  let s1 = 0;
+  let s2 = 0;
+  for (let i = 0; i < n; i += 1) {
+    const v = arr[i];
+    if (!Number.isFinite(v)) continue;
+    cnt += 1;
+    s1 += v;
+    s2 += v * v;
+    if (cnt >= minPeriods) {
+      const mu = s1 / cnt;
+      const vr = Math.max(0, s2 / cnt - mu * mu);
+      const sd = Math.sqrt(vr);
+      out[i] = sd < 1e-9 ? 0 : Math.max(-3.5, Math.min(3.5, (v - mu) / sd));
+    }
+  }
+  return out;
+}
+
+function rollZList(arr, windowSize, minPeriods) {
+  const n = arr.length;
+  const out = new Array(n).fill(NaN);
+  for (let i = 0; i < n; i += 1) {
+    const v = arr[i];
+    if (!Number.isFinite(v)) continue;
+    const wf = [];
+    const start = Math.max(0, i - windowSize + 1);
+    for (let j = start; j <= i; j += 1) {
+      if (Number.isFinite(arr[j])) wf.push(arr[j]);
+    }
+    if (wf.length < minPeriods) continue;
+    const mu = meanArr(wf);
+    const sd = stdPop(wf);
+    out[i] = sd < 1e-9 ? 0 : Math.max(-3.2, Math.min(3.2, (v - mu) / sd));
+  }
+  return out;
+}
+
+function logRetList(arr, k) {
+  const n = arr.length;
+  const out = new Array(n).fill(NaN);
+  for (let i = k; i < n; i += 1) {
+    const a = arr[i];
+    const b = arr[i - k];
+    if (Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0) {
+      out[i] = Math.log(a / b);
+    }
+  }
+  return out;
+}
+
+function diffKList(arr, k) {
+  const n = arr.length;
+  const out = new Array(n).fill(NaN);
+  for (let i = k; i < n; i += 1) {
+    if (Number.isFinite(arr[i]) && Number.isFinite(arr[i - k])) {
+      out[i] = arr[i] - arr[i - k];
+    }
+  }
+  return out;
+}
+
+function calcRsiWilder(closes, period) {
+  const n = closes.length;
+  const out = new Array(n).fill(NaN);
+  let avgG = NaN;
+  let avgL = NaN;
+  const gBuf = [];
+  const lBuf = [];
+  for (let i = 1; i < n; i += 1) {
+    const c0 = closes[i - 1];
+    const c1 = closes[i];
+    if (!(Number.isFinite(c0) && Number.isFinite(c1))) continue;
+    const d = c1 - c0;
+    const g = d > 0 ? d : 0;
+    const l = d < 0 ? -d : 0;
+    if (!Number.isFinite(avgG)) {
+      gBuf.push(g);
+      lBuf.push(l);
+      if (gBuf.length === period) {
+        avgG = gBuf.reduce((a, b) => a + b, 0) / period;
+        avgL = lBuf.reduce((a, b) => a + b, 0) / period;
+        out[i] = avgL < 1e-12 ? 100 : 100 - 100 / (1 + avgG / avgL);
+      }
+    } else {
+      avgG = (avgG * (period - 1) + g) / period;
+      avgL = (avgL * (period - 1) + l) / period;
+      out[i] = avgL < 1e-12 ? 100 : 100 - 100 / (1 + avgG / avgL);
+    }
+  }
+  return out;
+}
+
+function normSsecVol(vol) {
+  if (vol === null || vol === undefined) return null;
+  const v = Number(vol);
+  if (!Number.isFinite(v) || v <= 0) return null;
+  return v > 50_000_000 ? v / 10000 : v;
+}
+
+export function normalizeClosedRowsFromDb(rawRows) {
+  const out = [];
+  for (const r of rawRows || []) {
+    if (Number(r.is_closed ?? 1) === 0) continue;
+    const c = Number(r.close);
+    if (!Number.isFinite(c) || c <= 0) continue;
+    const o = r.open != null && Number.isFinite(Number(r.open)) && Number(r.open) > 0 ? Number(r.open) : c;
+    const h = r.high != null && Number.isFinite(Number(r.high)) && Number(r.high) > 0 ? Number(r.high) : c;
+    const l = r.low != null && Number.isFinite(Number(r.low)) && Number(r.low) > 0 ? Number(r.low) : c;
+    const v = r.volume != null && Number.isFinite(Number(r.volume)) && Number(r.volume) >= 0 ? Number(r.volume) : 0;
+    const dIso = String(r.date).slice(0, 10);
+    out.push({
+      date: dIso,
+      ord: isoToOrdinal(dIso),
+      open: o,
+      high: h,
+      low: l,
+      close: c,
+      volume: v,
+    });
+  }
+  return out;
+}
+
+export function extractIntradayTailFromDb(rawRows, lastClosedIso, rnd = defaultRnd) {
+  if (!rawRows || !rawRows.length) return null;
+  const tail = rawRows[rawRows.length - 1];
+  if (Number(tail.is_closed ?? 1) !== 0) return null;
+  const dIso = String(tail.date).slice(0, 10);
+  if (lastClosedIso && dIso <= lastClosedIso) return null;
+  const c = Number(tail.close);
+  if (!Number.isFinite(c) || c <= 0) return null;
+  return {
+    date: dIso,
+    ord: isoToOrdinal(dIso),
+    open: tail.open != null && Number(tail.open) > 0 ? rnd(tail.open, 2) : rnd(c, 2),
+    high: tail.high != null && Number(tail.high) > 0 ? rnd(tail.high, 2) : rnd(c, 2),
+    low: tail.low != null && Number(tail.low) > 0 ? rnd(tail.low, 2) : rnd(c, 2),
+    close: rnd(c, 2),
+    volume: tail.volume != null ? Math.trunc(Number(tail.volume)) : null,
+    fetched_at: tail.fetched_at || null,
+  };
+}
+
+function alignClosedRows(targetDates, targetOrds, rows, strictBefore = true, maxStalenessDays = MAX_STALENESS_DAYS) {
+  const n = targetDates.length;
+  const outC = new Array(n).fill(NaN);
+  const outV = new Array(n).fill(NaN);
+  const outD = new Array(n).fill(null);
+  if (!rows || !rows.length) return [outC, outV, outD, null];
+  const odates = rows.map((r) => r.date);
+  const oords = rows.map((r) => r.ord);
+  let lastGap = null;
+  for (let i = 0; i < n; i += 1) {
+    const td = targetDates[i];
+    const idx = strictBefore ? lowerBound(odates, td) - 1 : upperBound(odates, td) - 1;
+    if (idx >= 0) {
+      const gap = targetOrds[i] - oords[idx];
+      if (i === n - 1) lastGap = gap;
+      if (gap <= maxStalenessDays) {
+        outC[i] = rows[idx].close;
+        outV[i] = rows[idx].volume;
+        outD[i] = odates[idx];
+      }
+    }
+  }
+  return [outC, outV, outD, lastGap];
+}
+
+function buildUsMacroTable(rowsBySym) {
+  const anchor = rowsBySym.SPY?.length ? rowsBySym.SPY : rowsBySym.QQQ?.length ? rowsBySym.QQQ : rowsBySym["^TNX"] || [];
+  if (anchor.length < 60) return { dates: [], ords: [] };
+
+  const uDates = anchor.map((r) => r.date);
+  const uOrds = anchor.map((r) => r.ord);
+  const m = uDates.length;
+
+  const [tnxC] = alignClosedRows(uDates, uOrds, rowsBySym["^TNX"] || [], false);
+  const [dxyC] = alignClosedRows(uDates, uOrds, rowsBySym["DX-Y.NYB"] || [], false);
+  const [hygC] = alignClosedRows(uDates, uOrds, rowsBySym.HYG || [], false);
+  const [tltC] = alignClosedRows(uDates, uOrds, rowsBySym.TLT || [], false);
+  const [vixC] = alignClosedRows(uDates, uOrds, rowsBySym["^VIX"] || [], false);
+  const [spyC, spyV] = alignClosedRows(uDates, uOrds, rowsBySym.SPY || [], false);
+  const [qqqC, qqqV] = alignClosedRows(uDates, uOrds, rowsBySym.QQQ || [], false);
+
+  const hygTlt = new Array(m).fill(NaN);
+  for (let i = 0; i < m; i += 1) {
+    if (Number.isFinite(hygC[i]) && Number.isFinite(tltC[i]) && tltC[i] > 0) hygTlt[i] = hygC[i] / tltC[i];
+  }
+  const vixOff = new Array(m).fill(NaN);
+  for (let i = 252; i < m; i += 1) {
+    const win = [];
+    for (let j = i - 251; j <= i; j += 1) {
+      if (Number.isFinite(vixC[j]) && vixC[j] > 0) win.push(vixC[j]);
+    }
+    if (win.length === 252 && Number.isFinite(vixC[i]) && vixC[i] > 0) {
+      const med = medianArr(win);
+      if (med > 0) vixOff[i] = Math.log(vixC[i] / med);
+    }
+  }
+
+  const tnxD20 = diffKList(tnxC, 20);
+  const tnxD5 = diffKList(tnxC, 5);
+  const dxyR20 = logRetList(dxyC, 20);
+  const htR20 = logRetList(hygTlt, 20);
+
+  const minExp = m < 400 ? 60 : 120;
+  const z1 = expandingZList(tnxD20, minExp).map((x) => (Number.isFinite(x) ? -x : NaN));
+  const z2 = expandingZList(tnxD5, minExp).map((x) => (Number.isFinite(x) ? -x : NaN));
+  const z3 = expandingZList(dxyR20, minExp).map((x) => (Number.isFinite(x) ? -x : NaN));
+  const z4 = expandingZList(htR20, minExp);
+  const z5 = expandingZList(vixOff, minExp);
+
+  const comp = new Array(m).fill(NaN);
+  let warmed = false;
+  for (let i = 0; i < m; i += 1) {
+    const fin = [z1[i], z2[i], z3[i], z4[i], z5[i]].filter(Number.isFinite);
+    if (fin.length === 5) warmed = true;
+    if (fin.length === 5 || (warmed && fin.length >= 4)) {
+      comp[i] = meanArr(fin);
+    }
+  }
+
+  const q90 = new Array(m).fill(NaN);
+  const q50 = new Array(m).fill(NaN);
+  const q10 = new Array(m).fill(NaN);
+  const histSorted = [];
+  const minQHist = Math.min(252, Math.max(30, Math.floor(m / 3)));
+  for (let i = 0; i < m; i += 1) {
+    if (Number.isFinite(comp[i])) {
+      insortNum(histSorted, comp[i]);
+      if (histSorted.length >= minQHist) {
+        q90[i] = quantileSorted(histSorted, 0.9);
+        q50[i] = quantileSorted(histSorted, 0.5);
+        q10[i] = quantileSorted(histSorted, 0.1);
+      }
+    }
+  }
+
+  const qqqSpy = new Array(m).fill(NaN);
+  for (let i = 0; i < m; i += 1) {
+    if (Number.isFinite(qqqC[i]) && Number.isFinite(spyC[i]) && spyC[i] > 0) qqqSpy[i] = qqqC[i] / spyC[i];
+  }
+  const qqqSpyR20 = logRetList(qqqSpy, 20);
+
+  const [shC, shV] = alignClosedRows(uDates, uOrds, rowsBySym.SH || [], false);
+  const [sdsC, sdsV] = alignClosedRows(uDates, uOrds, rowsBySym.SDS || [], false);
+  const [psqC, psqV] = alignClosedRows(uDates, uOrds, rowsBySym.PSQ || [], false);
+  const [qidC, qidV] = alignClosedRows(uDates, uOrds, rowsBySym.QID || [], false);
+  const shortLog = new Array(m).fill(NaN);
+  for (let i = 0; i < m; i += 1) {
+    const vals = [shC[i], shV[i], sdsC[i], sdsV[i], psqC[i], psqV[i], qidC[i], qidV[i], spyC[i], spyV[i], qqqC[i], qqqV[i]];
+    if (vals.every((x) => Number.isFinite(x) && x > 0)) {
+      const num = shC[i] * shV[i] + 2 * sdsC[i] * sdsV[i] + psqC[i] * psqV[i] + 2 * qidC[i] * qidV[i];
+      const den = spyC[i] * spyV[i] + qqqC[i] * qqqV[i];
+      if (num > 0 && den > 0) shortLog[i] = Math.log(num / den);
+    }
+  }
+  const shortZ20 = rollZList(shortLog, 20, 20);
+
+  return {
+    dates: uDates,
+    ords: uOrds,
+    comp,
+    q90,
+    q50,
+    q10,
+    f3_dxy: z3,
+    f4_hyg: z4,
+    tnx_c: tnxC,
+    tnx_d5: tnxD5,
+    qqq_spy_r20: qqqSpyR20,
+    short_z20: shortZ20,
+  };
+}
+
+function buildHuijinTable(rowsBySym, rnd) {
+  const ssecRows = rowsBySym["000001.SS"] || [];
+  if (!ssecRows.length) return {};
+  const ssecDenom = new Map();
+  for (const r of ssecRows) {
+    const nv = normSsecVol(r.volume);
+    if (nv !== null && nv > 0 && r.close > 0) {
+      ssecDenom.set(r.date, r.close * nv);
+    }
+  }
+  if (!ssecDenom.size) return {};
+
+  const perZ = {};
+  const perYi = {};
+  for (const sym of NATIONAL_TEAM_ETFS) {
+    const erows = rowsBySym[sym] || [];
+    const ptsD = [];
+    const ptsV = [];
+    const yiM = {};
+    for (const r of erows) {
+      if (r.close > 0 && r.volume > 0) {
+        const dv = r.close * r.volume;
+        yiM[r.date] = dv / 1e8;
+        const den = ssecDenom.get(r.date);
+        if (den && den > 0) {
+          ptsD.push(r.date);
+          ptsV.push(Math.log(dv / den));
+        }
+      }
+    }
+    perYi[sym] = yiM;
+    if (ptsV.length >= 20) {
+      const zArr = rollZList(ptsV, 20, 20);
+      const zm = {};
+      for (let k = 0; k < ptsD.length; k += 1) {
+        if (Number.isFinite(zArr[k])) zm[ptsD[k]] = zArr[k];
+      }
+      perZ[sym] = zm;
+    }
+  }
+
+  const out = {};
+  const sortedDates = [...ssecDenom.keys()].sort();
+  for (const dIso of sortedDates) {
+    const zs = [];
+    let totalYi = 0;
+    for (const sym of NATIONAL_TEAM_ETFS) {
+      if (perZ[sym] && perZ[sym][dIso] !== undefined) zs.push(perZ[sym][dIso]);
+      if (perYi[sym] && perYi[sym][dIso] !== undefined) totalYi += perYi[sym][dIso];
+    }
+    if (!zs.length && totalYi <= 0) continue;
+    const mz = zs.length ? meanArr(zs) : null;
+    const trig = Boolean(zs.length >= 3 && mz !== null && mz >= HUIJIN_SHARE_Z20_THRESHOLD);
+    out[dIso] = {
+      date: dIso,
+      active_count: zs.length,
+      mean_z20: mz,
+      total_rmb_yi: rnd(totalYi, 2),
+      triggered: trig,
+    };
+  }
+  return out;
+}
+
+function daysToNextEvent(sortedEventOrds, curOrd) {
+  if (!sortedEventOrds.length) return 999;
+  const pos = lowerBound(sortedEventOrds, curOrd);
+  return pos < sortedEventOrds.length ? sortedEventOrds[pos] - curOrd : 999;
+}
+
+export function lockupActiveAt(curOrd, lockups) {
+  let active = false;
+  let nearest = null;
+  let nearestDays = null;
+  for (const lk of lockups || []) {
+    const evOrd = isoToOrdinal(lk.date);
+    const daysTo = evOrd - curOrd;
+    const preD = Number(lk.pre ?? 12);
+    const postD = Number(lk.post ?? 3);
+    if (daysTo >= -postD && daysTo <= preD) active = true;
+    if (daysTo >= -postD && (nearestDays === null || daysTo < nearestDays)) {
+      nearestDays = daysTo;
+      nearest = {
+        date: lk.date,
+        label: lk.label,
+        days_to: daysTo,
+        in_window: daysTo >= -postD && daysTo <= preD,
+        is_lockup: true,
+      };
+    }
+  }
+  return [active, nearest];
+}
+
+function stockContexts(cfg, firstDay) {
+  const isHk = cfg.market_type === "hk";
+  const broadLbl = isHk
+    ? "HK Tech panic-washout surge (3033.HK Washout Z ≥ +1.35)"
+    : "National Team broad-ETF surge (Share Z20 ≥ +1.5)";
+  const broadNote = isHk
+    ? "昨日恒生科技 3033.HK 超跌放量洗盘 Z ≥ +1.35 时触发港股买点并豁免个股放量门槛"
+    : "昨日四大宽基 ETF (510300/510050/510500/159919) 占大盘成交比均值 Z20 ≥ +1.5 触发护盘买点并屏蔽做空";
+  return [
+    {
+      key: "composite",
+      label: "Pre-open 5-factor trend & cross-asset composite (≥ 90th pct)",
+      kind: "trigger",
+      required: true,
+      note: "严格开盘前 (< T) 跨资产 5 因子复合得分达到扩张历史前 10% 分位时触发买点",
+      available_from: firstDay,
+    },
+    {
+      key: "cal_cpi",
+      label: "CPI window (0–3 days before, score ≥ median)",
+      kind: "trigger",
+      default: true,
+      note: "距下一次美国 CPI 披露 0–3 天且盘前复合分 ≥ 历史中位数时增补买点",
+      available_from: firstDay,
+    },
+    {
+      key: "cal_nfp",
+      label: "NFP window (3–7 days before, score ≥ median)",
+      kind: "trigger",
+      default: true,
+      note: "距下一次非农就业 NFP 披露 3–7 天且盘前复合分 ≥ 历史中位数时增补买点",
+      available_from: firstDay,
+    },
+    {
+      key: "huijin_etf_buy",
+      label: broadLbl,
+      kind: "trigger",
+      default: true,
+      note: broadNote,
+      available_from: firstDay,
+    },
+    {
+      key: "ssec_vol_confirm",
+      label: `${cfg.short_name} T-1 volume / peer confirmation (Vol Z20 ≥ +0.8, rescue/oversold exempt)`,
+      kind: "buy_confirm",
+      default: true,
+      exempt_triggers: ["huijin_etf_buy"],
+      exempt_by: ["ssec_oversold_exempt"],
+      note: "T-1 放量或同业共振确认：盘前常规买点需昨日个股成交量 Z20 ≥ +0.8 或同业领涨确认（宽基护盘脉冲与 S5 ≤ -1.15 深跌坑自动豁免）",
+      available_from: firstDay,
+    },
+    {
+      key: "ssec_oversold_exempt",
+      label: `${cfg.short_name} T-1 deep-oversold exemption (S5 ≤ -1.15 or RSI ≤ 38)`,
+      kind: "buy_exempt",
+      default: true,
+      note: "深跌负势能地量豁免：昨日个股 5 日无量纲跌幅 S5 ≤ -1.15 或 RSI ≤ 38 时豁免放量门槛，保留缩量回调买点",
+      available_from: firstDay,
+    },
+    {
+      key: "tnx_surge_veto",
+      label: "US 10Y Treasury pre-open guard (5d ≥ +15bp)",
+      kind: "veto",
+      required: true,
+      note: "基本必选否决：开盘前 10Y 美债收益率 5 日急升 ≥ +15bp 时否决追多",
+      available_from: firstDay,
+    },
+    {
+      key: "stock_gap_veto",
+      label: `${cfg.short_name} open gap (Gap Z > +1.25) & high-stretch guard`,
+      kind: "veto",
+      default: true,
+      note: "开盘防追高与限售解禁门控：T 日开盘大幅高开 (Gap Z > +1.25)、T-1 高位无量虚涨 (S5 ≥ +1.25 且 Vol Z20 < +0.8) 或处于首发解禁保护窗时否决买入",
+      available_from: firstDay,
+    },
+    {
+      key: "short_vol_resonance",
+      label: "Short-volume / T-1 overbought resonance (Short Z20 ≥ +1.0 or S5 ≥ +1.0)",
+      kind: "sell_confirm",
+      default: true,
+      note: "卖出共振确认：盘前复合分 ≤ 10% 分位，且叠加隔夜反向 ETF 做空放量 (Z20 ≥ +1.0) 或昨日短线过热拉伸 (S5 ≥ +1.0) 时确认看跌信号",
+      available_from: firstDay,
+    },
+  ];
+}
+
+function fmtSigned(x, digits) {
+  const s = Number(x).toFixed(digits);
+  return Number(x) >= 0 && !s.startsWith("-") ? `+${s}` : s;
+}
+
+export function computeStockSignalsFromDbMap(slug, bySymMap, opts = {}) {
+  const rnd = opts.rnd || defaultRnd;
+  const cfg = STOCK_REGISTRY[slug];
+  if (!cfg) throw new Error(`Unsupported stock slug: ${slug}`);
+
+  const rowsBySym = {};
+  for (const sym of requiredSymbolsForStock(slug)) {
+    const raw = bySymMap instanceof Map ? bySymMap.get(sym) || [] : bySymMap[sym] || [];
+    rowsBySym[sym] = normalizeClosedRowsFromDb(raw);
+  }
+  const rawTarget = bySymMap instanceof Map ? bySymMap.get(cfg.symbol) || [] : bySymMap[cfg.symbol] || [];
+  const closedTarget = rowsBySym[cfg.symbol] || [];
+  const lastClosedIso = closedTarget.length ? closedTarget[closedTarget.length - 1].date : null;
+  const intraday = opts.intradayPreview !== undefined ? opts.intradayPreview : extractIntradayTailFromDb(rawTarget, lastClosedIso, rnd);
+  const fetchedAt = opts.fetchedAt !== undefined ? opts.fetchedAt : rawTarget.length ? rawTarget[rawTarget.length - 1].fetched_at || null : null;
+
+  return computeStockSignalsFromRows(slug, rowsBySym, {
+    rnd,
+    calendar: opts.calendar || null,
+    intradayPreview: intraday,
+    fetchedAt,
+    referenceDateIso: opts.referenceDate || null,
+    refreshMeta: opts.refreshMeta || null,
+  });
+}
+
+export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
+  const rnd = opts.rnd || defaultRnd;
+  const cfg = STOCK_REGISTRY[slug];
+  const targetSym = cfg.symbol;
+  const isHk = cfg.market_type === "hk";
+  const closedRows = rowsBySym[targetSym] || [];
+
+  const minBarsNeeded = closedRows.length < 150 ? 22 : 32;
+  if (closedRows.length < minBarsNeeded) {
+    throw new Error(`${targetSym} 已收盘日线不足（当前 ${closedRows.length} 根，至少需要 ${minBarsNeeded} 根）`);
+  }
+
+  const sessionRows = closedRows.map((r) => ({ ...r, is_closed: 1 }));
+  const intradayPreview = opts.intradayPreview ?? null;
+  if (
+    intradayPreview &&
+    intradayPreview.date &&
+    String(intradayPreview.date) > closedRows[closedRows.length - 1].date &&
+    intradayPreview.open != null &&
+    Number(intradayPreview.open) > 0
+  ) {
+    const ic = Number(intradayPreview.close || intradayPreview.open);
+    const io = Number(intradayPreview.open);
+    const ih = Number(intradayPreview.high || Math.max(io, ic));
+    const il = Number(intradayPreview.low || Math.min(io, ic));
+    const iv = Number(intradayPreview.volume || 0);
+    const dIso = String(intradayPreview.date).slice(0, 10);
+    sessionRows.push({
+      date: dIso,
+      ord: isoToOrdinal(dIso),
+      open: io,
+      high: ih,
+      low: il,
+      close: ic,
+      volume: iv,
+      is_closed: 0,
+    });
+  }
+
+  const n = sessionRows.length;
+  const dates = sessionRows.map((r) => r.date);
+  const ords = sessionRows.map((r) => r.ord);
+  const opens = sessionRows.map((r) => Number(r.open));
+  const highs = sessionRows.map((r) => Number(r.high));
+  const lows = sessionRows.map((r) => Number(r.low));
+  const closes = sessionRows.map((r) => Number(r.close));
+  const volumes = sessionRows.map((r) => rnd(Number(r.volume), 0));
+  const isClosedCol = sessionRows.map((r) => Number(r.is_closed));
+
+  const isShort = closedRows.length < 150;
+  const isMedium = closedRows.length < 320;
+  const zWin = isShort ? 30 : isMedium ? 60 : 120;
+  const zMin = isShort ? 8 : isMedium ? 14 : 22;
+  const rsiPeriod = isShort ? 7 : 14;
+  const warmup = isShort ? 15 : isMedium ? 25 : 45;
+
+  const cPrev = new Array(n).fill(NaN);
+  const oPrev = new Array(n).fill(NaN);
+  const hPrev = new Array(n).fill(NaN);
+  const lPrev = new Array(n).fill(NaN);
+  const vPrev = new Array(n).fill(NaN);
+  for (let i = 1; i < n; i += 1) {
+    cPrev[i] = closes[i - 1];
+    oPrev[i] = opens[i - 1];
+    hPrev[i] = highs[i - 1];
+    lPrev[i] = lows[i - 1];
+    vPrev[i] = Number(volumes[i - 1]);
+  }
+
+  const r1P = logRetList(cPrev, 1);
+  const r5P = logRetList(cPrev, 5);
+  const r20P = logRetList(cPrev, 20);
+  const r60P = logRetList(cPrev, 60);
+
+  const sig20 = new Array(n).fill(NaN);
+  const atr20Pct = new Array(n).fill(NaN);
+  for (let i = 7; i < n; i += 1) {
+    const rw = [];
+    for (let j = Math.max(2, i - 19); j <= i; j += 1) {
+      if (Number.isFinite(r1P[j])) rw.push(r1P[j]);
+    }
+    if (rw.length >= 5) sig20[i] = Math.max(stdPop(rw), 0.005);
+    const trW = [];
+    for (let j = Math.max(2, i - 19); j <= i; j += 1) {
+      if (Number.isFinite(hPrev[j]) && Number.isFinite(lPrev[j]) && Number.isFinite(cPrev[j - 1]) && cPrev[j - 1] > 0) {
+        const tr = Math.max(
+          hPrev[j] - lPrev[j],
+          Math.abs(hPrev[j] - cPrev[j - 1]),
+          Math.abs(lPrev[j] - cPrev[j - 1]),
+        );
+        trW.push(tr / cPrev[j - 1]);
+      }
+    }
+    if (trW.length >= 5) atr20Pct[i] = meanArr(trW);
+  }
+
+  const s5P = new Array(n).fill(NaN);
+  for (let i = 0; i < n; i += 1) {
+    if (Number.isFinite(r5P[i]) && Number.isFinite(sig20[i]) && sig20[i] > 0) {
+      s5P[i] = r5P[i] / (Math.sqrt(5) * sig20[i]);
+    }
+  }
+  const rsiP = calcRsiWilder(cPrev, rsiPeriod);
+  const logVp = vPrev.map((v) => (Number.isFinite(v) && v > 0 ? Math.log(v) : NaN));
+  const volZ20 = rollZList(logVp, !isShort ? 20 : 12, !isShort ? 8 : 6);
+
+  const clvWickRaw = new Array(n).fill(NaN);
+  for (let i = 1; i < n; i += 1) {
+    if (Number.isFinite(hPrev[i]) && Number.isFinite(lPrev[i]) && Number.isFinite(cPrev[i]) && Number.isFinite(oPrev[i])) {
+      const rng = Math.max(hPrev[i] - lPrev[i], 1e-6);
+      const clv = ((cPrev[i] - lPrev[i]) - (hPrev[i] - cPrev[i])) / rng;
+      const lwick = (Math.min(oPrev[i], cPrev[i]) - lPrev[i]) / rng;
+      const uwick = (hPrev[i] - Math.max(oPrev[i], cPrev[i])) / rng;
+      clvWickRaw[i] = 0.5 * clv + 0.5 * (lwick - uwick);
+    }
+  }
+
+  const gapRet = new Array(n).fill(NaN);
+  const gapZ = new Array(n).fill(0);
+  for (let i = 1; i < n; i += 1) {
+    if (opens[i] > 0 && Number.isFinite(cPrev[i]) && cPrev[i] > 0) {
+      const gr = Math.log(opens[i] / cPrev[i]);
+      gapRet[i] = opens[i] / cPrev[i] - 1;
+      const sRef = Number.isFinite(sig20[i]) && sig20[i] > 0 ? sig20[i] : 0.02;
+      gapZ[i] = Math.max(-6, Math.min(6, gr / sRef));
+    }
+  }
+
+  const feedGaps = {};
+  const [benchC, benchV, , benchGap] = alignClosedRows(dates, ords, rowsBySym[cfg.bench_symbol] || [], true);
+  const [broadC, , , broadGap] = alignClosedRows(dates, ords, rowsBySym[cfg.broad_symbol] || [], true);
+  const [usLeadC, , , usLeadGap] = alignClosedRows(dates, ords, rowsBySym[cfg.us_lead_symbol] || [], true);
+  feedGaps[cfg.bench_symbol] = benchGap;
+  feedGaps[cfg.broad_symbol] = broadGap;
+  feedGaps[cfg.us_lead_symbol] = usLeadGap;
+
+  const peerCloses = [];
+  for (const psym of cfg.peers) {
+    const [pc, , , pgap] = alignClosedRows(dates, ords, rowsBySym[psym] || [], true);
+    peerCloses.push(pc);
+    feedGaps[psym] = pgap;
+  }
+
+  const usTbl = buildUsMacroTable(rowsBySym);
+  const uDates = usTbl.dates;
+  const uOrds = usTbl.ords;
+  const ntTbl = !isHk ? buildHuijinTable(rowsBySym, rnd) : {};
+  const ntDates = Object.keys(ntTbl).sort();
+
+  const cal = opts.calendar || {};
+  const cpiOrds = (cal.cpi || []).map((d) => isoToOrdinal(String(d).slice(0, 10))).sort((a, b) => a - b);
+  const nfpOrds = (cal.nfp || []).map((d) => isoToOrdinal(String(d).slice(0, 10))).sort((a, b) => a - b);
+
+  const benchR5 = logRetList(benchC, 5);
+  const benchR10 = logRetList(benchC, 10);
+  const broadR5 = logRetList(broadC, 5);
+  const usLeadR3 = logRetList(usLeadC, 3);
+  const usLeadZ = rollZList(usLeadR3, zWin, zMin);
+  const benchVz = rollZList(benchV.map((v) => (Number.isFinite(v) && v > 0 ? Math.log(v) : NaN)), 20, 8);
+
+  const peerK = isShort ? 3 : 5;
+  const selfRk = logRetList(cPrev, peerK);
+  const peerRks = peerCloses.map((pc) => logRetList(pc, peerK));
+  const peerLagRaw = new Array(n).fill(NaN);
+  for (let i = 0; i < n; i += 1) {
+    if (Number.isFinite(selfRk[i])) {
+      const pvals = [];
+      for (const pr of peerRks) {
+        if (Number.isFinite(pr[i])) pvals.push(pr[i]);
+      }
+      if (pvals.length) peerLagRaw[i] = meanArr(pvals) - selfRk[i];
+    }
+  }
+
+  const [hs300C, hs300V] = alignClosedRows(dates, ords, rowsBySym["510300.SS"] || [], true);
+  const [cybC, cybV] = alignClosedRows(dates, ords, rowsBySym["159915.SZ"] || [], true);
+  const broadEtfDv = new Array(n).fill(NaN);
+  for (let i = 0; i < n; i += 1) {
+    if (Number.isFinite(hs300C[i]) && Number.isFinite(hs300V[i]) && hs300C[i] > 0 && hs300V[i] > 0) {
+      const extra = Number.isFinite(cybC[i]) && Number.isFinite(cybV[i]) && cybV[i] > 0 ? cybC[i] * cybV[i] : 0;
+      broadEtfDv[i] = Math.log(hs300C[i] * hs300V[i] + extra);
+    }
+  }
+  const broadEtfDvZ20 = rollZList(broadEtfDv, 20, 10);
+
+  const rawF1 = new Array(n).fill(NaN);
+  const rawF2 = new Array(n).fill(NaN);
+  const rawF3 = peerLagRaw;
+  const rawF4 = new Array(n).fill(NaN);
+  const rawF5 = new Array(n).fill(NaN);
+
+  const usRefDates = new Array(n).fill(null);
+  const usCompAligned = new Array(n).fill(NaN);
+  const usQ90Aligned = new Array(n).fill(NaN);
+  const usQ10Aligned = new Array(n).fill(NaN);
+  const usF3Dxy = new Array(n).fill(0);
+  const usF4Hyg = new Array(n).fill(0);
+  const usQs20 = new Array(n).fill(0);
+  const usTnxC = new Array(n).fill(NaN);
+  const usTnxD5 = new Array(n).fill(NaN);
+  const usShortZ = new Array(n).fill(NaN);
+  const usCompHit = new Array(n).fill(0);
+  const usSellHit = new Array(n).fill(0);
+  const calCpiCol = new Array(n).fill(0);
+  const calNfpCol = new Array(n).fill(0);
+  const tnxVetoCol = new Array(n).fill(0);
+  const huijinZCol = new Array(n).fill(0);
+  const huijinBuyCol = new Array(n).fill(0);
+
+  for (let i = 0; i < n; i += 1) {
+    const dIso = dates[i];
+    const dOrd = ords[i];
+    let hasUs = false;
+    if (uDates.length) {
+      const uidx = lowerBound(uDates, dIso) - 1;
+      if (uidx >= 0 && dOrd - uOrds[uidx] <= MAX_STALENESS_DAYS) {
+        usRefDates[i] = uDates[uidx];
+        const uc = usTbl.comp[uidx];
+        usTnxC[i] = usTbl.tnx_c[uidx];
+        usTnxD5[i] = usTbl.tnx_d5[uidx];
+        usShortZ[i] = usTbl.short_z20[uidx];
+        if (Number.isFinite(usTnxD5[i]) && usTnxD5[i] >= TNX_SURGE_5D_BP) tnxVetoCol[i] = 1;
+        if (Number.isFinite(uc)) {
+          hasUs = true;
+          usCompAligned[i] = uc;
+          usQ90Aligned[i] = usTbl.q90[uidx];
+          usQ10Aligned[i] = usTbl.q10[uidx];
+          if (Number.isFinite(usTbl.f3_dxy[uidx])) usF3Dxy[i] = usTbl.f3_dxy[uidx];
+          if (Number.isFinite(usTbl.f4_hyg[uidx])) usF4Hyg[i] = usTbl.f4_hyg[uidx];
+          if (Number.isFinite(usTbl.qqq_spy_r20[uidx])) usQs20[i] = usTbl.qqq_spy_r20[uidx];
+          if (Number.isFinite(usTbl.q90[uidx]) && uc >= usTbl.q90[uidx]) usCompHit[i] = 1;
+          if (Number.isFinite(usTbl.q10[uidx]) && uc <= usTbl.q10[uidx]) usSellHit[i] = 1;
+          if (Number.isFinite(usTbl.q50[uidx]) && uc >= usTbl.q50[uidx]) {
+            if (daysToNextEvent(cpiOrds, dOrd) <= 3) calCpiCol[i] = 1;
+            const nfpD = daysToNextEvent(nfpOrds, dOrd);
+            if (nfpD >= 3 && nfpD <= 7) calNfpCol[i] = 1;
+          }
+        }
+      }
+    }
+
+    if (hasUs) {
+      const ul = Number.isFinite(usLeadZ[i]) ? usLeadZ[i] : 0;
+      rawF1[i] = 0.72 * usCompAligned[i] + 0.28 * ul;
+    } else if (Number.isFinite(usLeadZ[i])) {
+      rawF1[i] = usLeadZ[i];
+    } else if (isHk) {
+      const [hkNdqC] = alignClosedRows([dIso], [dOrd], rowsBySym["3086.HK"] || [], true);
+      if (Number.isFinite(hkNdqC[0]) && Number.isFinite(broadR5[i])) rawF1[i] = -broadR5[i];
+    } else if (Number.isFinite(broadR5[i]) && Number.isFinite(benchR5[i])) {
+      rawF1[i] = 0.5 * -broadR5[i] + 0.5 * benchR5[i];
+    }
+
+    if (isHk) {
+      if (Number.isFinite(benchR10[i])) {
+        const bv = Number.isFinite(benchVz[i]) ? benchVz[i] : 0;
+        const wash = -benchR10[i] * 8 + 0.25 * Math.max(0, bv);
+        rawF2[i] = wash;
+        huijinZCol[i] = wash;
+        if (wash >= 1.35) huijinBuyCol[i] = 1;
+      }
+    } else {
+      const ntIdx = lowerBound(ntDates, dIso) - 1;
+      let hz = NaN;
+      if (ntIdx >= 0 && dOrd - isoToOrdinal(ntDates[ntIdx]) <= MAX_STALENESS_DAYS) {
+        const rec = ntTbl[ntDates[ntIdx]];
+        if (rec.mean_z20 != null) hz = Number(rec.mean_z20);
+        if (rec.triggered) huijinBuyCol[i] = 1;
+      } else if (Number.isFinite(broadEtfDvZ20[i])) {
+        hz = broadEtfDvZ20[i];
+        if (hz >= HUIJIN_SHARE_Z20_THRESHOLD) huijinBuyCol[i] = 1;
+      }
+      if (Number.isFinite(hz)) huijinZCol[i] = hz;
+      if (Number.isFinite(broadR5[i])) {
+        rawF2[i] = -broadR5[i] * 8 + 0.45 * (Number.isFinite(hz) ? hz : 0);
+      } else if (Number.isFinite(hz)) {
+        rawF2[i] = hz;
+      }
+    }
+
+    const rMed = Number.isFinite(r60P[i]) ? r60P[i] : r20P[i];
+    if (Number.isFinite(s5P[i]) || Number.isFinite(rsiP[i])) {
+      const s5Term = Number.isFinite(s5P[i]) ? -0.45 * Math.max(-2.2, Math.min(2.2, s5P[i])) : 0;
+      const rsiTerm = Number.isFinite(rsiP[i]) ? 0.35 * ((50 - rsiP[i]) / 15) : 0;
+      const medTerm = Number.isFinite(rMed) ? -3.0 * Math.max(-0.22, Math.min(0.22, rMed)) : 0;
+      rawF4[i] = s5Term + rsiTerm + medTerm;
+    }
+
+    const dayNum = Number(dIso.slice(8, 10));
+    const tom = dayNum <= 4 || dayNum >= 27 ? 1 : 0;
+    if (Number.isFinite(volZ20[i]) || Number.isFinite(clvWickRaw[i])) {
+      const vzT = Number.isFinite(volZ20[i]) ? 0.35 * Math.max(-1.0, Math.min(2.2, volZ20[i])) : 0;
+      const cwT = Number.isFinite(clvWickRaw[i]) ? 0.4 * clvWickRaw[i] : 0;
+      rawF5[i] = vzT + cwT + 0.55 * tom;
+    }
+  }
+
+  const zF1 = rollZList(rawF1, zWin, zMin);
+  const zF2 = rollZList(rawF2, zWin, zMin);
+  const zF3 = rollZList(rawF3, zWin, zMin);
+  const zF4 = rollZList(rawF4, zWin, zMin);
+  const zF5 = rollZList(rawF5, zWin, zMin);
+  const zCols = [zF1, zF2, zF3, zF4, zF5];
+  const priorWeights = UNIFIED_FACTOR_SPECS.map((s) => s.prior_weight);
+  const factorKeys = UNIFIED_FACTOR_SPECS.map((s) => s.key);
+
+  const baseClose = new Array(n).fill(null);
+  const entryCol = new Array(n).fill(null);
+  const entryAtCol = new Array(n).fill(null);
+  const close3Col = new Array(n).fill(null);
+  const close5Col = new Array(n).fill(null);
+  const hit3Col = new Array(n).fill(null);
+  const outcomeCol = new Array(n).fill(null);
+  const targetCol = new Array(n).fill(null);
+  const peakCol = new Array(n).fill(null);
+  const peakAtCol = new Array(n).fill(null);
+  const ret5OpenToC5 = new Array(n).fill(NaN);
+  const peakTpHit = new Array(n).fill(0);
+
+  for (let i = 0; i < n; i += 1) {
+    if (opens[i] > 0) {
+      entryCol[i] = rnd(opens[i], 2);
+      entryAtCol[i] = dates[i];
+      baseClose[i] = rnd(opens[i], 2);
+    }
+    let allClosed = true;
+    if (i + HORIZON - 1 < n) {
+      for (let k = i; k < i + HORIZON; k += 1) {
+        if (isClosedCol[k] !== 1) {
+          allClosed = false;
+          break;
+        }
+      }
+    } else {
+      allClosed = false;
+    }
+    if (allClosed && opens[i] > 0) {
+      const b0 = opens[i];
+      const c3 = closes[i + 2];
+      const c5 = closes[i + HORIZON - 1];
+      let bestOff = 0;
+      let maxH = highs[i];
+      for (let off = 1; off < HORIZON; off += 1) {
+        if (closes[i + off] > closes[i + bestOff]) bestOff = off;
+        if (highs[i + off] > maxH) maxH = highs[i + off];
+      }
+      close3Col[i] = rnd(c3, 2);
+      close5Col[i] = rnd(c5, 2);
+      hit3Col[i] = c3 > b0 ? 1 : 0;
+      outcomeCol[i] = c5 > b0 ? 1 : 0;
+      targetCol[i] = dates[i + HORIZON - 1];
+      peakCol[i] = rnd(closes[i + bestOff], 2);
+      peakAtCol[i] = dates[i + bestOff];
+      if (c5 > 0) ret5OpenToC5[i] = Math.log(c5 / b0);
+      const sigRef = Number.isFinite(sig20[i]) && sig20[i] > 0 ? sig20[i] : 0.02;
+      if (maxH >= b0 * (1 + Math.max(0.015, 1.1 * sigRef))) peakTpHit[i] = 1;
+    }
+  }
+
+  const composite = new Array(n).fill(NaN);
+  const activeCounts = new Array(n).fill(0);
+  let effWeightsLast = priorWeights.slice();
+  let warmedUp = false;
+  const shrinkK = isShort ? 24 : 65;
+  const minIcObs = isShort ? 12 : 30;
+
+  for (let i = 0; i < n; i += 1) {
+    const mask = [0, 1, 2, 3, 4].map((j) => Number.isFinite(zCols[j][i]));
+    const cnt = mask.filter(Boolean).length;
+    activeCounts[i] = cnt;
+    if (cnt === 5) warmedUp = true;
+    const benchOk = Number.isFinite(benchC[i]);
+    if (!benchOk || !(cnt === 5 || (warmedUp && cnt >= MIN_ACTIVE_FACTORS))) continue;
+
+    const hiK = i - HORIZON;
+    const loK = Math.max(zMin, hiK - 450);
+    const wRaw = [0, 0, 0, 0, 0];
+    for (let j = 0; j < 5; j += 1) {
+      if (!mask[j]) continue;
+      const xs = [];
+      const ys = [];
+      if (hiK >= loK) {
+        for (let k = loK; k <= hiK; k += 1) {
+          if (Number.isFinite(zCols[j][k]) && Number.isFinite(ret5OpenToC5[k])) {
+            xs.push(zCols[j][k]);
+            ys.push(Math.max(-0.25, Math.min(0.25, ret5OpenToC5[k])));
+          }
+        }
+      }
+      const mObs = xs.length;
+      let ic = 0;
+      if (mObs >= minIcObs) {
+        const sx = stdPop(xs);
+        const sy = stdPop(ys);
+        if (sx > 1e-9 && sy > 1e-9) {
+          const mx = meanArr(xs);
+          const my = meanArr(ys);
+          let cov = 0;
+          for (let idx = 0; idx < mObs; idx += 1) cov += (xs[idx] - mx) * (ys[idx] - my);
+          ic = cov / mObs / (sx * sy);
+        }
+      }
+      const emp = Math.max(0.03, Math.min(0.45, priorWeights[j] + 0.55 * ic));
+      const lam = mObs / (mObs + shrinkK);
+      wRaw[j] = (1 - lam) * priorWeights[j] + lam * emp;
+    }
+    let denom = 0;
+    for (let j = 0; j < 5; j += 1) if (mask[j]) denom += Math.abs(wRaw[j]);
+    if (denom > 1e-9) {
+      const wNorm = [0, 1, 2, 3, 4].map((j) => (mask[j] ? wRaw[j] / denom : 0));
+      let s = 0;
+      for (let j = 0; j < 5; j += 1) if (mask[j]) s += zCols[j][i] * wNorm[j];
+      composite[i] = s;
+      if (i === n - 1) effWeightsLast = wNorm;
+    }
+  }
+
+  const compTrigCol = new Array(n).fill(0);
+  const sellCompCol = new Array(n).fill(0);
+  const volConfirmCol = new Array(n).fill(0);
+  const oversoldExemptCol = new Array(n).fill(0);
+  const gapVetoCol = new Array(n).fill(0);
+  const shortResCol = new Array(n).fill(0);
+  const ruleBuyFlags = new Array(n).fill(0);
+  const ruleSellFlags = new Array(n).fill(0);
+  const thresholdCol = new Array(n).fill(null);
+  const sellThresholdCol = new Array(n).fill(null);
+
+  const priorScore = new Array(n).fill(NaN);
+  const pUp5d = new Array(n).fill(null);
+  const pTp5d = new Array(n).fill(null);
+  const pSniperBuy = new Array(n).fill(null);
+  const hfBuyFlags = new Array(n).fill(0);
+  const hfSellFlags = new Array(n).fill(0);
+  const lfBuyFlags = new Array(n).fill(0);
+  const lfSellFlags = new Array(n).fill(0);
+  const lockupFlags = new Array(n).fill(false);
+
+  const compHistSorted = [];
+  const priorHistSorted = [];
+
+  for (let i = 0; i < n; i += 1) {
+    const [lkAct] = lockupActiveAt(ords[i], cfg.lockups);
+    lockupFlags[i] = lkAct;
+
+    const vz = Number.isFinite(volZ20[i]) ? volZ20[i] : NaN;
+    const pLag = Number.isFinite(zF3[i]) ? zF3[i] : 0;
+    if ((Number.isFinite(vz) && vz >= VOL_SURGE_Z20) || pLag >= 1.1) volConfirmCol[i] = 2;
+    else if ((Number.isFinite(vz) && vz >= VOL_CONFIRM_Z20) || pLag >= 0.55) volConfirmCol[i] = 1;
+
+    const s5v = Number.isFinite(s5P[i]) ? s5P[i] : NaN;
+    const rsiv = Number.isFinite(rsiP[i]) ? rsiP[i] : NaN;
+    if ((Number.isFinite(s5v) && s5v <= DEEP_OVERSOLD_S5) || (Number.isFinite(rsiv) && rsiv <= 30)) {
+      oversoldExemptCol[i] = 2;
+    } else if ((Number.isFinite(s5v) && s5v <= OVERSOLD_EXEMPT_S5) || (Number.isFinite(rsiv) && rsiv <= 38)) {
+      oversoldExemptCol[i] = 1;
+    }
+
+    const stretchBad =
+      Number.isFinite(s5v) &&
+      s5v >= STRETCH_VETO_S5 &&
+      (!Number.isFinite(vz) || vz < STRETCH_WEAK_VOL_Z20);
+    if (gapZ[i] > GAP_VETO_Z || stretchBad || lkAct) gapVetoCol[i] = 1;
+
+    const sz = usShortZ[i];
+    if ((Number.isFinite(sz) && sz >= SHORT_SQUEEZE_Z20) || (Number.isFinite(s5v) && s5v >= 1.45)) {
+      shortResCol[i] = 2;
+    } else if (
+      (Number.isFinite(sz) && sz >= SHORT_RESONANCE_Z20) ||
+      (Number.isFinite(s5v) && s5v >= 1.0) ||
+      (Number.isFinite(rsiv) && rsiv >= 68)
+    ) {
+      shortResCol[i] = 1;
+    }
+
+    const cVal = composite[i];
+    const hasUsRow = Number.isFinite(usCompAligned[i]);
+    if (Number.isFinite(cVal)) {
+      insortNum(compHistSorted, cVal);
+      if (i >= warmup && compHistSorted.length >= zMin) {
+        const thB = hasUsRow && Number.isFinite(usQ90Aligned[i]) ? usQ90Aligned[i] : quantileSorted(compHistSorted, 0.88);
+        const thM = quantileSorted(compHistSorted, 0.5);
+        const thS = hasUsRow && Number.isFinite(usQ10Aligned[i]) ? usQ10Aligned[i] : quantileSorted(compHistSorted, 0.12);
+        thresholdCol[i] = rnd(thB, 4);
+        sellThresholdCol[i] = rnd(thS, 4);
+
+        if (hasUsRow) {
+          compTrigCol[i] = usCompHit[i];
+          sellCompCol[i] = usSellHit[i];
+        } else {
+          if (cVal >= thB) compTrigCol[i] = 1;
+          if (cVal <= thS) sellCompCol[i] = 1;
+          if (cVal >= thM) {
+            if (daysToNextEvent(cpiOrds, ords[i]) <= 3) calCpiCol[i] = 1;
+            const nfpD = daysToNextEvent(nfpOrds, ords[i]);
+            if (nfpD >= 3 && nfpD <= 7) calNfpCol[i] = 1;
+          }
+        }
+
+        const baseTrig = Boolean(compTrigCol[i] || calCpiCol[i] || calNfpCol[i]);
+        const confirmed = volConfirmCol[i] >= 1 || oversoldExemptCol[i] >= 1;
+        const vetoed = Boolean(tnxVetoCol[i] || gapVetoCol[i]);
+        const rb = opens[i] > 0 && ((baseTrig && confirmed) || Boolean(huijinBuyCol[i])) && !vetoed ? 1 : 0;
+        const rs = opens[i] > 0 && !rb && Boolean(sellCompCol[i]) && shortResCol[i] >= 1 ? 1 : 0;
+        ruleBuyFlags[i] = rb;
+        ruleSellFlags[i] = rs;
+      }
+    }
+
+    if (i >= zMin && Number.isFinite(cVal)) {
+      const uc = hasUsRow ? usCompAligned[i] : cVal;
+      const rMed = Number.isFinite(r60P[i]) ? r60P[i] : Number.isFinite(r20P[i]) ? r20P[i] : 0;
+      const s5Clean = Number.isFinite(s5v) ? s5v : 0;
+      const vzClean = Number.isFinite(vz) ? vz : 0;
+      const dayNum = Number(dates[i].slice(8, 10));
+      const tom = dayNum <= 4 || dayNum >= 27 ? 1 : 0;
+      let sc =
+        0.5 * ruleBuyFlags[i] +
+        0.45 * uc -
+        3.5 * Math.max(-0.2, Math.min(0.2, rMed)) -
+        0.28 * Math.max(-1.5, Math.min(2.0, s5Clean - 0.4)) +
+        0.5 * tom +
+        4.5 * Math.max(-0.04, Math.min(0.05, usQs20[i])) +
+        0.3 * Math.max(-1.5, Math.min(2.0, usF4Hyg[i])) +
+        0.22 * Math.max(-1.5, Math.min(2.0, usF3Dxy[i])) +
+        0.38 * Math.max(0, Math.min(3.0, huijinZCol[i])) +
+        0.22 * Math.max(-0.5, Math.min(2.2, vzClean)) +
+        0.12 * Math.max(-1.5, Math.min(2.0, pLag)) -
+        0.48 * Math.max(0, Math.min(3.0, gapZ[i] - 0.5));
+      if (tnxVetoCol[i]) sc -= 0.85;
+      if (lkAct) sc -= 0.55;
+      priorScore[i] = sc;
+      insortNum(priorHistSorted, sc);
+
+      const hiK = i - HORIZON;
+      const calC = [];
+      const calY = [];
+      const calTp = [];
+      if (hiK >= warmup) {
+        for (let k = warmup; k <= hiK; k += 1) {
+          if (Number.isFinite(priorScore[k]) && outcomeCol[k] !== null) {
+            calC.push(priorScore[k]);
+            calY.push(Number(outcomeCol[k]));
+            calTp.push(Number(peakTpHit[k]));
+          }
+        }
+      }
+      const sumY = calY.reduce((a, b) => a + b, 0);
+      const sumTp = calTp.reduce((a, b) => a + b, 0);
+      const pBase = calY.length ? (16 * 0.5 + sumY) / (16 + calY.length) : 0.5;
+      const tpBase = calTp.length ? (16 * 0.62 + sumTp) / (16 + calTp.length) : 0.62;
+      const b0 = Math.log(Math.max(0.05, Math.min(0.95, pBase)) / Math.max(0.05, 1 - pBase));
+      let b1 = 0.38;
+      if (calC.length >= minIcObs) {
+        const mc = meanArr(calC);
+        const my = meanArr(calY);
+        let varC = 0;
+        let covCy = 0;
+        for (let idx = 0; idx < calC.length; idx += 1) {
+          varC += (calC[idx] - mc) ** 2;
+          covCy += (calC[idx] - mc) * (calY[idx] - my);
+        }
+        varC /= calC.length;
+        covCy /= calC.length;
+        const b1Emp = Math.max(0.08, Math.min(1.2, (covCy / Math.max(varC, 0.08)) / Math.max(pBase * (1 - pBase), 0.18)));
+        b1 = (30 * 0.38 + calC.length * b1Emp) / (30 + calC.length);
+      }
+
+      const scCent = sc - (priorHistSorted.length ? quantileSorted(priorHistSorted, 0.5) : 0);
+      let rawP5 = 1 / (1 + Math.exp(-Math.max(-6, Math.min(6, b0 + b1 * scCent))));
+      if (activeCounts[i] < 5) rawP5 = 0.5 + (rawP5 - 0.5) * 0.88;
+      const p5Clamped = Math.max(0.12, Math.min(0.88, rawP5));
+      const ptpClamped = Math.max(p5Clamped, Math.min(0.93, tpBase + 0.75 * (p5Clamped - pBase)));
+      pUp5d[i] = rnd(p5Clamped, 4);
+      pTp5d[i] = rnd(ptpClamped, 4);
+      pSniperBuy[i] = rnd(Math.max(0.08, Math.min(0.92, 0.5 + 1.15 * (p5Clamped - 0.5))), 4);
+
+      if (i >= warmup && priorHistSorted.length >= zMin && opens[i] > 0) {
+        const qHfBuy = quantileSorted(priorHistSorted, 0.88);
+        const qLfBuy = quantileSorted(priorHistSorted, 0.95);
+        const qHfSell = quantileSorted(priorHistSorted, 0.1);
+        const qLfSell = quantileSorted(priorHistSorted, 0.04);
+        const vetoNow = Boolean(tnxVetoCol[i] || gapVetoCol[i]);
+        if (!vetoNow && sc >= qHfBuy) hfBuyFlags[i] = 1;
+        if (!vetoNow && sc >= qLfBuy) lfBuyFlags[i] = 1;
+        if (!hfBuyFlags[i] && (ruleSellFlags[i] === 1 || (sc <= qHfSell && shortResCol[i] >= 1))) hfSellFlags[i] = 1;
+        if (!lfBuyFlags[i] && sc <= qLfSell && shortResCol[i] >= 1) lfSellFlags[i] = 1;
+      }
+    }
+  }
+
+  const lastI = n - 1;
+  const lastClosedOrd = closedRows[closedRows.length - 1].ord;
+  let refOrd;
+  if (opts.referenceDateIso) {
+    refOrd = isoToOrdinal(opts.referenceDateIso);
+  } else {
+    const tz = isHk ? "Asia/Hong_Kong" : "Asia/Shanghai";
+    const todayOrd = isoToOrdinal(localTodayIso(tz));
+    refOrd = Math.max(lastClosedOrd, Math.min(todayOrd, lastClosedOrd + MAX_STALENESS_DAYS));
+  }
+  const targetStalenessDays = refOrd - lastClosedOrd;
+  feedGaps[targetSym] = targetStalenessDays;
+
+  const blindReasons = [];
+  if (targetStalenessDays > MAX_STALENESS_DAYS) {
+    blindReasons.push(`${targetSym} 日线停更 ${targetStalenessDays} 天 (> ${MAX_STALENESS_DAYS} 天上限)`);
+  }
+  if (activeCounts[lastI] < MIN_ACTIVE_FACTORS) {
+    blindReasons.push(`有效盘前子因子不足 (${activeCounts[lastI]}/5 < ${MIN_ACTIVE_FACTORS})`);
+  }
+  if (benchGap === null || benchGap > MAX_STALENESS_DAYS || !Number.isFinite(benchC[lastI])) {
+    blindReasons.push(`核心板块基准 ${cfg.bench_symbol} 缺失或超期`);
+  }
+
+  const blindLive = blindReasons.length > 0;
+  if (blindLive) {
+    ruleBuyFlags[lastI] = 0;
+    ruleSellFlags[lastI] = 0;
+    hfBuyFlags[lastI] = 0;
+    hfSellFlags[lastI] = 0;
+    lfBuyFlags[lastI] = 0;
+    lfSellFlags[lastI] = 0;
+    pUp5d[lastI] = null;
+    pTp5d[lastI] = null;
+    pSniperBuy[lastI] = null;
+  }
+
+  const degradedFactors = [];
+  for (let j = 0; j < 5; j += 1) {
+    if (!Number.isFinite(zCols[j][lastI])) degradedFactors.push(factorKeys[j]);
+  }
+
+  const holdoutFrom = cfg.holdout_from;
+
+  function windowSummary(lowIso, flagsArr, sell = false) {
+    const usable = [];
+    for (let i = warmup; i < n; i += 1) {
+      if (dates[i] >= lowIso && outcomeCol[i] !== null && baseClose[i] !== null && close5Col[i] !== null) {
+        usable.push(i);
+      }
+    }
+    const chosen = usable.filter((i) => flagsArr[i] === 1);
+    const isHit5 = (idx) => (sell ? (Number(close5Col[idx]) < Number(baseClose[idx]) ? 1 : 0) : Number(outcomeCol[idx]));
+    const isHit3 = (idx) => (sell ? (close3Col[idx] !== null && Number(close3Col[idx]) < Number(baseClose[idx]) ? 1 : 0) : Number(hit3Col[idx] === 1));
+
+    const split = (sample) => {
+      if (!sample.length) return { hit3: null, hit45: null, miss: null, hit35: null, hits: 0, misses: 0, fast_count: 0, late_count: 0 };
+      const mS = sample.length;
+      let fastCnt = 0;
+      let lateCnt = 0;
+      let any35Cnt = 0;
+      for (const i of sample) {
+        const h5 = isHit5(i);
+        const h3 = isHit3(i);
+        if (h5 === 1 && h3 === 1) fastCnt += 1;
+        else if (h5 === 1 && h3 === 0) lateCnt += 1;
+        if (h5 === 1 || h3 === 1) any35Cnt += 1;
+      }
+      const missCnt = mS - fastCnt - lateCnt;
+      return {
+        hit3: rnd(fastCnt / mS, 4),
+        hit45: rnd(lateCnt / mS, 4),
+        miss: rnd(missCnt / mS, 4),
+        hit35: rnd(any35Cnt / mS, 4),
+        fast_count: fastCnt,
+        late_count: lateCnt,
+        hits: fastCnt + lateCnt,
+        misses: missCnt,
+      };
+    };
+
+    const baseR = usable.length ? rnd(meanArr(usable.map(isHit5)), 4) : null;
+    const hitR = chosen.length ? rnd(meanArr(chosen.map(isHit5)), 4) : null;
+    const cs = split(chosen);
+    const us = split(usable);
+    const rets = chosen.map((i) =>
+      (sell ? Number(baseClose[i]) / Number(close5Col[i]) - 1 : Number(close5Col[i]) / Number(baseClose[i]) - 1) * 100,
+    );
+    return {
+      sessions: usable.length,
+      signals: chosen.length,
+      hits: cs.hits,
+      misses: cs.misses,
+      fast_count: cs.fast_count || 0,
+      late_count: cs.late_count || 0,
+      hit: hitR,
+      miss: cs.miss,
+      hit3: cs.hit3,
+      hit45: cs.hit45,
+      hit35: cs.hit35,
+      base_rate: baseR,
+      base3: us.hit3,
+      base45: us.hit45,
+      base35: us.hit35,
+      lift: hitR !== null && baseR !== null ? rnd(hitR - baseR, 4) : null,
+      mean_ret_5d_pct: rets.length ? rnd(meanArr(rets), 2) : null,
+      median_ret_5d_pct: rets.length ? rnd(medianArr(rets), 2) : null,
+    };
+  }
+
+  const benchRowMap = new Map((rowsBySym[cfg.bench_symbol] || []).map((r) => [r.date, r]));
+  const benchUsable = [];
+  for (let i = warmup; i <= n - HORIZON; i += 1) {
+    const bT = benchRowMap.get(dates[i]);
+    const bT4 = benchRowMap.get(dates[i + HORIZON - 1]);
+    if (bT && bT4 && bT.open > 0 && bT4.close > 0) {
+      benchUsable.push([i, bT4.close > bT.open ? 1 : 0]);
+    }
+  }
+
+  function benchRefStats(flagsArr) {
+    const allU = benchUsable;
+    const heldU = benchUsable.filter(([i]) => dates[i] >= holdoutFrom);
+    const allC = allU.filter(([i]) => flagsArr[i] === 1);
+    const heldC = heldU.filter(([i]) => flagsArr[i] === 1);
+    const bAll = allU.length ? rnd(meanArr(allU.map(([, h]) => h)), 4) : null;
+    const hAll = allC.length ? rnd(meanArr(allC.map(([, h]) => h)), 4) : null;
+    const bHld = heldU.length ? rnd(meanArr(heldU.map(([, h]) => h)), 4) : null;
+    const hHld = heldC.length ? rnd(meanArr(heldC.map(([, h]) => h)), 4) : null;
+    return {
+      instrument: cfg.bench_symbol,
+      name: cfg.bench_name,
+      signals: allC.length,
+      hit: hAll,
+      base_rate: bAll,
+      lift: hAll !== null && bAll !== null ? rnd(hAll - bAll, 4) : null,
+      holdout_signals: heldC.length,
+      holdout_hit: hHld,
+      holdout_base_rate: bHld,
+      holdout_lift: hHld !== null && bHld !== null ? rnd(hHld - bHld, 4) : null,
+    };
+  }
+
+  const scoredPairs = [];
+  for (let i = warmup; i < n; i += 1) {
+    if (Number.isFinite(priorScore[i]) && outcomeCol[i] !== null) {
+      scoredPairs.push([priorScore[i], Number(outcomeCol[i])]);
+    }
+  }
+  const bands = [];
+  if (scoredPairs.length >= 20) {
+    const ordered = scoredPairs.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const bCnt = ordered.length < 100 ? 5 : 10;
+    const szB = Math.floor(ordered.length / bCnt);
+    for (let bIdx = 0; bIdx < bCnt; bIdx += 1) {
+      const chunk = bIdx < bCnt - 1 ? ordered.slice(bIdx * szB, (bIdx + 1) * szB) : ordered.slice((bCnt - 1) * szB);
+      bands.push({
+        band: bIdx + 1,
+        n: chunk.length,
+        hit: rnd(meanArr(chunk.map(([, h]) => h)), 4),
+      });
+    }
+  }
+
+  const hfAll = windowSummary("1900-01-01", hfBuyFlags, false);
+  const hfHold = windowSummary(holdoutFrom, hfBuyFlags, false);
+  const hfSellAll = windowSummary("1900-01-01", hfSellFlags, true);
+  const hfSellHold = windowSummary(holdoutFrom, hfSellFlags, true);
+  const lfHold = windowSummary(holdoutFrom, lfBuyFlags, false);
+  const ruleAll = windowSummary("1900-01-01", ruleBuyFlags, false);
+  const ruleHold = windowSummary(holdoutFrom, ruleBuyFlags, false);
+  const ruleSellAll = windowSummary("1900-01-01", ruleSellFlags, true);
+  const ruleSellHold = windowSummary(holdoutFrom, ruleSellFlags, true);
+
+  const sigLast = Number.isFinite(sig20[lastI]) && sig20[lastI] > 0 ? sig20[lastI] : 0.022;
+  const annVol = sigLast * Math.sqrt(252);
+  const tgtVol = cfg.target_portfolio_vol;
+  const maxCap = cfg.single_stock_max_weight;
+  const volCap = Math.min(maxCap, tgtVol / Math.max(annVol, 0.14));
+  const p5Live = pUp5d[lastI] !== null ? Number(pUp5d[lastI]) : 0.5;
+  const qKelly = 0.25 * Math.max(0, p5Live - (1 - p5Live) / 1.15);
+  let activeCap = blindLive ? 0 : Math.min(volCap, Math.max(0.04, p5Live > 0.51 ? qKelly : volCap * 0.5));
+  if (degradedFactors.length && activeCap > 0) activeCap = Math.min(activeCap, 0.08);
+  const recPos = !blindLive && hfBuyFlags[lastI] === 1 ? activeCap : 0;
+  const atrLast = Number.isFinite(atr20Pct[lastI]) && atr20Pct[lastI] > 0 ? atr20Pct[lastI] : sigLast * 1.25;
+  const stopLossPct = rnd(Math.min(12, Math.max(2.2, 2 * atrLast * 100)), 1);
+
+  const [, nextLk] = lockupActiveAt(ords[lastI], cfg.lockups);
+
+  const factorBreakdown = UNIFIED_FACTOR_SPECS.map((spec, j) => {
+    const zv = zCols[j][lastI];
+    const ok = Number.isFinite(zv);
+    const ew = ok ? effWeightsLast[j] : 0;
+    return {
+      key: spec.key,
+      label: spec.label,
+      weight: rnd(Math.abs(ew), 3),
+      signed_weight: rnd(ew, 3),
+      prior_weight: spec.prior_weight,
+      z: ok ? rnd(zv, 3) : null,
+      contribution: ok ? rnd(zv * ew, 3) : null,
+      active: ok,
+      desc: spec.desc,
+    };
+  });
+
+  const dayDetails = {};
+  for (let i = warmup; i < n; i += 1) {
+    if (
+      hfBuyFlags[i] ||
+      hfSellFlags[i] ||
+      lfBuyFlags[i] ||
+      lfSellFlags[i] ||
+      ruleBuyFlags[i] ||
+      ruleSellFlags[i] ||
+      i === lastI
+    ) {
+      const items = [];
+      if (pUp5d[i] !== null) {
+        const p5v = Number(pUp5d[i]);
+        const ptpv = Number(pTp5d[i] ?? p5v);
+        items.push({
+          symbol: "AI·5D",
+          label: "盘前 5d 看涨概率 (Platt 因果校准)",
+          date: dates[i],
+          close: rnd(p5v * 100, 1),
+          display: `${(p5v * 100).toFixed(1)}%`,
+          metric: `5d止盈 ${(ptpv * 100).toFixed(1)}%`,
+          tone: p5v >= 0.54 ? "bull" : p5v <= 0.46 ? "bear" : "neutral",
+          note: "仅使用 k <= T-5 已完结样本校准，零未来函数",
+        });
+      }
+      if (Number.isFinite(usCompAligned[i])) {
+        const d5Bp = Number.isFinite(usTnxD5[i]) ? rnd(usTnxD5[i] * 100, 0) : null;
+        items.push({
+          symbol: "US·5F",
+          label: `隔夜美股跨资产复合 (${usRefDates[i] || "<T"})`,
+          date: usRefDates[i] || dates[i],
+          close: rnd(usCompAligned[i], 3),
+          display: fmtSigned(usCompAligned[i], 2),
+          metric: d5Bp !== null ? `10Y 5d ${d5Bp >= 0 ? "+" : ""}${d5Bp}bp` : "已收盘 <T",
+          tone: tnxVetoCol[i] ? "bear" : usCompAligned[i] > 0.3 ? "bull" : "neutral",
+          note: "严格早于 T 日开盘的已收盘美股 5 因子风险偏好",
+        });
+      }
+      items.push({
+        symbol: "BROAD",
+        label: isHk ? "昨日港科洗盘脉冲 (T-1)" : "昨日四大宽基护盘 Z20 (T-1)",
+        date: i > 0 ? dates[i - 1] : dates[i],
+        close: rnd(huijinZCol[i], 2),
+        display: `Z ${fmtSigned(huijinZCol[i], 2)}`,
+        metric: huijinBuyCol[i] ? "触发买点" : "常规区间",
+        tone: huijinBuyCol[i] ? "bull" : "neutral",
+        note: "昨日已收盘宽基资金流与洗盘强度",
+      });
+      if (Number.isFinite(zF3[i])) {
+        items.push({
+          symbol: "PEERS",
+          label: `同业领涨收敛 (${cfg.peer_labels.slice(0, 16)})`,
+          date: i > 0 ? dates[i - 1] : dates[i],
+          close: rnd(zF3[i], 2),
+          display: `Z ${fmtSigned(zF3[i], 2)}`,
+          metric: zF3[i] >= 0.55 ? "同业先行领涨" : zF3[i] <= -0.55 ? "个股短期抢跑" : "同步震荡",
+          tone: zF3[i] >= 0.45 ? "bull" : zF3[i] <= -0.65 ? "bear" : "neutral",
+          note: cfg.peer_labels,
+        });
+      }
+      if (Number.isFinite(s5P[i]) || Number.isFinite(rsiP[i])) {
+        const s5Txt = Number.isFinite(s5P[i]) ? `S5 ${fmtSigned(s5P[i], 2)}` : "—";
+        const rsiTxt = Number.isFinite(rsiP[i]) ? `RSI ${rsiP[i].toFixed(1)}` : "—";
+        const vzTxt = Number.isFinite(volZ20[i]) ? ` · VolZ ${fmtSigned(volZ20[i], 2)}` : "";
+        items.push({
+          symbol: `${cfg.code}·T-1`,
+          label: "昨日个股势能与量能 (T-1)",
+          date: i > 0 ? dates[i - 1] : dates[i],
+          close: Number.isFinite(s5P[i]) ? rnd(s5P[i], 2) : 0,
+          display: s5Txt,
+          metric: rsiTxt + vzTxt,
+          tone: oversoldExemptCol[i] >= 1 ? "bull" : Number.isFinite(s5P[i]) && s5P[i] >= 1.2 ? "bear" : "neutral",
+          note: "仅使用 T-1 已收盘 K 线，零当日收盘偷看",
+        });
+      }
+      if (Number.isFinite(gapRet[i])) {
+        const gp = gapRet[i] * 100;
+        items.push({
+          symbol: "OPEN·T",
+          label: "T 日集合竞价开盘跳空 (Open[T])",
+          date: dates[i],
+          close: rnd(opens[i], 2),
+          display: opens[i].toFixed(2),
+          metric: `${fmtSigned(gp, 2)}% (GapZ ${fmtSigned(gapZ[i], 2)})`,
+          tone: gapVetoCol[i] ? "bear" : "neutral",
+          note: "入场成交价与 3d/5d 胜负判定唯一基准价",
+        });
+      }
+      dayDetails[dates[i]] = items;
+    }
+  }
+
+  const firstDay = dates.length ? dates[0] : null;
+  const contexts = stockContexts(cfg, firstDay);
+  const scoreCol = new Array(n).fill(null);
+  for (let i = 0; i < n; i += 1) {
+    if (Number.isFinite(composite[i])) {
+      scoreCol[i] = rnd(Number.isFinite(usCompAligned[i]) ? usCompAligned[i] : composite[i], 4);
+    }
+  }
+
+  const rwSummary = {
+    target_portfolio_vol_pct: rnd(tgtVol * 100, 1),
+    single_stock_hard_cap_pct: rnd(maxCap * 100, 1),
+    vol_budget_cap_pct: rnd(volCap * 100, 1),
+    quarter_kelly_pct: rnd(qKelly * 100, 1),
+    active_cap_if_triggered_pct: rnd(activeCap * 100, 1),
+    recommended_max_position_pct: rnd(recPos * 100, 1),
+    stop_loss_pct: stopLossPct,
+    drift_tripped: false,
+    summary_cn: `风控仓位上限 ≤${rnd(activeCap * 100, 0)}%（止损 -${stopLossPct.toFixed(1)}%）`,
+  };
+
+  const hfSigNow = hfBuyFlags[lastI] ? "BUY" : hfSellFlags[lastI] ? "SELL" : "HOLD";
+  const lfSigNow = lfBuyFlags[lastI] ? "BUY" : lfSellFlags[lastI] ? "SELL" : "HOLD";
+
+  return {
+    ok: true,
+    slug,
+    market_type: cfg.market_type,
+    instrument: targetSym,
+    symbol: targetSym,
+    code: cfg.code,
+    exchange: cfg.exchange,
+    short_name: cfg.short_name,
+    name: cfg.name,
+    full_name: cfg.full_name,
+    currency: cfg.currency,
+    timezone: cfg.timezone,
+    ipo_date: cfg.ipo_date ?? null,
+    ipo_offer_price: cfg.ipo_offer_price ?? null,
+    question: {
+      horizon: HORIZON,
+      text: `Pre-open cross-asset + broad ETF flow + T-1 trend/pullback → is ${cfg.name} close ${HORIZON} sessions from open above today's open (Open[T] → d3 Close[T+2] / d5 Close[T+4])?`,
+      factors: [
+        `Factor 1 — Overnight US 5-factor cross-asset risk appetite + ${cfg.us_lead_label} (< T closed)`,
+        `Factor 2 — ${isHk ? "HK Tech 3033.HK washout & turnover Z20" : "National Team 4 broad-ETF share-of-turnover Z20 + SSEC washout"} (T-1 closed)`,
+        `Factor 3 — Sector & peer 5-day lead-lag convergence (${cfg.peer_labels}, T-1 closed)`,
+        "Factor 4 — Stock T-1 medium-term mean reversion + S5 & RSI oversold elasticity (T-1 closed)",
+        "Factor 5 — Stock T-1 volume Z20, lower-wick/CLV absorption & Turn-of-Month liquidity window",
+        "Guards — Veto BUY on US 10Y 5d ≥ +15bp, open gap GapZ > +1.25, T-1 high-stretch weak-vol, or IPO lockup window",
+      ],
+      rule: "100% pre-open (`< T` closed bars only) + day-T opening price `Open[T]` entry basis: settle 1–3d hit at `Close[T+2] > Open[T]` (green/red), 4–5d hit at `Close[T+4] > Open[T]` (amber/violet), and 5d miss/wrong guess at `Close[T+4] <= Open[T]` (grey).",
+    },
+    fetched_at: opts.fetchedAt ?? null,
+    refresh: opts.refreshMeta || { fetched: false, updated: {}, errors: {} },
+    intraday_preview: intradayPreview,
+    first_session: firstDay,
+    last_session: dates.length ? dates[dates.length - 1] : null,
+    time: dates,
+    open: opens.map((x) => rnd(x, 2)),
+    high: highs.map((x) => rnd(x, 2)),
+    low: lows.map((x) => rnd(x, 2)),
+    close: closes.map((x) => rnd(x, 2)),
+    volume: volumes,
+    is_closed: isClosedCol,
+    entry: entryCol,
+    entry_at: entryAtCol,
+    base_close: baseClose,
+    close3: close3Col,
+    close5: close5Col,
+    hit3: hit3Col,
+    outcome: outcomeCol,
+    target: targetCol,
+    peak: peakCol,
+    peak_at: peakAtCol,
+    score: scoreCol,
+    threshold: thresholdCol,
+    sell_threshold: sellThresholdCol,
+    flag: ruleBuyFlags,
+    sell_flag: ruleSellFlags,
+    us_date: usRefDates,
+    components: {
+      composite: compTrigCol,
+      cal_cpi: calCpiCol,
+      cal_nfp: calNfpCol,
+      huijin_etf_buy: huijinBuyCol,
+      ssec_vol_confirm: volConfirmCol,
+      ssec_oversold_exempt: oversoldExemptCol,
+      tnx_surge_veto: tnxVetoCol,
+      stock_gap_veto: gapVetoCol,
+      short_vol_resonance: shortResCol,
+      sell_composite: sellCompCol,
+    },
+    contexts,
+    summary: {
+      all: hfAll,
+      holdout: hfHold,
+      rule_all: ruleAll,
+      rule_holdout: ruleHold,
+      holdout_from: holdoutFrom,
+    },
+    summary_sell: {
+      all: hfSellAll,
+      holdout: hfSellHold,
+      rule_all: ruleSellAll,
+      rule_holdout: ruleSellHold,
+      holdout_from: holdoutFrom,
+    },
+    bands,
+    reference: benchRefStats(hfBuyFlags),
+    reference_rule: benchRefStats(ruleBuyFlags),
+    champion: {
+      model_version: "stock-preopen-v6.2",
+      architecture: "Unified Pre-Open (<T) Cross-Asset + Broad-ETF + T-1 Pullback/Microstructure Stationary Ensemble",
+      p_up_5d: pUp5d,
+      p_tp_5d: pTp5d,
+      p_sniper_buy: pSniperBuy,
+      buy_flag: hfBuyFlags,
+      sell_flag: hfSellFlags,
+      sniper_buy_flag: lfBuyFlags,
+      sniper_sell_flag: lfSellFlags,
+      oos_metrics: {
+        holdout_from: holdoutFrom,
+        hf_buy_signals: hfHold.signals,
+        hf_buy_hits: hfHold.hits,
+        hf_buy_misses: hfHold.misses,
+        hf_buy_hit5: hfHold.hit,
+        hf_buy_miss5: hfHold.miss,
+        hf_buy_hit35: hfHold.hit35,
+        lf_buy_signals: lfHold.signals,
+        lf_buy_hit5: lfHold.hit,
+        sniper_buy_tp_hit: lfHold.hit35,
+      },
+      latest: {
+        date: dates[lastI],
+        blind: blindLive,
+        blind_reasons: blindReasons,
+        signal: hfSigNow,
+        high_freq_signal: hfSigNow,
+        low_freq_signal: lfSigNow,
+        p_up_5d: pUp5d[lastI],
+        p_tp_5d: pTp5d[lastI],
+        p_sniper_buy: pSniperBuy[lastI],
+        risk_wall: rwSummary,
+      },
+    },
+    governance: {
+      max_staleness_days: MAX_STALENESS_DAYS,
+      min_active_factors: MIN_ACTIVE_FACTORS,
+      active_factor_count: activeCounts[lastI],
+      total_factor_count: 5,
+      degraded_factors: degradedFactors,
+      blind: blindLive,
+      blind_reasons: blindReasons,
+      feed_gaps_days: feedGaps,
+    },
+    gates: {
+      tnx_surge_veto: Boolean(tnxVetoCol[lastI]),
+      open_gap_or_stretch_veto: Boolean(gapVetoCol[lastI]),
+      lockup_veto: Boolean(lockupFlags[lastI]),
+      next_lockup: nextLk,
+    },
+    risk_wall: rwSummary,
+    factors: factorBreakdown,
+    day_details: dayDetails,
+    latest: {
+      date: dates[lastI],
+      open: rnd(opens[lastI], 2),
+      high: rnd(highs[lastI], 2),
+      low: rnd(lows[lastI], 2),
+      close: rnd(closes[lastI], 2),
+      volume: volumes[lastI],
+      us_date: usRefDates[lastI],
+      score: scoreCol[lastI],
+      composite: scoreCol[lastI],
+      threshold: thresholdCol[lastI],
+      sell_threshold: sellThresholdCol[lastI],
+      prob_up_5d: pUp5d[lastI],
+      p_tp_5d: pTp5d[lastI],
+      flag: ruleBuyFlags[lastI],
+      sell_flag: ruleSellFlags[lastI],
+      buy_flag: hfBuyFlags[lastI],
+      hf_sell_flag: hfSellFlags[lastI],
+      lf_buy_flag: lfBuyFlags[lastI],
+      lf_sell_flag: lfSellFlags[lastI],
+      ann_vol_pct: rnd(annVol * 100, 1),
+      rsi14: Number.isFinite(rsiP[lastI]) ? rnd(rsiP[lastI], 1) : null,
+      vol_z20: Number.isFinite(volZ20[lastI]) ? rnd(volZ20[lastI], 2) : null,
+      is_closed: Boolean(isClosedCol[lastI]),
+    },
+  };
+}

@@ -37,7 +37,18 @@ import {
 } from "./signals.mjs";
 
 const MARKET_BY_SLUG = { ndx: "ndx", spy: "spy", qqq: "qqq", ssec: "ssec", "a-shares": "ssec" };
-const INSTRUMENT = { ndx: "^NDX", spy: "SPY", qqq: "QQQ", ssec: "000001.SS" };
+const INSTRUMENT = {
+  ndx: "^NDX",
+  spy: "SPY",
+  qqq: "QQQ",
+  ssec: "000001.SS",
+  minimax: "0100.HK",
+  changjiang: "600900.SS",
+  xiangnong: "300475.SZ",
+  haiguang: "688041.SS",
+  changxin: "688825.SS",
+  jushi: "600176.SS",
+};
 const HORIZON = 5;
 const HOLDOUT = "2015-01-01";
 
@@ -266,12 +277,12 @@ export default {
 
       if (clean === "/api/minimax") {
         const force = url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST";
-        return await loadMinimaxForecast(db, force);
+        return await loadMinimaxForecast(db, env, url, force);
       }
 
       if (clean === "/api/changjiang" || clean === "/api/600900") {
         const force = url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST";
-        return await loadChangjiangForecast(db, force);
+        return await loadChangjiangForecast(db, env, url, force);
       }
 
       const stockApi = clean.match(/^\/api\/([a-z0-9.]+)$/i);
@@ -279,7 +290,7 @@ export default {
         const stockSlug = resolveStockSlug(stockApi[1]);
         if (stockSlug) {
           const force = url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST";
-          return await loadAshareStockForecast(db, stockSlug, force);
+          return await loadAshareStockForecast(db, env, url, stockSlug, force);
         }
       }
 
@@ -1076,7 +1087,7 @@ async function getDbState(db) {
                 MAX(s.fetched_at) AS fetched_at,
                 SUM(CASE WHEN COALESCE(b.is_closed, 1) = 0 THEN 1 ELSE 0 END) AS unclosed_count
          FROM signals s
-         LEFT JOIN bars b ON b.symbol = CASE s.market WHEN 'ndx' THEN '^NDX' WHEN 'spy' THEN 'SPY' WHEN 'qqq' THEN 'QQQ' ELSE '000001.SS' END
+         LEFT JOIN bars b ON b.symbol = CASE s.market WHEN 'ndx' THEN '^NDX' WHEN 'spy' THEN 'SPY' WHEN 'qqq' THEN 'QQQ' WHEN 'minimax' THEN '0100.HK' WHEN 'changjiang' THEN '600900.SS' WHEN 'xiangnong' THEN '300475.SZ' WHEN 'haiguang' THEN '688041.SS' WHEN 'changxin' THEN '688825.SS' WHEN 'jushi' THEN '600176.SS' ELSE '000001.SS' END
                           AND b.date = s.date
          GROUP BY s.market`,
       },
@@ -1349,8 +1360,9 @@ async function checkNeedsRefresh(db, now = new Date()) {
   for (const row of markets) {
     const fetchedMs = row.fetched_at ? Date.parse(row.fetched_at) : NaN;
     if (!Number.isFinite(fetchedMs)) return { needed: true, sessions };
-    const isChina = row.market === "ssec";
-    const tz = isChina ? "Asia/Shanghai" : "America/New_York";
+    const sym = INSTRUMENT[row.market] || "^NDX";
+    const tz = tzForSymbol(sym);
+    const isChina = tz === "Asia/Shanghai";
     const openHm = isChina ? 9 * 60 + 25 : 9 * 60 + 30;
     const closeHm = isChina ? 15 * 60 + 5 : 16 * 60 + 15;
     const localNow = localDateTimeParts(now, tz);
@@ -1581,7 +1593,8 @@ async function mapConcurrent(items, limit, fn) {
   return results;
 }
 
-async function loadMinimaxForecast(db, force = false) {
+async function loadMinimaxForecast(db, env, url, force = false) {
+  const eventsMeta = await assetJson(env, url, '/_meta/events.json');
   try {
     const allSyms = [...MINIMAX_HK_SYMBOLS, ...OPTIONAL_US_SYMBOLS];
     const placeholders = allSyms.map(() => "?").join(", ");
@@ -1658,14 +1671,15 @@ async function loadMinimaxForecast(db, force = false) {
       }
     }
 
-    const doc = computeMinimaxFromRows(bySym, { rnd, refreshMeta });
+    const doc = computeMinimaxFromRows(bySym, { rnd, refreshMeta, calendar: eventsMeta?.calendar || null });
     return json(doc);
   } catch (err) {
     return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);
   }
 }
 
-async function loadChangjiangForecast(db, force = false) {
+async function loadChangjiangForecast(db, env, url, force = false) {
+  const eventsMeta = await assetJson(env, url, '/_meta/events.json');
   try {
     const allSyms = [...CHANGJIANG_CN_SYMBOLS, ...OPTIONAL_MACRO_SYMBOLS];
     const placeholders = allSyms.map(() => "?").join(", ");
@@ -1742,14 +1756,15 @@ async function loadChangjiangForecast(db, force = false) {
       }
     }
 
-    const doc = computeChangjiangFromRows(bySym, { rnd, refreshMeta });
+    const doc = computeChangjiangFromRows(bySym, { rnd, refreshMeta, calendar: eventsMeta?.calendar || null });
     return json(doc);
   } catch (err) {
     return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);
   }
 }
 
-async function loadAshareStockForecast(db, slug, force = false) {
+async function loadAshareStockForecast(db, env, url, slug, force = false) {
+  const eventsMeta = await assetJson(env, url, '/_meta/events.json');
   try {
     const cfg = STOCK_CONFIGS[slug];
     if (!cfg) return json({ ok: false, error: `unknown stock: ${slug}` }, 404);
@@ -1828,7 +1843,7 @@ async function loadAshareStockForecast(db, slug, force = false) {
       }
     }
 
-    const doc = computeAshareStockFromRows(slug, bySym, { rnd, refreshMeta });
+    const doc = computeAshareStockFromRows(slug, bySym, { rnd, refreshMeta, calendar: eventsMeta?.calendar || null });
     return json(doc);
   } catch (err) {
     return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);

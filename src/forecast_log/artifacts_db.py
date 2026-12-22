@@ -34,6 +34,19 @@ DEFAULT_INSTRUMENTS = {
     "ssec": "000001.SS",
 }
 
+STOCK_INSTRUMENTS = {
+    "minimax": "0100.HK",
+    "changjiang": "600900.SS",
+    "xiangnong": "300475.SZ",
+    "haiguang": "688041.SS",
+    "changxin": "688825.SS",
+    "jushi": "600176.SS",
+}
+
+
+def _instrument_for_market(market: str) -> str:
+    return DEFAULT_INSTRUMENTS.get(market) or STOCK_INSTRUMENTS.get(market, market)
+
 CROSS_SCALAR_ROOTS = (
     "summary",
     "summary_price_only",
@@ -529,12 +542,16 @@ def build_cross_bundle(doc: dict, market: str) -> dict:
     for k in components:
         if k != "sell_composite" and k not in ordered_keys:
             ordered_keys.append(k)
-    if market == "ssec" and "sell_composite" in components and "sell_composite" not in ordered_keys:
+    if (market == "ssec" or market in STOCK_INSTRUMENTS) and "sell_composite" in components and "sell_composite" not in ordered_keys:
         ordered_keys.append("sell_composite")
     positions = {key: i for i, key in enumerate(ordered_keys)}
 
-    instrument = str(doc.get("instrument") or DEFAULT_INSTRUMENTS.get(market, market))
-    tz_name = "Asia/Shanghai" if (market == "ssec" or instrument.endswith((".SS", ".SZ"))) else "America/New_York"
+    instrument = str(doc.get("instrument") or _instrument_for_market(market))
+    tz_name = (
+        "Asia/Hong_Kong"
+        if instrument.endswith(".HK")
+        else ("Asia/Shanghai" if (market == "ssec" or instrument.endswith((".SS", ".SZ"))) else "America/New_York")
+    )
     fetched_at = doc.get("fetched_at") or ""
     times = doc.get("time") or []
     latest_block = doc.get("latest") if isinstance(doc.get("latest"), dict) else {}
@@ -606,7 +623,7 @@ def build_cross_bundle(doc: dict, market: str) -> dict:
 def save_cross_market(root: Path, market: str, doc: dict) -> int:
     """仅将纯信号列增量写入独立的 `signals` 表，不重复存 OHLCV，也不生成任何配置碎表。"""
     if not doc.get("contexts"):
-        instrument = str(doc.get("instrument") or DEFAULT_INSTRUMENTS.get(market, market))
+        instrument = str(doc.get("instrument") or _instrument_for_market(market))
         doc = {
             **doc,
             "contexts": _contexts_for_market(root, market, instrument, [str(d) for d in (doc.get("time") or [])]),
@@ -690,7 +707,7 @@ def load_cross_market(root: Path, market: str, _include_cross_ref: bool = True) 
     path = db_path(root)
     if not path.is_file():
         return None
-    instrument = DEFAULT_INSTRUMENTS.get(market, market)
+    instrument = _instrument_for_market(market)
     conn = connect(path)
     try:
         rows = conn.execute(
@@ -846,7 +863,7 @@ def cross_fetched_at(root: Path, market: str) -> str | None:
     path = db_path(root)
     if not path.is_file():
         return None
-    instrument = DEFAULT_INSTRUMENTS.get(market, market)
+    instrument = _instrument_for_market(market)
     conn = connect(path)
     try:
         row = conn.execute(
@@ -891,7 +908,7 @@ def cross_market_status(root: Path) -> dict[str, dict[str, Any]]:
         ]
         out: dict[str, dict[str, Any]] = {}
         for mkt in markets:
-            inst = DEFAULT_INSTRUMENTS.get(mkt, mkt)
+            inst = _instrument_for_market(mkt)
             sig_row = conn.execute(
                 "SELECT date, fetched_at FROM signals WHERE market = ? ORDER BY date DESC LIMIT 1",
                 (mkt,),

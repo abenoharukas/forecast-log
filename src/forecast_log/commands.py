@@ -171,6 +171,15 @@ def cross_command(root: Path) -> dict:
         )
     else:
         print("000001.SS 还没取，跳过 A 股那一份（forecast-log fetch）")
+
+    from forecast_log.stock_signals import STOCK_REGISTRY, compute_stock_forecast
+
+    for stock_slug, cfg in STOCK_REGISTRY.items():
+        if has_series(root, cfg["symbol"]):
+            try:
+                compute_stock_forecast(root, stock_slug, auto_fetch=False, persist_signals=True)
+            except Exception as exc:
+                print(f"{stock_slug} ({cfg['symbol']}) 信号更新跳过：{exc}")
     return document
 
 

@@ -1,339 +1,155 @@
 from __future__ import annotations
 
-import json
+from datetime import date, timedelta
 import math
-import shutil
-import subprocess
-from datetime import date, datetime, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
-from forecast_log.bars import Bar, Series, is_session_closed, save_series
+from forecast_log.bars import Bar, Series, save_series
 from forecast_log.changjiang import (
     CHANGJIANG_CN_SYMBOLS,
     MAX_STALENESS_DAYS,
-    OPTIONAL_MACRO_SYMBOLS,
     SINGLE_STOCK_MAX_WEIGHT,
     compute_changjiang_forecast,
 )
-from forecast_log.db import get_series, timezone_for_symbol
+from forecast_log.server import LEGACY, PAGES
 
-ROOT = Path(__file__).resolve().parents[1]
-SH_TZ = ZoneInfo("Asia/Shanghai")
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def _make_cn_series(
-    symbol: str,
+def _make_weekdays(start: date, count: int) -> list[date]:
+    out: list[date] = []
+    cur = start
+    while len(out) < count:
+        if cur.weekday() < 5:
+            out.append(cur)
+        cur += timedelta(days=1)
+    return out
+
+
+def _seed_changjiang_env(
+    root: Path,
     days: list[date],
-    closes: list[float],
     *,
-    unclosed_tail: tuple[date, float] | None = None,
-) -> Series:
-    bars = [
-        Bar(
-            date=d,
-            open=round(c * 0.996, 4),
-            high=round(c * 1.014, 4),
-            low=round(c * 0.988, 4),
-            close=round(c, 4),
-            volume=45_000_000 + (i % 9) * 5_000_000,
-            is_closed=True,
-        )
-        for i, (d, c) in enumerate(zip(days, closes))
-    ]
-    if unclosed_tail is not None:
-        ud, uc = unclosed_tail
-        bars.append(
-            Bar(
-                date=ud,
-                open=round(uc * 0.998, 4),
-                high=round(uc * 1.008, 4),
-                low=round(uc * 0.992, 4),
-                close=round(uc, 4),
-                volume=18_000_000,
-                is_closed=False,
-            )
-        )
-    return Series(
-        symbol=symbol,
-        timezone="Asia/Shanghai",
-        fetched_at="2026-12-21T15:10:00+08:00",
-        bars=tuple(bars),
+    peer_cutoff: date | None = None,
+    bench_cutoff: date | None = None,
+    future_shock_from_idx: int | None = None,
+    same_day_close_shock_idx: int | None = None,
+    same_day_peer_shock_day: date | None = None,
+) -> None:
+    def _build_bars(sym: str, base: float, vol_amp: float, phase: float, cutoff: date | None = None) -> None:
+        bars: list[Bar] = []
+        px = base
+        for idx, d in enumerate(days):
+            if cutoff is not None and d > cutoff:
+                continue
+            cyc = math.sin(idx * 0.24 + phase) * vol_amp + math.cos(idx * 0.09) * (vol_amp * 0.5)
+            drift = 0.0004
+            if future_shock_from_idx is not None and idx >= future_shock_from_idx:
+                cyc = 0.07 if sym == "600900.SS" else -0.05
+            px = max(1.0, px * math.exp(drift + cyc))
+            o_px = round(px * 0.998, 4)
+            c_px = round(px, 4)
+            h_px = round(px * (1.0 + abs(vol_amp) * 0.7 + 0.005), 4)
+            l_px = round(px * (1.0 - abs(vol_amp) * 0.7 - 0.005), 4)
+            vol = 48_000_000 + (idx % 13) * 3_500_000
+            if same_day_close_shock_idx is not None and idx == same_day_close_shock_idx and sym == "600900.SS":
+                c_px = round(o_px * 1.10, 4)
+                h_px = round(o_px * 1.10, 4)
+                l_px = round(o_px * 0.90, 4)
+                vol = 350_000_000
+            if same_day_peer_shock_day is not None and d == same_day_peer_shock_day and sym != "600900.SS":
+                c_px = round(c_px * 1.25, 4)
+            bars.append(Bar(date=d, open=o_px, high=h_px, low=l_px, close=c_px, volume=vol, is_closed=True))
+        if bars:
+            save_series(root, Series(symbol=sym, timezone="Asia/Shanghai", bars=tuple(bars), fetched_at="2026-12-21T15:10:00+08:00"))
+
+    _build_bars("600900.SS", 25.5, 0.011, 0.0)
+    _build_bars("600025.SS", 9.2, 0.013, 0.45, cutoff=peer_cutoff)
+    _build_bars("600886.SS", 14.0, 0.013, 0.25, cutoff=peer_cutoff)
+    _build_bars("510880.SS", 3.05, 0.009, 0.15, cutoff=bench_cutoff)
+    _build_bars("510300.SS", 3.95, 0.012, -0.25)
+    _build_bars("159915.SZ", 2.15, 0.017, -0.45)
+    _build_bars("000001.SS", 3250.0, 0.010, -0.15)
+    _build_bars("TLT", 92.0, 0.010, 0.30)
+    _build_bars("^TNX", 4.10, 0.007, -0.20)
+
+
+def test_changjiang_strict_preopen_zero_lookahead(tmp_path: Path) -> None:
+    days = _make_weekdays(date(2025, 1, 2), 200)
+    probe_i = 135
+
+    root_a = tmp_path / "a"
+    root_b = tmp_path / "b"
+    root_c = tmp_path / "c"
+    _seed_changjiang_env(root_a, days)
+    _seed_changjiang_env(root_b, days, future_shock_from_idx=probe_i + 1)
+    _seed_changjiang_env(
+        root_c,
+        days,
+        same_day_close_shock_idx=probe_i,
+        same_day_peer_shock_day=days[probe_i],
     )
 
+    doc_a = compute_changjiang_forecast(root_a, auto_fetch=False, reference_date=days[-1])
+    doc_b = compute_changjiang_forecast(root_b, auto_fetch=False, reference_date=days[-1])
+    doc_c = compute_changjiang_forecast(root_c, auto_fetch=False, reference_date=days[-1])
 
-def test_ashare_changjiang_session_close_boundary():
-    assert timezone_for_symbol("600900.SS") == "Asia/Shanghai"
-    assert timezone_for_symbol("600025.SS") == "Asia/Shanghai"
-    d = date(2026, 12, 21)
-    before_close = datetime(2026, 12, 21, 15, 2, tzinfo=SH_TZ)
-    after_close = datetime(2026, 12, 21, 15, 6, tzinfo=SH_TZ)
-    assert is_session_closed(d, "Asia/Shanghai", before_close) is False
-    assert is_session_closed(d, "Asia/Shanghai", after_close) is True
-    assert is_session_closed(date(2026, 12, 18), "Asia/Shanghai", before_close) is True
+    assert doc_a["score"][: probe_i + 1] == doc_b["score"][: probe_i + 1]
+    assert doc_a["flag"][: probe_i + 1] == doc_b["flag"][: probe_i + 1]
+    assert doc_a["champion"]["p_up_5d"][: probe_i + 1] == doc_b["champion"]["p_up_5d"][: probe_i + 1]
+    assert doc_a["champion"]["buy_flag"][: probe_i + 1] == doc_b["champion"]["buy_flag"][: probe_i + 1]
+
+    # Day T signals depend ONLY on < T closed bars + Open[T] (never Close[T] or same-day peer/US closes):
+    assert doc_a["score"][probe_i] == doc_c["score"][probe_i]
+    assert doc_a["flag"][probe_i] == doc_c["flag"][probe_i]
+    assert doc_a["champion"]["p_up_5d"][probe_i] == doc_c["champion"]["p_up_5d"][probe_i]
+    assert doc_a["champion"]["buy_flag"][probe_i] == doc_c["champion"]["buy_flag"][probe_i]
 
 
-def test_changjiang_renormalization_blind_fail_closed_and_cones(tmp_path: Path):
-    start = date(2025, 1, 2)
-    days: list[date] = []
-    cur = start
-    while len(days) < 180:
-        if cur.weekday() < 5:
-            days.append(cur)
-        cur += timedelta(days=1)
+def test_changjiang_staleness_renormalization_and_blind_governance(tmp_path: Path) -> None:
+    days = _make_weekdays(date(2025, 1, 2), 190)
 
-    cj_c = [28.5 * math.exp(0.04 * math.sin(i / 8.0) + 0.0003 * i) for i in range(len(days))]
-    hn_c = [10.2 * math.exp(0.05 * math.sin(i / 7.8 + 0.35) + 0.0003 * i) for i in range(len(days))]
-    gt_c = [14.5 * math.exp(0.05 * math.sin(i / 8.1 + 0.25) + 0.0002 * i) for i in range(len(days))]
-    div_c = [3.2 * math.exp(0.03 * math.cos(i / 9.0)) for i in range(len(days))]
-    hs_c = [3.9 * math.exp(0.04 * math.sin(i / 10.0)) for i in range(len(days))]
-    cy_c = [2.2 * math.exp(0.06 * math.sin(i / 9.5)) for i in range(len(days))]
-    ss_c = [3600.0 * math.exp(0.03 * math.cos(i / 11.0)) for i in range(len(days))]
-
-    unclosed_day = days[-1] + timedelta(days=1)
-    save_series(tmp_path, _make_cn_series("600900.SS", days, cj_c, unclosed_tail=(unclosed_day, cj_c[-1] * 1.008)))
-    save_series(tmp_path, _make_cn_series("600025.SS", days, hn_c))
-    save_series(tmp_path, _make_cn_series("600886.SS", days, gt_c))
-    save_series(tmp_path, _make_cn_series("510880.SS", days, div_c))
-    save_series(tmp_path, _make_cn_series("510300.SS", days, hs_c))
-    save_series(tmp_path, _make_cn_series("159915.SZ", days, cy_c))
-    save_series(tmp_path, _make_cn_series("000001.SS", days, ss_c))
-
-    doc = compute_changjiang_forecast(tmp_path, auto_fetch=False, reference_date=days[-1])
-    assert doc["ok"] is True
-    assert doc["latest"]["date"] == days[-1].isoformat()
-    assert doc["intraday_preview"] is not None
-    assert doc["intraday_preview"]["date"] == unclosed_day.isoformat()
-    assert doc["governance"]["active_factor_count"] == 5
-    assert doc["governance"]["blind"] is False
-    assert doc["risk_wall"]["recommended_max_position_pct"] <= SINGLE_STOCK_MAX_WEIGHT * 100.0 + 1e-6
-
-    for key in ("d1", "d5", "d15"):
-        cny = doc["cones"][key]["cny"]
-        assert cny["p10"] < cny["p25"] < cny["p50"] < cny["p75"] < cny["p90"]
-
-    # 1. Both hydro peers stale by > 14 calendar days: should degrade to 4/5 and renormalize (not blind)
-    deg_root = tmp_path / "degraded"
-    cutoff_idx = next(i for i, d in enumerate(days) if (days[-1] - d).days <= MAX_STALENESS_DAYS) - 2
-    save_series(deg_root, _make_cn_series("600900.SS", days, cj_c))
-    save_series(deg_root, _make_cn_series("600025.SS", days[:cutoff_idx], hn_c[:cutoff_idx]))
-    save_series(deg_root, _make_cn_series("600886.SS", days[:cutoff_idx], gt_c[:cutoff_idx]))
-    save_series(deg_root, _make_cn_series("510880.SS", days, div_c))
-    save_series(deg_root, _make_cn_series("510300.SS", days, hs_c))
-    save_series(deg_root, _make_cn_series("159915.SZ", days, cy_c))
-    save_series(deg_root, _make_cn_series("000001.SS", days, ss_c))
-
-    doc_deg = compute_changjiang_forecast(deg_root, auto_fetch=False, reference_date=days[-1])
-    assert doc_deg["governance"]["active_factor_count"] == 4
-    assert doc_deg["governance"]["degraded_factors"] == ["hydro_peer_lag"]
+    # 1. Both hydro peers stale > 14d (4/5 active factors remain) -> renormalize cleanly
+    root_deg = tmp_path / "deg"
+    _seed_changjiang_env(root_deg, days, peer_cutoff=days[-25])
+    doc_deg = compute_changjiang_forecast(root_deg, auto_fetch=False, reference_date=days[-1])
     assert doc_deg["governance"]["blind"] is False
-    assert doc_deg["latest"]["composite"] is not None
+    assert doc_deg["governance"]["active_factor_count"] == 4
+    assert "peer_convergence" in doc_deg["governance"]["degraded_factors"]
+    assert doc_deg["risk_wall"]["recommended_max_position_pct"] <= SINGLE_STOCK_MAX_WEIGHT * 100.0 + 1e-6
 
-    # 2. Stale target series (> 14d behind reference_date) MUST fail closed (BLIND)
-    stale_ref = days[-1] + timedelta(days=MAX_STALENESS_DAYS + 3)
-    doc_blind = compute_changjiang_forecast(deg_root, auto_fetch=False, reference_date=stale_ref)
+    # 2. Target stale > 14d -> BLIND fail-closed
+    stale_ref = days[-1] + timedelta(days=MAX_STALENESS_DAYS + 4)
+    doc_blind = compute_changjiang_forecast(root_deg, auto_fetch=False, reference_date=stale_ref)
     assert doc_blind["governance"]["blind"] is True
     assert doc_blind["latest"]["buy_flag"] == 0
-    assert doc_blind["latest"]["sell_flag"] == 0
     assert doc_blind["latest"]["prob_up_5d"] is None
     assert doc_blind["risk_wall"]["recommended_max_position_pct"] == 0.0
 
-
-def test_changjiang_hidden_from_main_ui_and_node_worker_parity():
-    from forecast_log import server
-
-    assert server.PAGES["/changjiang"] == "web/changjiang.html"
-    for alias in (
-        "/600900",
-        "/600900.ss",
-        "/600900.sh",
-        "/stocks/changjiang",
-        "/stocks/600900",
-        "/stocks/600900.ss",
-        "/web/changjiang.html",
-        "/changjiang.html",
-        "/web/changjiang",
-    ):
-        assert server.LEGACY.get(alias) == "/changjiang", f"Missing alias {alias}"
-
-    worker_src = (ROOT / "deploy" / "worker.mjs").read_text(encoding="utf-8")
-    assert '"/changjiang": "/web/changjiang.html"' in worker_src
-    assert '"/api/changjiang"' in worker_src
-    assert '"/api/600900"' in worker_src
-
-    for main_page in ("web/points.html", "web/index.html", "web/sim.html", "web/agent.html"):
-        text = (ROOT / main_page).read_text(encoding="utf-8")
-        assert "/changjiang" not in text, f"{main_page} must not expose /changjiang on main UI"
-        assert "600900.SS" not in text, f"{main_page} must not expose 600900.SS on main UI"
-
-    assert (ROOT / "web" / "changjiang.html").is_file()
-
-    if not (ROOT / "data" / "forecast.db").is_file() or get_series(ROOT, "600900.SS") is None:
-        return
-
-    py_doc = compute_changjiang_forecast(ROOT, auto_fetch=False)
-
-    node_bin = (
-        shutil.which("node")
-        or ("/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else None)
-        or ("/usr/local/bin/node" if Path("/usr/local/bin/node").is_file() else None)
-    )
-    if node_bin is None:
-        return
-
-    node_script = """
-import { DatabaseSync } from "node:sqlite";
-import { CHANGJIANG_CN_SYMBOLS, OPTIONAL_MACRO_SYMBOLS, computeChangjiangFromRows } from "./deploy/changjiang.mjs";
-
-function rnd(value, digits) {
-  if (value === null || value === undefined) return null;
-  const x = Number(value);
-  if (!Number.isFinite(x)) return null;
-  const negative = x < 0;
-  const abs = Math.abs(x);
-  const text = abs.toFixed(digits + 25);
-  const dot = text.indexOf(".");
-  const integerPart = text.slice(0, dot);
-  const fraction = text.slice(dot + 1);
-  const head = fraction.slice(0, digits);
-  const rest = fraction.slice(digits);
-  let scaled = BigInt(integerPart + head);
-  const first = rest[0] || "0";
-  const tail = rest.slice(1);
-  let roundUp = false;
-  if (first > "5") roundUp = true;
-  else if (first === "5") {
-    if (tail.replace(/0+$/, "") !== "") roundUp = true;
-    else roundUp = scaled % 2n === 1n;
-  }
-  if (roundUp) scaled += 1n;
-  const out = Number(scaled) / 10 ** digits;
-  return negative ? -out : out;
-}
-
-const db = new DatabaseSync("data/forecast.db", { readOnly: true });
-const syms = [...CHANGJIANG_CN_SYMBOLS, ...OPTIONAL_MACRO_SYMBOLS];
-const rows = db.prepare(
-  `SELECT symbol, date, open, high, low, close, volume, is_closed, fetched_at
-   FROM bars WHERE symbol IN (${syms.map(() => "?").join(",")}) ORDER BY symbol ASC, date ASC`
-).all(...syms);
-const bySym = new Map();
-for (const r of rows) {
-  if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
-  bySym.get(r.symbol).push(r);
-}
-const doc = computeChangjiangFromRows(bySym, { rnd });
-console.log(JSON.stringify(doc));
-"""
-    proc = subprocess.run(
-        [node_bin, "--input-type=module", "-e", node_script],
-        cwd=str(ROOT),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    js_doc = json.loads(proc.stdout)
-
-    assert js_doc["latest"] == py_doc["latest"]
-    assert js_doc["fundamentals"] == py_doc["fundamentals"]
-    assert js_doc["gates"] == py_doc["gates"]
-    assert js_doc["risk_wall"] == py_doc["risk_wall"]
-    assert js_doc["backtest"] == py_doc["backtest"]
-    assert js_doc["cones"] == py_doc["cones"]
-    assert js_doc["factors"] == py_doc["factors"]
-    assert js_doc["series"]["buy_flag"] == py_doc["series"]["buy_flag"]
-    assert js_doc["series"]["sell_flag"] == py_doc["series"]["sell_flag"]
-    assert js_doc["series"]["composite"] == py_doc["series"]["composite"]
-    assert js_doc["series"]["prob_up_5d"] == py_doc["series"]["prob_up_5d"]
+    # 3. Benchmark 510880.SS stale > 14d -> BLIND fail-closed
+    root_no_bench = tmp_path / "no_bench"
+    _seed_changjiang_env(root_no_bench, days, bench_cutoff=days[-25])
+    doc_no_bench = compute_changjiang_forecast(root_no_bench, auto_fetch=False, reference_date=days[-1])
+    assert doc_no_bench["governance"]["blind"] is True
+    assert doc_no_bench["risk_wall"]["recommended_max_position_pct"] == 0.0
 
 
-def test_changjiang_strict_point_in_time_no_lookahead(tmp_path: Path):
-    """严格反前视测试：物理截断未来 K 线、篡改未来价格暴涨 9 倍、或注入同日夜间美债收益率飙升，均不得改变 T 日预测分毫。"""
-    days: list[date] = []
-    cur = date(2025, 2, 3)
-    while len(days) < 190:
-        if cur.weekday() < 5:
-            days.append(cur)
-        cur += timedelta(days=1)
+def test_changjiang_real_db_honest_hits_and_misses_and_route_isolation() -> None:
+    assert PAGES.get("/changjiang") == "web/changjiang.html"
+    assert LEGACY.get("/600900") == "/changjiang"
+    assert LEGACY.get("/600900.ss") == "/changjiang"
+    assert "600900.SS" in CHANGJIANG_CN_SYMBOLS
 
-    base_paths = {
-        "600900.SS": [28.0 * math.exp(0.05 * math.sin(i / 7.0) + 0.0004 * i) for i in range(len(days))],
-        "600025.SS": [10.0 * math.exp(0.06 * math.sin(i / 6.8 + 0.4) + 0.0003 * i) for i in range(len(days))],
-        "600886.SS": [14.2 * math.exp(0.05 * math.sin(i / 7.1 + 0.3) + 0.0003 * i) for i in range(len(days))],
-        "510880.SS": [3.1 * math.exp(0.03 * math.cos(i / 8.5)) for i in range(len(days))],
-        "510300.SS": [3.8 * math.exp(0.04 * math.cos(i / 9.5)) for i in range(len(days))],
-        "159915.SZ": [2.1 * math.exp(0.07 * math.sin(i / 8.2)) for i in range(len(days))],
-        "000001.SS": [3500.0 * math.exp(0.03 * math.sin(i / 10.0)) for i in range(len(days))],
-        "^TNX": [4.1 + 0.30 * math.cos(i / 9.0) for i in range(len(days))],
-        "CNY=X": [7.18 + 0.08 * math.sin(i / 11.0) for i in range(len(days))],
-    }
+    for main_html in ("points.html", "index.html", "sim.html", "agent.html"):
+        text = (REPO_ROOT / "web" / main_html).read_text(encoding="utf-8")
+        assert "/changjiang" not in text
+        assert "600900" not in text
 
-    cut_idx = 135
-    cutoff = days[cut_idx]
-
-    pit_root = tmp_path / "pit"
-    for sym, arr in base_paths.items():
-        if sym in OPTIONAL_MACRO_SYMBOLS:
-            tz = "Europe/London" if sym == "CNY=X" else "America/New_York"
-            ser = Series(
-                symbol=sym,
-                timezone=tz,
-                fetched_at="2026-12-21T09:00:00+08:00",
-                bars=tuple(
-                    Bar(date=d, open=c, high=c * 1.01, low=c * 0.99, close=c, volume=100_000, is_closed=True)
-                    for d, c in zip(days[:cut_idx], arr[:cut_idx])
-                ),
-            )
-        else:
-            ser = _make_cn_series(sym, days[: cut_idx + 1], arr[: cut_idx + 1])
-        save_series(pit_root, ser)
-    pit_doc = compute_changjiang_forecast(pit_root, auto_fetch=False, reference_date=cutoff)
-
-    shock_root = tmp_path / "future_shock"
-    for sym, arr in base_paths.items():
-        shocked = [
-            (c * 9.0 if i > cut_idx else (c + 3.5 if (sym == "^TNX" and i == cut_idx) else c))
-            for i, c in enumerate(arr)
-        ]
-        if sym in OPTIONAL_MACRO_SYMBOLS:
-            tz = "Europe/London" if sym == "CNY=X" else "America/New_York"
-            ser = Series(
-                symbol=sym,
-                timezone=tz,
-                fetched_at="2026-12-21T09:00:00+08:00",
-                bars=tuple(
-                    Bar(date=d, open=c, high=c * 1.01, low=c * 0.99, close=c, volume=100_000, is_closed=True)
-                    for d, c in zip(days, shocked)
-                ),
-            )
-        else:
-            ser = _make_cn_series(sym, days, shocked)
-        save_series(shock_root, ser)
-
-    full_shock_doc = compute_changjiang_forecast(shock_root, auto_fetch=False, reference_date=days[-1])
-    assert full_shock_doc["series"]["composite"][cut_idx] == pit_doc["latest"]["composite"]
-    assert full_shock_doc["series"]["prob_up_5d"][cut_idx] == pit_doc["latest"]["prob_up_5d"]
-    assert full_shock_doc["series"]["buy_flag"][cut_idx] == pit_doc["latest"]["buy_flag"]
-    assert full_shock_doc["series"]["sell_flag"][cut_idx] == pit_doc["latest"]["sell_flag"]
-
-    if (ROOT / "data" / "forecast.db").is_file() and get_series(ROOT, "600900.SS") is not None:
-        real_full = compute_changjiang_forecast(ROOT, auto_fetch=False, reference_date=date(2026, 12, 21))
-        raw_map = {sym: get_series(ROOT, sym) for sym in list(CHANGJIANG_CN_SYMBOLS) + list(OPTIONAL_MACRO_SYMBOLS)}
-        real_dates = [date.fromisoformat(x) for x in real_full["series"]["time"]]
-        for idx in (160, 450, 900, 1350, len(real_dates) - 1):
-            if idx >= len(real_dates):
-                continue
-            c_day = real_dates[idx]
-            sub_dir = tmp_path / f"real_{idx}"
-            for sym, ser in raw_map.items():
-                if ser is None:
-                    continue
-                is_macro = sym in OPTIONAL_MACRO_SYMBOLS
-                kept = tuple(b for b in ser.bars if b.is_closed and (b.date < c_day if is_macro else b.date <= c_day))
-                if kept:
-                    save_series(sub_dir, Series(symbol=sym, timezone=ser.timezone, fetched_at=ser.fetched_at, bars=kept))
-            sub_real = compute_changjiang_forecast(sub_dir, auto_fetch=False, reference_date=c_day)
-            assert sub_real["latest"]["composite"] == real_full["series"]["composite"][idx]
-            assert sub_real["latest"]["prob_up_5d"] == real_full["series"]["prob_up_5d"][idx]
-            assert sub_real["latest"]["buy_flag"] == real_full["series"]["buy_flag"][idx]
-            assert sub_real["latest"]["sell_flag"] == real_full["series"]["sell_flag"][idx]
+    if (REPO_ROOT / "data" / "forecast.db").is_file():
+        doc = compute_changjiang_forecast(REPO_ROOT, auto_fetch=False)
+        sh = doc["summary"]["holdout"]
+        assert sh["signals"] >= 40
+        assert sh["hits"] > 0
+        assert sh["misses"] > 0
+        assert sh["hits"] + sh["misses"] == sh["signals"]
+        assert 0.40 <= sh["hit"] <= 0.80

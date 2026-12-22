@@ -82,9 +82,17 @@ def _window_stats(bars: list, count: int) -> dict | None:
 
 def build_market_context(root: Path, market: str) -> dict:
     """构造精简四档上下文：当前（最新交易日）、最近 5 天、最近 30 天（约 22 交易日）、最近 3 个月（约 63 交易日）。"""
-    mkt = market if market in DEFAULT_INSTRUMENTS else "spy"
-    symbol = DEFAULT_INSTRUMENTS[mkt]
-    label = MARKET_LABELS.get(mkt, symbol)
+    from forecast_log.stock_signals import STOCK_REGISTRY, compute_stock_forecast, resolve_any_stock_slug
+
+    stock_slug = resolve_any_stock_slug(market)
+    if stock_slug is not None:
+        mkt = stock_slug
+        symbol = STOCK_REGISTRY[stock_slug]["symbol"]
+        label = STOCK_REGISTRY[stock_slug]["full_name"]
+    else:
+        mkt = market if market in DEFAULT_INSTRUMENTS else "spy"
+        symbol = DEFAULT_INSTRUMENTS[mkt]
+        label = MARKET_LABELS.get(mkt, symbol)
 
     series = get_series(root, symbol)
     if series is None or not series.bars:
@@ -106,7 +114,7 @@ def build_market_context(root: Path, market: str) -> dict:
 
     # 读取最新高低频模型与规则信号（辅助参考）
     sig_line = ""
-    cross = load_cross_market(root, mkt, _include_cross_ref=True)
+    cross = compute_stock_forecast(root, stock_slug, auto_fetch=False) if stock_slug is not None else load_cross_market(root, mkt, _include_cross_ref=True)
     if cross and cross.get("latest"):
         lat_sig = cross["latest"]
         if lat_sig.get("flag"):
@@ -392,7 +400,10 @@ def run_group_chat_stream(
     llms: dict[str, LLM] | None = None,
 ) -> Iterator[dict]:
     """执行多模型轮流群聊并实时写入 SQLite，按事件流逐步产出字典。"""
-    mkt = market if market in DEFAULT_INSTRUMENTS else "spy"
+    from forecast_log.stock_signals import resolve_any_stock_slug
+
+    stock_slug = resolve_any_stock_slug(market)
+    mkt = stock_slug if stock_slug is not None else (market if market in DEFAULT_INSTRUMENTS else "spy")
     rounds = max(1, min(int(rounds or 3), 5))
     user_text = (user_message or "").strip()
 

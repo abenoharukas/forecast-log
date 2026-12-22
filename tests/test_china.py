@@ -337,7 +337,7 @@ const ssecRes = computeSsecMarket({
 });
 
 const pyByMkt = { ndx: new Map(), spy: new Map(), qqq: new Map(), ssec: new Map() };
-for (const r of dbSigs) pyByMkt[r.market].set(r.date, r);
+for (const r of dbSigs) { if (pyByMkt[r.market]) pyByMkt[r.market].set(r.date, r); }
 
 const jsByMkt = { ndx: ndxRes.rows, spy: spyRes.rows, qqq: qqqRes.rows, ssec: ssecRes.rows };
 const diffs = {};

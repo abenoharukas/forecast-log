@@ -631,6 +631,67 @@ def load_signal_detail(
     fetch_poly: bool = True,
 ) -> dict[str, Any] | None:
     """加载单个信号日（`date_str`）的全部参考依据、当日新闻与 Polymarket 赔率。"""
+    from forecast_log.stock_signals import compute_stock_forecast, resolve_any_stock_slug
+
+    stock_slug = resolve_any_stock_slug(market)
+    if stock_slug is not None:
+        try:
+            mkt_day = date.fromisoformat(str(date_str)[:10])
+        except ValueError:
+            return None
+        doc = compute_stock_forecast(root, stock_slug, auto_fetch=False)
+        d_iso = mkt_day.isoformat()
+        times = doc.get("time") or []
+        idx = bisect_left(times, d_iso)
+        if idx >= len(times) or times[idx] != d_iso:
+            idx = len(times) - 1 if times else -1
+        if idx < 0:
+            return None
+        us_iso = (us_date_str or (doc["us_date"][idx] if doc.get("us_date") else None) or d_iso)[:10]
+        try:
+            sig_day = date.fromisoformat(us_iso)
+        except ValueError:
+            sig_day = mkt_day
+        ch = doc.get("champion") or {}
+        p5 = ch["p_up_5d"][idx] if ch.get("p_up_5d") else None
+        ptp = ch["p_tp_5d"][idx] if ch.get("p_tp_5d") else None
+        stock_items = list((doc.get("day_details") or {}).get(d_iso) or [])
+        factor_cutoff = min(mkt_day, sig_day + timedelta(days=1))
+        macro_items = [
+            it for it in _cross_factors_as_of(root, factor_cutoff, "spy", mkt_day, is_buy_signal=bool(ch.get("buy_flag", [0])[idx]))
+            if it.get("symbol") in ("^TNX", "DX-Y.NYB", "HYG/TLT", "^VIX")
+        ]
+        return {
+            "ok": True,
+            "market": stock_slug,
+            "market_date": d_iso,
+            "signal_date": sig_day.isoformat(),
+            "champion": {
+                "model_version": ch.get("model_version"),
+                "p_up_5d": p5,
+                "p_tp_5d": ptp,
+                "buy_flag": ch["buy_flag"][idx] if ch.get("buy_flag") else 0,
+                "sell_flag": ch["sell_flag"][idx] if ch.get("sell_flag") else 0,
+                "risk_wall": doc.get("risk_wall"),
+            },
+            "signal_row": {
+                "score": doc["score"][idx],
+                "threshold": doc["threshold"][idx],
+                "sell_threshold": doc["sell_threshold"][idx],
+                "entry": doc["entry"][idx],
+                "entry_at": doc["entry_at"][idx],
+                "base_close": doc["base_close"][idx],
+                "close3": doc["close3"][idx],
+                "close5": doc["close5"][idx],
+                "outcome": doc["outcome"][idx],
+                "hit3": doc["hit3"][idx],
+            },
+            "cross_factors": stock_items + macro_items,
+            "macro_calendar": _calendar_as_of(root, sig_day),
+            "news": _news_on_day(root, sig_day, "ssec", mkt_day),
+            "polymarket": polymarket.load_polymarket_as_of(root, sig_day.isoformat(), allow_network=fetch_poly),
+        }
+
     mkt = market if market in ("ndx", "spy", "qqq", "ssec") else "spy"
     try:
         mkt_day = date.fromisoformat(str(date_str)[:10])

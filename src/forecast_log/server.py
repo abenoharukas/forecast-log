@@ -33,6 +33,7 @@ _CORE_MODULES = (
     "forecast_log.champion",
     "forecast_log.sniper",
     "forecast_log.highfreq",
+    "forecast_log.stock_signals",
     "forecast_log.minimax",
     "forecast_log.changjiang",
     "forecast_log.ashare_stocks",

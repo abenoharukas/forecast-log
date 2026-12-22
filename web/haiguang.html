@@ -1,272 +1,101 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <meta name="robots" content="noindex, nofollow">
-  <meta name="description" content="Standalone 5-day rise/fall quantitative forecast, zero-lookahead walk-forward backtest, block-conformal price cone, and single-stock risk wall for Hygon Information Technology (688041.SS).">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23ffd41f'/%3E%3Cpath d='M5 23 13 13l5 5 9-11' fill='none' stroke='%23181c22' stroke-width='3'/%3E%3C/svg%3E">
-  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
-  <title>688041.SS · 海光信息 五日涨跌量化预测、历史回测与单股风控台 — forecast-log</title>
-  <link rel="preload" href="/fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/fonts/ibm-plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/fonts/ibm-plex-mono-500.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/theme.css?v=20261221a">
-  <link rel="stylesheet" href="/web/stock_desk.css?v=20261221a">
-  <script>
-    window.STOCK_DESK_CONFIG = {
-      slug: "haiguang",
-      apiPath: "/api/haiguang",
-      fallbackPath: "/deploy/dist/_meta/haiguang.json",
-      defaultSpanBars: 420
-    };
-  </script>
-  <script src="/vendor/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/theme.js?v=20261201a" defer></script>
-  <script src="/web/stock_desk.js?v=20261221a" defer></script>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>海光信息 (688041.SS) · 5日涨跌预测与历史回测</title>
+<link rel="stylesheet" href="/theme.css" />
+<link rel="stylesheet" href="/stock_desk.css" />
+<script src="/theme.js"></script>
 </head>
-<body>
-  <main>
-    <header>
-      <div class="head-title">
-        <h1>688041.SS · 海光信息 五日涨跌量化预测、历史回测与单股风控</h1>
-        <span class="route-badge">独立路径 /haiguang (别名 /688041) · 不在主看板展示</span>
+<body data-stock-slug="haiguang">
+<header>
+  <nav class="markets" id="stock-tabs"></nav>
+  <div class="nav-sep"></div>
+  <a class="nav-link" href="/qqq">← 主看板 (/qqq · /a-shares)</a>
+  <div class="readout" id="readout">正在加载盘前预测与回测数据…</div>
+  <div class="controls">
+    <div class="ranges" id="ai-mode-bar" title="切换盘前预测档位">
+      <button data-ai-mode="high" class="active" title="高频模式：盘前扩张 88% 分位触发">高频模式</button>
+      <button data-ai-mode="low" title="低频模式：盘前扩张 95% 极值严选">低频模式</button>
+      <button data-ai-mode="rule" title="规则开关：由 factors ▾ 9 项开关直接驱动">规则开关</button>
+    </div>
+    <div class="ranges" id="dir-bar" title="筛选信号方向">
+      <button data-dir="both" class="active">Buy+Sell</button>
+      <button data-dir="buy">Buy</button>
+      <button data-dir="sell">Sell</button>
+    </div>
+    <div class="ranges" id="ranges">
+      <button data-range="3M">3M</button>
+      <button data-range="1Y">1Y</button>
+      <button data-range="5Y">5Y</button>
+      <button data-range="ALL" class="active">All</button>
+    </div>
+    <button class="ghost" id="ctx-toggle" title="展开/收起盘前 9 项触发与否决开关">factors ▾</button>
+    <button class="ghost refresh-btn" id="refresh" title="增量拉取最新日线并重算">刷新行情</button>
+    <button class="ghost open" id="side-toggle" title="展开/收起右侧统计、群聊与新闻栏">panel ‹</button>
+  </div>
+</header>
+
+<section class="ctxbar" id="ctxbar"></section>
+
+<div class="board">
+  <div class="chart-pane">
+    <div id="chart"></div>
+    <div class="empty" id="empty"></div>
+    <div class="sig-popover" id="sig-popover"></div>
+    <div class="legend">
+      <span>▲ BUY: <i style="background:var(--fast)"></i>1-3d命中 <i style="background:var(--hit);margin-left:5px"></i>4-5d命中 <i style="background:var(--miss);margin-left:5px"></i>5d猜错(灰) <i style="background:var(--pending);margin-left:5px"></i>待结算</span>
+      <span>▼ SELL: <i style="background:var(--sell-fast)"></i>1-3d命中 <i style="background:var(--sell-hit);margin-left:5px"></i>4-5d命中 <i style="background:var(--miss);margin-left:5px"></i>5d猜错(灰)</span>
+      <span id="legend-tally"></span>
+    </div>
+  </div>
+
+  <aside class="side-panel open" id="side-panel">
+    <div class="side-tabs">
+      <button class="tab active" data-tab="stats">统计</button>
+      <button class="tab" data-tab="chat">群聊</button>
+      <button class="tab" data-tab="news">新闻参考</button>
+      <button class="close-x" id="side-close" title="收起侧栏">×</button>
+    </div>
+
+    <div class="side-pane active" id="pane-stats">
+      <div class="stats-scroll" id="stats-scroll"></div>
+    </div>
+
+    <div class="side-pane" id="pane-chat">
+      <div class="chat-toolbar">
+        <select id="chat-thread-select" title="切换历史会话"></select>
+        <button class="ghost" id="chat-new" title="开启新会话">新会话</button>
       </div>
-      <div class="head-actions">
-        <span id="asof-label" class="status-note">正在读取本地库...</span>
-        <button type="button" id="btn-refresh" class="ctxbar-btn primary">刷新 A 股最新日线</button>
-        <a class="sub-link" href="/a-shares">← 返回 A 股指数主看板</a>
-      </div>
-    </header>
+      <details class="chat-ctx">
+        <summary>当前 / 5天 / 30天 / 3个月 盘面上下文</summary>
+        <div id="chat-ctx-body" style="margin-top:5px">加载中…</div>
+      </details>
+      <div class="chat-feed" id="chat-feed"></div>
+      <div class="chat-status" id="chat-status"></div>
+      <form class="chat-form" id="chat-form">
+        <textarea id="chat-input" placeholder="可选：补充你的判断或疑问（留空直接让双模型辩论）…"></textarea>
+        <div class="chat-form-row">
+          <label style="font-size:11px;color:var(--subtle)">轮数
+            <select id="chat-rounds" style="background:var(--bg);color:var(--fg);border:1px solid var(--border-strong);border-radius:3px;padding:1px 4px;font-size:11px">
+              <option value="2" selected>2轮/人</option>
+              <option value="3">3轮/人</option>
+            </select>
+          </label>
+          <button type="submit" class="chat-run-btn" id="chat-run">开始双模型研讨</button>
+        </div>
+      </form>
+    </div>
 
-    <section class="kpi-grid" aria-label="核心五日预测与历史回测摘要">
-      <article class="card">
-        <div class="card-head">
-          <span>最新收盘与 5D 涨跌裁决</span>
-          <span id="exch-meta">SSE 688041 · 国产 CPU + 深算 DCU 龙头</span>
-        </div>
-        <div class="card-body">
-          <div class="price-row">
-            <span class="spot-price" id="spot-price">—</span>
-            <span id="chg-1d">—</span>
-            <span id="chg-20d" class="status-note">—</span>
-          </div>
-          <div id="verdict-banner" class="verdict-banner">加载中...</div>
-          <div class="kv-list">
-            <div class="kv-item"><span class="kv-label">5D 上涨校准概率</span><strong id="prob-5d">—</strong></div>
-            <div class="kv-item"><span class="kv-label">5 因子合成得分</span><strong id="comp-score">—</strong></div>
-            <div class="kv-item"><span class="kv-label" id="ytd-dd-label">年内涨跌 / 52W回撤</span><span id="ytd-dd">—</span></div>
-            <div class="kv-item"><span class="kv-label" id="rsi-bb-label">RSI(14) / 布林 Z</span><span id="rsi-bb">—</span></div>
-          </div>
-          <div class="tag-row" id="gate-tags"></div>
-        </div>
-      </article>
+    <div class="side-pane" id="pane-news">
+      <div class="news-scroll" id="news-scroll"></div>
+    </div>
+  </aside>
+</div>
 
-      <article class="card">
-        <div class="card-head">
-          <span>块状共形分位预测锥（无前视校准）</span>
-          <span id="cone-cal-badge">k ≤ t − H 校准</span>
-        </div>
-        <div class="card-body" style="padding: 0;">
-          <div tabindex="0" role="region" aria-labelledby="cone-caption" class="table-wrapper">
-            <table>
-              <caption id="cone-caption">仅用已完结残差校准的 1D / 5D / 15D 人民币价格分位带</caption>
-              <thead>
-                <tr>
-                  <th>周期</th>
-                  <th>P10 悲观</th>
-                  <th>P25 承接</th>
-                  <th>P50 中位</th>
-                  <th>P75 修复</th>
-                  <th>P90 极强</th>
-                  <th>OOS 80%覆盖</th>
-                </tr>
-              </thead>
-              <tbody id="cone-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-      </article>
-
-      <article class="card">
-        <div class="card-head">
-          <span id="rw-title">单股确定性风控墙（18% 波动预算）</span>
-          <span id="gov-badge">V6.2 盲区治理</span>
-        </div>
-        <div class="card-body">
-          <div class="kv-list">
-            <div class="kv-item"><span class="kv-label">建议短线战术仓位</span><strong id="rec-pos">—</strong></div>
-            <div class="kv-item"><span class="kv-label">年化已实现波动</span><span id="ann-vol">—</span></div>
-            <div class="kv-item"><span class="kv-label">波动预算仓位上限</span><span id="vol-cap">—</span></div>
-            <div class="kv-item"><span class="kv-label">Quarter-Kelly</span><span id="kelly-cap">—</span></div>
-            <div class="kv-item"><span class="kv-label">5D P25 分批低吸位</span><span id="stop-p25">—</span></div>
-            <div class="kv-item"><span class="kv-label">5D P10 极端防守位</span><span id="tail-p10">—</span></div>
-          </div>
-          <div class="status-note" id="milestone-note">—</div>
-        </div>
-      </article>
-
-      <article class="card">
-        <div class="card-head">
-          <span id="bt-card-title">五日涨跌零前视回测（2022–2026）</span>
-          <span id="bt-sessions">—</span>
-        </div>
-        <div class="card-body">
-          <div class="kv-list">
-            <div class="kv-item"><span class="kv-label">无条件 5D 上涨基率</span><span id="bt-base">—</span></div>
-            <div class="kv-item"><span class="kv-label">基准 5D 中位收益</span><span id="bt-base-med">—</span></div>
-            <div class="kv-item"><span class="kv-label">战术 BUY 5D 胜率</span><strong class="chg-pos" id="bt-buy-prec">—</strong></div>
-            <div class="kv-item"><span class="kv-label" id="bt-buy-peak-label">BUY 5D +2.0% 冲高率</span><strong class="chg-pos" id="bt-buy-peak">—</strong></div>
-            <div class="kv-item"><span class="kv-label">BUY 5D 中位收益</span><span class="chg-pos" id="bt-buy-med">—</span></div>
-            <div class="kv-item"><span class="kv-label">破位 TRIM 5D 下跌率</span><strong class="chg-neg" id="bt-trim-prec">—</strong></div>
-          </div>
-          <div class="status-note" id="bt-cluster-note">—</div>
-        </div>
-      </article>
-    </section>
-
-    <section class="workspace" aria-label="K线走势、同业对标、五因子拆解与2026E业绩估值测算">
-      <div class="card">
-        <div class="chart-toolbar">
-          <button type="button" id="tog-cone" class="ctxbar-btn active">5D 共形分位带 + 估值锚</button>
-          <button type="button" id="tog-cmp1" class="ctxbar-btn">同起点对标 603019.SS 中科曙光</button>
-          <button type="button" id="tog-cmp2" class="ctxbar-btn">同起点对标 512480.SS 半导体ETF</button>
-          <span style="color:var(--rule);">|</span>
-          <button type="button" data-span="65" class="ctxbar-btn span-btn">3M</button>
-          <button type="button" data-span="250" class="ctxbar-btn span-btn">1Y</button>
-          <button type="button" data-span="420" class="ctxbar-btn span-btn active">1.7Y</button>
-          <button type="button" data-span="750" class="ctxbar-btn span-btn">3Y</button>
-          <button type="button" data-span="0" class="ctxbar-btn span-btn">全部 2022+</button>
-          <span class="chart-legend" id="hover-readout">移动光标查看逐日因子与价格</span>
-        </div>
-        <div id="price-chart" class="chart-box"></div>
-        <div id="score-chart" class="subchart-box"></div>
-      </div>
-
-      <div class="right-stack">
-        <div class="card">
-          <div class="card-head">
-            <span>5 因子因果合成拆解（k ≤ t − 5 贝叶斯收缩）</span>
-            <span id="active-factors-count">5/5 有效</span>
-          </div>
-          <div class="card-body">
-            <div class="factor-list" id="factor-list"></div>
-            <div class="tag-row" id="feed-freshness"></div>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <span>2026E 业绩与目标 PE 估值锚测算器</span>
-            <span id="cap-pe-badge">2026Q1-Q3 业绩核验</span>
-          </div>
-          <div class="card-body">
-            <div class="kv-list">
-              <div class="kv-item"><span class="kv-label">隐含合理股价</span><strong id="calc-fair">—</strong></div>
-              <div class="kv-item"><span class="kv-label">较当前收盘空间</span><strong id="calc-upside">—</strong></div>
-              <div class="kv-item"><span class="kv-label">测算 26E EPS</span><span id="calc-eps">—</span></div>
-              <div class="kv-item"><span class="kv-label">现价对应动态 PE</span><span id="calc-live-pe">—</span></div>
-            </div>
-            <div class="slider-grid">
-              <label class="slider-field" for="sl-profit">
-                <span class="slider-top"><span>2026E 归母净利</span><strong id="lbl-profit">—</strong></span>
-                <input id="sl-profit" type="range" min="25" max="65" step="0.5" value="41.5">
-              </label>
-              <label class="slider-field" for="sl-pe">
-                <span class="slider-top"><span>目标 PE 倍数</span><strong id="lbl-pe">—</strong></span>
-                <input id="sl-pe" type="range" min="60" max="180" step="1" value="115">
-              </label>
-            </div>
-            <div class="status-note" id="fund-summary-note">—</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="bt-grid" aria-label="五日涨跌历史预测准确度分年度与分位档回测">
-      <article class="card">
-        <div class="card-head">
-          <span id="yearly-bt-title">2022–2026 逐年样本外 5D 涨跌预测准确度成绩单（零前视 Walk-Forward）</span>
-          <span id="yearly-bt-badge">逐年胜率 vs 随机基率</span>
-        </div>
-        <div class="card-body" style="padding: 0;">
-          <div tabindex="0" role="region" aria-labelledby="yearly-bt-caption" class="table-wrapper">
-            <table>
-              <caption id="yearly-bt-caption">仅使用 k ≤ t − 5 历史残差与隔夜 SOXX &lt; T 因果推理，对比战术 BUY 与任意随机交易日未来 5 日涨跌表现</caption>
-              <thead>
-                <tr>
-                  <th id="yearly-col-period">年份</th>
-                  <th>评估日</th>
-                  <th>随机5D基率</th>
-                  <th>BUY次数</th>
-                  <th>BUY 5D胜率</th>
-                  <th id="yearly-col-tp">5D +2.0%冲高</th>
-                  <th>超额提升 Lift</th>
-                  <th>BUY 5D中位</th>
-                </tr>
-              </thead>
-              <tbody id="yearly-bt-tbody"></tbody>
-              <tfoot id="yearly-bt-tfoot"></tfoot>
-            </table>
-          </div>
-        </div>
-      </article>
-
-      <article class="card">
-        <div class="card-head">
-          <span>5 因子合成得分分层单调性 &amp; Platt 概率校准检验</span>
-          <span id="brier-badge">Platt 概率校准</span>
-        </div>
-        <div class="card-body" style="padding: 0;">
-          <div tabindex="0" role="region" aria-labelledby="band-bt-caption" class="table-wrapper">
-            <table>
-              <caption id="band-bt-caption">按 T 日收盘 5 因子合成得分从低到高分 5 档，核验预测 5D 上涨概率、实测 5D 胜率与均值收益区分度</caption>
-              <thead>
-                <tr>
-                  <th>合成得分档位</th>
-                  <th>样本日</th>
-                  <th>预测概率均</th>
-                  <th>实测5D胜率</th>
-                  <th id="band-col-tp">5D +2.0%率</th>
-                  <th>5D均收益</th>
-                </tr>
-              </thead>
-              <tbody id="band-bt-tbody"></tbody>
-            </table>
-          </div>
-          <div class="status-note" id="brier-cone-note" style="padding: 8px 12px 10px;">—</div>
-        </div>
-      </article>
-    </section>
-
-    <section class="card" aria-label="历史五日涨跌战术信号逐笔复盘">
-      <div class="chart-toolbar">
-        <strong style="font-size:11.5px;">历史五日涨跌战术信号逐笔复盘（H = 5 A 股交易日）</strong>
-        <button type="button" data-filter="ALL" class="ctxbar-btn sig-filter active">全部信号</button>
-        <button type="button" data-filter="BUY" class="ctxbar-btn sig-filter">只看战术低吸 BUY</button>
-        <button type="button" data-filter="TRIM" class="ctxbar-btn sig-filter">只看破位减仓 TRIM</button>
-        <span class="chart-legend" id="sig-count-label">—</span>
-      </div>
-      <div tabindex="0" role="region" aria-labelledby="sig-table-caption" class="table-wrapper">
-        <table class="stackable" style="--label-2:'类型'; --label-3:'触发收盘'; --label-4:'合成得分'; --label-5:'RSI'; --label-6:'T+5 收盘'; --label-7:'5D 收益'; --label-8:'触发归因';">
-          <caption id="sig-table-caption">严格无前视（T 日 15:00 BJT 收盘后已知数据，隔夜美股严格 &lt; T）生成的全部历史 BUY / TRIM 信号与 T+5 兑现结果</caption>
-          <thead>
-            <tr>
-              <th>交易日</th>
-              <th>信号类型</th>
-              <th>触发收盘 (CNY)</th>
-              <th>合成得分</th>
-              <th id="sig-col-rsi">RSI(14)</th>
-              <th>T+5 收盘</th>
-              <th>T+5 涨跌幅</th>
-              <th style="text-align:left;">触发归因与门控</th>
-            </tr>
-          </thead>
-          <tbody id="sig-tbody"></tbody>
-        </table>
-      </div>
-    </section>
-  </main>
+<script src="/vendor/lightweight-charts.standalone.production.js"></script>
+<script src="/ctxbar.js"></script>
+<script src="/stock_desk.js"></script>
 </body>
 </html>

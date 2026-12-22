@@ -1295,6 +1295,7 @@ export async function recomputeAllSignals(
                    score, threshold, outcome, target, peak, peak_at, us_date,
                    factors_packed, fetched_at
             FROM signals
+            WHERE market IN ('ndx', 'spy', 'qqq', 'ssec')
             ORDER BY market ASC, date ASC`,
     },
   ]);

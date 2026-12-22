@@ -175,6 +175,7 @@
     th:first-child, td:first-child { text-align: left; }
     th[scope="row"] { font-weight: 400; text-align: left; color: var(--muted); }
     td { padding: 0 5px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .block { min-width: 0; max-width: 100%; }
     .block + .block { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule); }
     .note { color: var(--muted); font-size: 11px; line-height: 1.55; white-space: pre-line; }
     .verdict { font-size: 13px; font-weight: 500; margin-bottom: 4px; }
@@ -237,7 +238,7 @@
     .tab-panel[hidden="until-found"] { flex: 0 0 auto; }
     .chat-view-inner { flex: 1; min-height: 0; display: flex; flex-direction: column; }
     .stats-view-inner, .news-view-inner {
-      flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px;
+      flex: 1; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; padding: 10px 12px;
       display: flex; flex-direction: column; gap: 10px;
     }
     .news-summary-bar {
@@ -537,6 +538,9 @@
     .stk-pill.bear { color: var(--red); border-color: color-mix(in srgb, var(--red) 42%, var(--rule)); }
     .stk-driver-list { margin: 5px 0 7px; padding-left: 15px; font-size: 11px; color: var(--muted); line-height: 1.45; }
     .stk-driver-list li { margin-bottom: 2px; }
+    .stk-tbl-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 4px; }
+    .stk-tbl-wrap > .stk-tbl { margin-top: 0; min-width: max-content; }
+    .stk-tbl-wrap > .stk-tbl th:first-child, .stk-tbl-wrap > .stk-tbl td:first-child { min-width: 150px; white-space: normal; }
     .stk-tbl { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; margin-top: 4px; }
     .stk-tbl th, .stk-tbl td { padding: 4px 5px; border-bottom: 1px solid var(--rule); text-align: right; vertical-align: top; }
     .stk-tbl th:first-child, .stk-tbl td:first-child { text-align: left; }
@@ -546,7 +550,8 @@
     .stk-peer-link:hover { color: var(--amber); }
     .stk-pos { color: var(--green); }
     .stk-neg { color: var(--red); }
-    .stk-audit-wrap { max-height: 230px; overflow-y: auto; border: 1px solid var(--rule); border-radius: 4px; margin-top: 4px; }
+    .stk-audit-wrap { max-width: 100%; max-height: 230px; overflow-x: auto; overflow-y: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--rule); border-radius: 4px; margin-top: 4px; }
+    .stk-audit-wrap > .stk-tbl { margin-top: 0; min-width: max-content; }
     .stk-audit-row { cursor: pointer; }
     .stk-audit-row:hover { background: var(--panel); }
     .market-tab.back-index-tab { opacity: 0.85; border-style: dashed; }
@@ -2728,7 +2733,10 @@
               tbody.appendChild(tr);
             });
             tbl.appendChild(tbody);
-            bSec.appendChild(tbl);
+            const sWrap = document.createElement("div");
+            sWrap.className = "stk-tbl-wrap";
+            sWrap.appendChild(tbl);
+            bSec.appendChild(sWrap);
           }
 
           const secNote = document.createElement("div");
@@ -2815,7 +2823,10 @@
             pbody.appendChild(tr);
           });
           ptbl.appendChild(pbody);
-          bPeer.appendChild(ptbl);
+          const pWrap = document.createElement("div");
+          pWrap.className = "stk-tbl-wrap";
+          pWrap.appendChild(ptbl);
+          bPeer.appendChild(pWrap);
         }
 
         // 4) 盘前 5 因子权重与风控门控

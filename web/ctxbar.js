@@ -389,10 +389,11 @@
     if (rule) {
       rule.textContent = "";
       if (isRangeStock && rangeStats) {
+        rule.title = "历史回测命中率：统计过去已触发且已结算的所有信号，在对应天数区间内任一收盘价高于开盘价（看跌反之）的比例。点击可展开因子面板。";
         const line1 = document.createElement("span");
         line1.className = "rule-line";
         line1.textContent =
-          "总信号 " + rangeStats.total.signals + "笔" +
+          "历史回测命中率：总信号 " + rangeStats.total.signals + "笔" +
           " · 1~3天 " + pct(rangeStats.total.rate13) +
           " · 3~5天 " + pct(rangeStats.total.rate35) +
           " · 1~5天 " + pct(rangeStats.total.rate15) +
@@ -400,8 +401,8 @@
         const line2 = document.createElement("span");
         line2.className = "rule-line";
         line2.textContent =
-          "▲ 看涨 " + rangeStats.buy.signals + "笔 (1~5天 " + pct(rangeStats.buy.rate15) + ")" +
-          " · ▼ 看跌 " + rangeStats.sell.signals + "笔 (1~5天 " + pct(rangeStats.sell.rate15) + ")" +
+          "▲ 历史看涨 " + rangeStats.buy.signals + "笔 (1~5天 " + pct(rangeStats.buy.rate15) + ")" +
+          " · ▼ 历史看跌 " + rangeStats.sell.signals + "笔 (1~5天 " + pct(rangeStats.sell.rate15) + ")" +
           " · 规则开关 " + active.length + "/" + data.contexts.length;
         rule.appendChild(line1);
         rule.appendChild(line2);

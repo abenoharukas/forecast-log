@@ -4022,10 +4022,13 @@
         const chLatest = data.champion && data.champion.latest ? data.champion.latest : null;
         const rw = chLatest && chLatest.risk_wall ? chLatest.risk_wall : null;
         const tpTag = chLatest && chLatest.p_tp_5d != null
-          ? " · 5d止盈概率 " + (Number(chLatest.p_tp_5d) * 100).toFixed(1) + "%"
+          ? " · 今日5日止盈概率 " + (Number(chLatest.p_tp_5d) * 100).toFixed(1) + "%"
           : "";
         const aiTag = chLatest && chLatest.p_up_5d != null
-          ? " · V6 AI 5d看涨 " + (Number(chLatest.p_up_5d) * 100).toFixed(1) + "%" + tpTag
+          ? " · 今日实时看涨概率 " + (Number(chLatest.p_up_5d) * 100).toFixed(1) + "%" + tpTag + "（当天打分，非历史命中率）"
+          : "";
+        el.title = chLatest && chLatest.p_up_5d != null
+          ? "仅代表模型对今日的实时看涨/止盈概率估计，不等于下方历史回测命中率；未达触发阈值时显示观望(HOLD)。"
           : "";
         const rwActiveTag = rw
           ? (" · 风控仓位 ≤" + Math.round(Number(rw.active_cap_if_triggered_pct || 0)) + "% (止损 -" + Number(rw.stop_loss_pct || 0).toFixed(1) + "%" + (rw.drift_tripped ? " · ⚠DRIFT降级" : "") + ")")
@@ -4107,10 +4110,11 @@
           const rs = computeStockRangeTally(data, flags, sellFlags);
           const fmtR = (v) => (v == null ? "—" : (v * 100).toFixed(1) + "%");
           ruleEl.textContent = "";
+          ruleEl.title = "历史回测命中率：统计过去已触发且已结算的所有信号，在对应天数区间内任一收盘价高于开盘价（看跌反之）的比例。点击可展开因子面板。";
           const line1 = document.createElement("span");
           line1.className = "rule-line";
           line1.textContent =
-            "总信号 " + rs.total.signals + "笔" +
+            "历史回测命中率：总信号 " + rs.total.signals + "笔" +
             " · 第1~3天 " + fmtR(rs.total.rate13) +
             " · 第3~5天 " + fmtR(rs.total.rate35) +
             " · 第1~5天 " + fmtR(rs.total.rate15) +
@@ -4118,8 +4122,8 @@
           const line2 = document.createElement("span");
           line2.className = "rule-line";
           line2.textContent =
-            "▲ 看涨 " + rs.buy.signals + "笔 (1~3天 " + fmtR(rs.buy.rate13) + " · 3~5天 " + fmtR(rs.buy.rate35) + " · 1~5天 " + fmtR(rs.buy.rate15) + ")" +
-            " · ▼ 看跌 " + rs.sell.signals + "笔 (1~5天 " + fmtR(rs.sell.rate15) + ") · " + modeTag;
+            "▲ 历史看涨 " + rs.buy.signals + "笔 (1~3天 " + fmtR(rs.buy.rate13) + " · 3~5天 " + fmtR(rs.buy.rate35) + " · 1~5天 " + fmtR(rs.buy.rate15) + ")" +
+            " · ▼ 历史看跌 " + rs.sell.signals + "笔 (1~5天 " + fmtR(rs.sell.rate15) + ") · " + modeTag;
           ruleEl.appendChild(line1);
           ruleEl.appendChild(line2);
           return;

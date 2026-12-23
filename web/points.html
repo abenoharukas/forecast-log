@@ -1693,6 +1693,65 @@
             };
       }
 
+      function resolveEntryOutcome(data, index, direction, eMode = entryMode) {
+        const isSell = direction === "SELL";
+        const useRangeHit = Array.isArray(data.hit_1_5);
+        const closes = data.close || [];
+        const isClosedArr = Array.isArray(data.is_closed) ? data.is_closed : null;
+        const isCloseEntry = (eMode || "close") === "close";
+
+        if (isCloseEntry) {
+          const base = closes[index] != null && Number(closes[index]) > 0 ? Number(closes[index]) : null;
+          if (base != null && index + 5 < closes.length) {
+            let max13 = -Infinity, max35 = -Infinity, max15 = -Infinity;
+            let min13 = Infinity, min35 = Infinity, min15 = Infinity;
+            let ok = true;
+            for (let k = 1; k <= 5; k += 1) {
+              if (isClosedArr && Number(isClosedArr[index + k]) === 0) { ok = false; break; }
+              const ck = closes[index + k] != null ? Number(closes[index + k]) : NaN;
+              if (!Number.isFinite(ck) || ck <= 0) { ok = false; break; }
+              if (k <= 3) { if (ck > max13) max13 = ck; if (ck < min13) min13 = ck; }
+              if (k >= 3) { if (ck > max35) max35 = ck; if (ck < min35) min35 = ck; }
+              if (ck > max15) max15 = ck;
+              if (ck < min15) min15 = ck;
+            }
+            if (ok) {
+              const c3 = Number(closes[index + 3]);
+              const c5 = Number(closes[index + 5]);
+              const hit13 = isSell ? (min13 < base ? 1 : 0) : (max13 > base ? 1 : 0);
+              const hit35 = isSell ? (min35 < base ? 1 : 0) : (max35 > base ? 1 : 0);
+              const hit15 = isSell ? (min15 < base ? 1 : 0) : (max15 > base ? 1 : 0);
+              const hit = useRangeHit ? (hit15 === 1) : (isSell ? c5 < base : c5 > base);
+              const fast = useRangeHit ? (hit13 === 1) : Boolean(hit && (isSell ? c3 < base : c3 > base));
+              return { resolved: true, hit, fast, hit13, hit35, hit15, base, c3, c5, entryLabel: "尾盘收" };
+            }
+          }
+          return { resolved: false, hit: null, fast: false, hit13: null, hit35: null, hit15: null, base, c3: null, c5: null, entryLabel: "尾盘收" };
+        }
+
+        const base = data.base_close && data.base_close[index] != null
+          ? Number(data.base_close[index])
+          : (data.open && data.open[index] != null ? Number(data.open[index]) : (closes[index] != null ? Number(closes[index]) : null));
+        const c3 = data.close3 && data.close3[index] != null ? Number(data.close3[index]) : null;
+        const c5 = data.close5 && data.close5[index] != null ? Number(data.close5[index]) : null;
+        const h13Arr = isSell ? data.sell_hit_1_3 : data.hit_1_3;
+        const h35Arr = isSell ? data.sell_hit_3_5 : data.hit_3_5;
+        const h15Arr = isSell ? data.sell_hit_1_5 : data.hit_1_5;
+        const resolved = useRangeHit
+          ? (Array.isArray(h15Arr) && h15Arr[index] !== null && h15Arr[index] !== undefined)
+          : isSell
+            ? (base !== null && c5 !== null)
+            : (data.outcome && data.outcome[index] !== null && data.outcome[index] !== undefined);
+        const hit13 = resolved && Array.isArray(h13Arr) ? h13Arr[index] : null;
+        const hit35 = resolved && Array.isArray(h35Arr) ? h35Arr[index] : null;
+        const hit15 = resolved && Array.isArray(h15Arr) ? h15Arr[index] : null;
+        const hit = !resolved ? null : useRangeHit ? (hit15 === 1) : (isSell ? c5 < base : data.outcome[index] === 1);
+        const fast = !resolved ? false : useRangeHit
+          ? (hit13 === 1)
+          : Boolean(hit && (isSell ? (c3 !== null && c3 < base) : (data.hit3 && data.hit3[index] === 1)));
+        return { resolved, hit, fast, hit13, hit35, hit15, base, c3, c5, entryLabel: "入场开" };
+      }
+
       function applyMarkers(flags, sellFlags, data, marketKey) {
         const cfg = MARKETS[marketKey];
         const mp = markerPalette(fcTheme.palette());
@@ -1702,18 +1761,14 @@
         arrowByMarkerId.clear();
         const showBuy = signalFilter === "both" || signalFilter === "buy";
         const showSell = signalFilter === "both" || signalFilter === "sell";
-        const useRangeHit = Array.isArray(data.hit_1_5);
 
         if (showBuy && Array.isArray(flags)) {
           flags.forEach((flag, index) => {
             if (!flag) return;
-            const resolved = useRangeHit
-              ? (data.hit_1_5[index] !== null && data.hit_1_5[index] !== undefined)
-              : (data.outcome[index] !== null && data.outcome[index] !== undefined);
             const when = cfg.markerOnEntryAt ? (data.entry_at[index] || data.time[index]) : data.time[index];
             if (!when) return;
-            const hit = !resolved ? null : useRangeHit ? data.hit_1_5[index] === 1 : data.outcome[index] === 1;
-            const fast = !resolved ? false : useRangeHit ? Boolean(data.hit_1_3 && data.hit_1_3[index] === 1) : Boolean(hit && data.hit3[index] === 1);
+            const out = resolveEntryOutcome(data, index, "BUY", entryMode);
+            const { resolved, hit, fast } = out;
             const size = !resolved ? 1.5 : !hit ? 1.1 : fast ? 1.4 : 1.2;
             const markerId = `${marketKey}:${when}:BUY`;
             arrowByMarkerId.set(markerId, {
@@ -1755,18 +1810,10 @@
         if (showSell && Array.isArray(sellFlags)) {
           sellFlags.forEach((flag, index) => {
             if (!flag) return;
-            const base = data.base_close ? data.base_close[index] : null;
-            const c3 = data.close3 ? data.close3[index] : null;
-            const c5 = data.close5 ? data.close5[index] : null;
-            const resolved = useRangeHit
-              ? (Array.isArray(data.sell_hit_1_5) && data.sell_hit_1_5[index] !== null && data.sell_hit_1_5[index] !== undefined)
-              : (base !== null && base !== undefined && c5 !== null && c5 !== undefined);
             const when = cfg.markerOnEntryAt ? (data.entry_at[index] || data.time[index]) : data.time[index];
             if (!when) return;
-            const hit = !resolved ? null : useRangeHit ? data.sell_hit_1_5[index] === 1 : c5 < base;
-            const fast = !resolved ? false : useRangeHit
-              ? Boolean(data.sell_hit_1_3 && data.sell_hit_1_3[index] === 1)
-              : Boolean(hit && c3 !== null && c3 !== undefined && c3 < base);
+            const out = resolveEntryOutcome(data, index, "SELL", entryMode);
+            const { resolved, hit, fast } = out;
             const size = !resolved ? 1.5 : !hit ? 1.1 : fast ? 1.4 : 1.2;
             const markerId = `${marketKey}:${when}:SELL`;
             arrowByMarkerId.set(markerId, {
@@ -1880,16 +1927,15 @@
         const useRange = Array.isArray(data.hit_1_5);
         const sig = entryOf[day];
         if (sig !== undefined) {
-          const base = data.base_close[sig];
-          const c3 = data.close3 ? data.close3[sig] : null;
-          const c5 = data.close5 ? data.close5[sig] : null;
+          const out = resolveEntryOutcome(data, sig, "BUY", entryMode);
+          const { base, c3, c5, resolved, hit, fast } = out;
           const srcDate = shown.market === "ssec" ? data.us_date[sig] : data.time[sig];
-          ohlcParts.push("BUY 基准 " + base.toFixed(2) + " (" + srcDate + ")");
-          if (c3 !== null && c3 !== undefined && c5 !== null && c5 !== undefined) {
+          if (base != null) ohlcParts.push("BUY " + out.entryLabel + " " + base.toFixed(2) + " (" + srcDate + ")");
+          if (resolved && base != null && c3 != null && c5 != null) {
             const m = (val) => (val / base - 1 >= 0 ? "+" : "−") + Math.abs((val / base - 1) * 100).toFixed(2) + "%";
             const tag = useRange
-              ? (data.hit_1_3[sig] === 1 ? " → 1~3天命中(绿)" : data.hit_1_5[sig] === 1 ? " → 4~5天补中(橙)" : " → 1~5天未中(灰)")
-              : (c3 > base ? " → green" : c5 > base ? " → amber" : " → grey");
+              ? (fast ? " → 1~3天命中(绿)" : hit ? " → 4~5天补中(橙)" : " → 1~5天未中(灰)")
+              : (fast ? " → green" : hit ? " → amber" : " → grey");
             ohlcParts.push(
               "d3 " + c3.toFixed(2) + " (" + m(c3) + ")",
               "d5 " + c5.toFixed(2) + " (" + m(c5) + ")" + tag
@@ -1901,16 +1947,15 @@
         }
         const sellSig = sellEntryOf[day];
         if (sellSig !== undefined) {
-          const base = data.base_close[sellSig];
-          const c3 = data.close3 ? data.close3[sellSig] : null;
-          const c5 = data.close5 ? data.close5[sellSig] : null;
+          const out = resolveEntryOutcome(data, sellSig, "SELL", entryMode);
+          const { base, c3, c5, resolved, hit, fast } = out;
           const srcDate = shown.market === "ssec" ? data.us_date[sellSig] : data.time[sellSig];
-          ohlcParts.push("SELL 基准 " + base.toFixed(2) + " (" + srcDate + ")");
-          if (c3 !== null && c3 !== undefined && c5 !== null && c5 !== undefined) {
+          if (base != null) ohlcParts.push("SELL " + out.entryLabel + " " + base.toFixed(2) + " (" + srcDate + ")");
+          if (resolved && base != null && c3 != null && c5 != null) {
             const m = (val) => (val / base - 1 >= 0 ? "+" : "−") + Math.abs((val / base - 1) * 100).toFixed(2) + "%";
             const tag = useRange
-              ? (data.sell_hit_1_3[sellSig] === 1 ? " → 1~3天命中(红)" : data.sell_hit_1_5[sellSig] === 1 ? " → 4~5天补中(紫)" : " → 1~5天未中(灰)")
-              : (c3 < base ? " → red" : c5 < base ? " → violet" : " → grey");
+              ? (fast ? " → 1~3天命中(红)" : hit ? " → 4~5天补中(紫)" : " → 1~5天未中(灰)")
+              : (fast ? " → red" : hit ? " → violet" : " → grey");
             ohlcParts.push(
               "d3 " + c3.toFixed(2) + " (" + m(c3) + ")",
               "d5 " + c5.toFixed(2) + " (" + m(c5) + ")" + tag
@@ -2356,17 +2401,18 @@
         vmain.className = "sig-verdict-main";
         const sigText = document.createElement("span");
         sigText.textContent = isBuy ? "最终信号：▲ 买入 (BUY)" : "最终信号：▼ 卖出 (SELL)";
+        const popOut = resolveEntryOutcome(data, idx, arrow.direction, entryMode);
         const outBadge = document.createElement("span");
-        if (!arrow.resolved) {
+        if (!popOut.resolved) {
           outBadge.textContent = "⏳ 待结算";
         } else if (isRangeStock) {
-          const h35 = isBuy ? (data.hit_3_5 && data.hit_3_5[idx] === 1) : (data.sell_hit_3_5 && data.sell_hit_3_5[idx] === 1);
-          if (arrow.fast) outBadge.textContent = h35 ? "✓ 1~3天 & 3~5天双范围命中" : "✓ 第 1~3 天范围命中";
-          else if (arrow.hit) outBadge.textContent = "✓ 第 4~5 天补中 (1~5天命中)";
+          const h35 = popOut.hit35 === 1;
+          if (popOut.fast) outBadge.textContent = h35 ? "✓ 1~3天 & 3~5天双范围命中" : "✓ 第 1~3 天范围命中";
+          else if (popOut.hit) outBadge.textContent = "✓ 第 4~5 天补中 (1~5天命中)";
           else outBadge.textContent = "✗ 第 1~5 天未命中";
-        } else if (arrow.fast) {
+        } else if (popOut.fast) {
           outBadge.textContent = "✓ 1–3日快速命中";
-        } else if (arrow.hit) {
+        } else if (popOut.hit) {
           outBadge.textContent = "✓ 4–5日命中";
         } else {
           outBadge.textContent = "✗ 5日未命中";
@@ -2375,10 +2421,9 @@
         vmain.appendChild(outBadge);
         vbox.appendChild(vmain);
 
-        const base = data.base_close && data.base_close[idx] != null ? data.base_close[idx] : data.close[idx];
-        const entry = data.entry && data.entry[idx] != null ? data.entry[idx] : null;
-        const c3 = data.close3 ? data.close3[idx] : null;
-        const c5 = data.close5 ? data.close5[idx] : null;
+        const base = popOut.base != null ? popOut.base : data.close[idx];
+        const c3 = popOut.c3;
+        const c5 = popOut.c5;
         const vsub = document.createElement("div");
         vsub.className = "sig-verdict-sub";
         const fmtRel = (v) => {
@@ -2387,12 +2432,7 @@
           return v.toFixed(2) + " (" + (pctMove >= 0 ? "+" : "−") + Math.abs(pctMove).toFixed(2) + "%)";
         };
         const subParts = [];
-        if (base != null && entry != null && Math.abs(Number(base) - Number(entry)) < 1e-6) {
-          subParts.push("入场基准开 " + Number(entry).toFixed(2));
-        } else {
-          if (base != null) subParts.push("基准价 " + Number(base).toFixed(2));
-          if (entry != null) subParts.push("入场开 " + Number(entry).toFixed(2));
-        }
+        if (base != null) subParts.push("入场基准(" + popOut.entryLabel + ") " + Number(base).toFixed(2));
         if (c3 != null) subParts.push("d3 " + fmtRel(c3));
         if (c5 != null) subParts.push("d5 " + fmtRel(c5));
         vsub.textContent = subParts.join(" · ");
@@ -4955,10 +4995,11 @@
           const abody = document.createElement("tbody");
           sigRows.forEach(({ i, isB }) => {
             const dStr = data.time[i];
-            const base = data.base_close ? data.base_close[i] : data.open[i];
-            const h13 = isB ? data.hit_1_3[i] : data.sell_hit_1_3[i];
-            const h35 = isB ? data.hit_3_5[i] : data.sell_hit_3_5[i];
-            const h15 = isB ? data.hit_1_5[i] : data.sell_hit_1_5[i];
+            const out = resolveEntryOutcome(data, i, isB ? "BUY" : "SELL", entryMode);
+            const base = out.base;
+            const h13 = out.hit13;
+            const h35 = out.hit35;
+            const h15 = out.hit15;
             const tr = document.createElement("tr");
             tr.className = "stk-audit-row";
             const cells = [
@@ -6660,6 +6701,7 @@
             b.setAttribute("aria-pressed", String(isActive));
           });
           if (shown.data) {
+            applyMarkers(shown.flags, shown.sellFlags, shown.data, shown.market);
             if (engineMode !== "rules") {
               renderChampionRuleSummary(shown.flags, shown.sellFlags, shown.data, engineMode);
             } else if (typeof window.renderHeroMetricsGrid === "function") {

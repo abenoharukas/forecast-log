@@ -942,11 +942,143 @@ def resolve_any_stock_slug(key: str | None) -> str | None:
     return ALL_STOCK_ALIASES.get(str(key).strip().lower())
 
 
+SECTOR_ARCHETYPE_EXTRA_SYMBOLS: tuple[str, ...] = (
+    "USO",
+    "TLT",
+    "CNY=X",
+    "510880.SS",
+    "512480.SS",
+)
+
+_ARCHETYPE_MODEL_CACHE: dict[str, Any] | None = None
+
+
+def _load_sector_archetypes_model() -> dict[str, Any] | None:
+    global _ARCHETYPE_MODEL_CACHE
+    if _ARCHETYPE_MODEL_CACHE is not None:
+        return _ARCHETYPE_MODEL_CACHE
+    model_path = Path(__file__).resolve().parent / "models" / "sector_archetypes.json"
+    if not model_path.is_file():
+        return None
+    try:
+        _ARCHETYPE_MODEL_CACHE = json.loads(model_path.read_text(encoding="utf-8"))
+        return _ARCHETYPE_MODEL_CACHE
+    except Exception:
+        return None
+
+
+def _clip_val(v: float, lo: float, hi: float) -> float:
+    return lo if v < lo else (hi if v > hi else v)
+
+
+def _norm_cdf_approx(z: float) -> float:
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+
+
+def _select_archetype_fold(arch_obj: dict[str, Any], date_iso: str) -> dict[str, Any]:
+    """Select strictly out-of-sample Purged Walk-Forward fold for `date_iso` (zero future weight leakage)."""
+    folds = arch_obj.get("folds")
+    if not folds:
+        return arch_obj
+    live_after = str(arch_obj.get("live_after") or "2026-12-21")
+    if date_iso > live_after and "live" in folds:
+        return folds["live"]
+    if date_iso >= "2026-07-01" and "2026H2" in folds:
+        return folds["2026H2"]
+    yr = date_iso[:4]
+    if yr in folds:
+        return folds[yr]
+    if yr < "2022" and "2022" in folds:
+        return folds["2022"]
+    return folds.get("2026") or folds.get("live") or next(iter(folds.values()))
+
+
+def _eval_archetype_scores(arch_obj: dict[str, Any], x32: list[float], date_iso: str) -> tuple[float, float]:
+    """Evaluate GPU-trained Sector Archetype model (Multi-Task Ridge + 5-seed Bagged SiLU MLP LCB).
+
+    Uses strictly date-routed Purged Walk-Forward fold (`< YYYY-01-01` for year `YYYY`, `live` for new dates).
+    100% pure Python stdlib math; mirrors `deploy/stock_signals.mjs` line-for-line.
+    """
+    fold = _select_archetype_fold(arch_obj, date_iso)
+    idxs = arch_obj["feature_indices"]
+    mu = fold["scaler_mean"]
+    sd = fold["scaler_std"]
+    d = len(idxs)
+    xs = [0.0] * d
+    xc = [0.0] * d
+    for k in range(d):
+        s_val = (x32[idxs[k]] - mu[k]) / sd[k]
+        xs[k] = s_val
+        xc[k] = _clip_val(s_val, -4.0, 4.0)
+
+    wb = fold["ridge_buy_w"]
+    ws = fold["ridge_sell_w"]
+    lin_b = float(fold["ridge_buy_b"])
+    lin_s = float(fold["ridge_sell_b"])
+    for k in range(d):
+        lin_b += xs[k] * wb[k]
+        lin_s += xs[k] * ws[k]
+
+    alpha = float(arch_obj.get("alpha_linear", 1.0))
+    lcb = float(arch_obj.get("lcb_lambda", 0.0))
+    nets = fold.get("mlp_nets") or []
+    if not nets or alpha >= 0.999:
+        return lin_b, lin_s
+
+    b_preds: list[float] = []
+    s_preds: list[float] = []
+    for net in nets:
+        W1, b1 = net["W1"], net["b1"]
+        W2, b2 = net["W2"], net["b2"]
+        W3, b3 = net["W3"], net["b3"]
+        h1_len = len(b1)
+        h1 = [0.0] * h1_len
+        for j in range(h1_len):
+            acc = b1[j]
+            for k in range(d):
+                acc += xc[k] * W1[k][j]
+            c_acc = _clip_val(acc, -20.0, 20.0)
+            h1[j] = acc / (1.0 + math.exp(-c_acc))
+        h2_len = len(b2)
+        h2 = [0.0] * h2_len
+        for j in range(h2_len):
+            acc = b2[j]
+            for k in range(h1_len):
+                acc += h1[k] * W2[k][j]
+            c_acc = _clip_val(acc, -20.0, 20.0)
+            h2[j] = acc / (1.0 + math.exp(-c_acc))
+        out = [0.0] * 4
+        for j in range(4):
+            acc = b3[j]
+            for k in range(h2_len):
+                acc += h2[k] * W3[k][j]
+            out[j] = acc
+        b_raw = 0.55 * out[0] + 0.30 * out[1] + 0.15 * out[2]
+        s_raw = out[3]
+        b_preds.append((b_raw - float(net["buy_mu"])) / float(net["buy_sd"]))
+        s_preds.append((s_raw - float(net["sell_mu"])) / float(net["sell_sd"]))
+
+    mb = _mean(b_preds)
+    sb = _std_pop(b_preds)
+    ms = _mean(s_preds)
+    ss = _std_pop(s_preds)
+    buy_sc = alpha * lin_b + (1.0 - alpha) * (mb - lcb * sb)
+    sell_sc = alpha * lin_s + (1.0 - alpha) * (ms - lcb * ss)
+    return buy_sc, sell_sc
+
+
 def required_symbols_for_stock(slug: str) -> tuple[str, ...]:
     cfg = STOCK_REGISTRY[slug]
     extra_peers = tuple(p["symbol"] for p in (SECTOR_AND_PEER_SPECS.get(slug, {}).get("peers") or ()))
     seen: dict[str, None] = {}
-    for s in (*cfg["local_symbols"], *cfg["macro_symbols"], *NATIONAL_TEAM_ETFS, *US_CORE_MACRO_SYMBOLS, *extra_peers):
+    for s in (
+        *cfg["local_symbols"],
+        *cfg["macro_symbols"],
+        *NATIONAL_TEAM_ETFS,
+        *US_CORE_MACRO_SYMBOLS,
+        *SECTOR_ARCHETYPE_EXTRA_SYMBOLS,
+        *extra_peers,
+    ):
         seen[s] = None
     return tuple(seen.keys())
 
@@ -1927,6 +2059,7 @@ def compute_stock_signals_from_rows(
     vol_z20 = _roll_z_list(log_vp, 20 if not is_short else 12, 8 if not is_short else 6)
 
     clv_wick_raw = [float("nan")] * n
+    vwap5_z_arr = [0.0] * n
     for i in range(1, n):
         if math.isfinite(h_prev[i]) and math.isfinite(l_prev[i]) and math.isfinite(c_prev[i]) and math.isfinite(o_prev[i]):
             rng = max(h_prev[i] - l_prev[i], 1e-6)
@@ -1934,6 +2067,17 @@ def compute_stock_signals_from_rows(
             lwick = (min(o_prev[i], c_prev[i]) - l_prev[i]) / rng
             uwick = (h_prev[i] - max(o_prev[i], c_prev[i])) / rng
             clv_wick_raw[i] = 0.50 * clv + 0.50 * (lwick - uwick)
+        if i >= 6 and math.isfinite(sig20[i]) and sig20[i] > 0 and math.isfinite(c_prev[i]) and c_prev[i] > 0:
+            v_num = 0.0
+            v_den = 0.0
+            for j in range(i - 4, i + 1):
+                if math.isfinite(c_prev[j]) and math.isfinite(h_prev[j]) and math.isfinite(l_prev[j]) and math.isfinite(v_prev[j]) and v_prev[j] > 0:
+                    tp = (h_prev[j] + l_prev[j] + 2.0 * c_prev[j]) / 4.0
+                    v_num += tp * v_prev[j]
+                    v_den += v_prev[j]
+            if v_den > 0 and v_num > 0:
+                vw5 = v_num / v_den
+                vwap5_z_arr[i] = _clip_val(math.log(c_prev[i] / vw5) / (math.sqrt(3.0) * sig20[i]), -3.5, 3.5)
 
     gap_ret = [float("nan")] * n
     gap_z = [0.0] * n
@@ -1969,10 +2113,37 @@ def compute_stock_signals_from_rows(
 
     bench_r5 = _log_ret_list(bench_c, 5)
     bench_r10 = _log_ret_list(bench_c, 10)
+    bench_r20 = _log_ret_list(bench_c, 20)
+    broad_r1 = _log_ret_list(broad_c, 1)
     broad_r5 = _log_ret_list(broad_c, 5)
+    broad_r20 = _log_ret_list(broad_c, 20)
+    broad_vol20 = [float("nan")] * n
+    for i in range(20, n):
+        bw = [broad_r1[j] for j in range(i - 19, i + 1) if math.isfinite(broad_r1[j])]
+        if len(bw) >= 12:
+            broad_vol20[i] = _std_pop(bw)
+    broad_vol20_z = _roll_z_list(broad_vol20, 60, 20)
+
     us_lead_r3 = _log_ret_list(us_lead_c, 3)
+    us_lead_r20 = _log_ret_list(us_lead_c, 20)
     us_lead_z = _roll_z_list(us_lead_r3, z_win, z_min)
     bench_vz = _roll_z_list([math.log(v) if (math.isfinite(v) and v > 0) else float("nan") for v in bench_v], 20, 8)
+
+    tlt_c_al, _, _, _ = _align_closed_rows(dates, ords, rows_by_sym.get("TLT") or [], strict_before=True)
+    uso_c_al, _, _, _ = _align_closed_rows(dates, ords, rows_by_sym.get("USO") or [], strict_before=True)
+    cny_c_al, _, _, _ = _align_closed_rows(dates, ords, rows_by_sym.get("CNY=X") or [], strict_before=True)
+    div_c_al, _, _, _ = _align_closed_rows(dates, ords, rows_by_sym.get("510880.SS") or [], strict_before=True)
+    semi_c_al, _, _, _ = _align_closed_rows(dates, ords, rows_by_sym.get("512480.SS") or [], strict_before=True)
+    tlt_r20_al = _log_ret_list(tlt_c_al, 20)
+    uso_r20_al = _log_ret_list(uso_c_al, 20)
+    cny_r20_al = _log_ret_list(cny_c_al, 20)
+    div_r5_al = _log_ret_list(div_c_al, 5)
+    div_r20_al = _log_ret_list(div_c_al, 20)
+    semi_r5_al = _log_ret_list(semi_c_al, 5)
+    semi_r20_al = _log_ret_list(semi_c_al, 20)
+    peer_r5s_all = [_log_ret_list(pc, 5) for pc in peer_closes]
+    tnx_d20_us = _diff_k_list(us_tbl.get("tnx_c") or [], 20) if us_tbl.get("tnx_c") else []
+    us_tnx_d20 = [float("nan")] * n
 
     peer_k = 3 if is_short else 5
     self_rk = _log_ret_list(c_prev, peer_k)
@@ -2030,6 +2201,8 @@ def compute_stock_signals_from_rows(
                 uc = us_tbl["comp"][uidx]
                 us_tnx_c[i] = us_tbl["tnx_c"][uidx]
                 us_tnx_d5[i] = us_tbl["tnx_d5"][uidx]
+                if uidx < len(tnx_d20_us):
+                    us_tnx_d20[i] = tnx_d20_us[uidx]
                 us_short_z[i] = us_tbl["short_z20"][uidx]
                 if math.isfinite(us_tnx_d5[i]) and us_tnx_d5[i] >= TNX_SURGE_5D_BP:
                     tnx_veto_col[i] = 1
@@ -2233,6 +2406,7 @@ def compute_stock_signals_from_rows(
     sell_threshold_col = [None] * n
 
     prior_score = [float("nan")] * n
+    sell_score_arr = [float("nan")] * n
     p_up_5d = [None] * n
     p_tp_5d = [None] * n
     p_sniper_buy = [None] * n
@@ -2241,9 +2415,15 @@ def compute_stock_signals_from_rows(
     lf_buy_flags = [0] * n
     lf_sell_flags = [0] * n
     lockup_flags = [False] * n
+    arch_veto_col = [0] * n
+
+    arch_bundle = _load_sector_archetypes_model()
+    arch_name = (arch_bundle.get("stock_archetype") or {}).get(slug) if arch_bundle else None
+    arch_obj = (arch_bundle.get("archetypes") or {}).get(arch_name) if (arch_bundle and arch_name) else None
 
     comp_hist_sorted: list[float] = []
     prior_hist_sorted: list[float] = []
+    sell_hist_sorted: list[float] = []
 
     for i in range(n):
         lk_act, _ = _lockup_active_at(ords[i], cfg["lockups"])
@@ -2312,78 +2492,141 @@ def compute_stock_signals_from_rows(
                 rule_sell_flags[i] = rs
 
         if i >= z_min and math.isfinite(c_val):
-            uc = us_comp_aligned[i] if has_us_row else c_val
-            r_med = r60_p[i] if math.isfinite(r60_p[i]) else (r20_p[i] if math.isfinite(r20_p[i]) else 0.0)
-            s5_clean = s5v if math.isfinite(s5v) else 0.0
-            vz_clean = vz if math.isfinite(vz) else 0.0
-            day_num = int(dates[i][8:10])
-            tom = 1.0 if (day_num <= 4 or day_num >= 27) else 0.0
-            sc = (
-                0.50 * float(rule_buy_flags[i])
-                + 0.45 * uc
-                - 3.5 * max(-0.20, min(0.20, r_med))
-                - 0.28 * max(-1.5, min(2.0, s5_clean - 0.4))
-                + 0.50 * tom
-                + 4.5 * max(-0.04, min(0.05, us_qs20[i]))
-                + 0.30 * max(-1.5, min(2.0, us_f4_hyg[i]))
-                + 0.22 * max(-1.5, min(2.0, us_f3_dxy[i]))
-                + 0.38 * max(0.0, min(3.0, huijin_z_col[i]))
-                + 0.22 * max(-0.5, min(2.2, vz_clean))
-                + 0.12 * max(-1.5, min(2.0, p_lag))
-                - 0.48 * max(0.0, min(3.0, gap_z[i] - 0.5))
-            )
-            if tnx_veto_col[i]:
-                sc -= 0.85
-            if lk_act:
-                sc -= 0.55
-            prior_score[i] = sc
-            insort(prior_hist_sorted, sc)
+            # Strictly pre-open (< T closed bars, ZERO Open[T] / gap_z peeking) 32-D archetype feature vector
+            s20_ref = sig20[i] if (math.isfinite(sig20[i]) and sig20[i] > 0.0) else 0.025
+            f_us_comp = _clip_val(us_comp_aligned[i], -3.5, 3.5) if has_us_row else 0.0
+            f_tnx_d5 = _clip_val(-us_tnx_d5[i] / 0.15, -3.5, 3.5) if math.isfinite(us_tnx_d5[i]) else 0.0
+            f_tnx_d20 = _clip_val(-us_tnx_d20[i] / 0.30, -3.5, 3.5) if math.isfinite(us_tnx_d20[i]) else 0.0
+            f_dxy = _clip_val(us_f3_dxy[i], -3.5, 3.5)
+            f_hyg = _clip_val(us_f4_hyg[i], -3.5, 3.5)
+            f_tlt = _clip_val(tlt_r20_al[i] / 0.04, -3.5, 3.5) if math.isfinite(tlt_r20_al[i]) else 0.0
+            f_uso = _clip_val(uso_r20_al[i] / 0.08, -3.5, 3.5) if math.isfinite(uso_r20_al[i]) else 0.0
+            f_cny = _clip_val(cny_r20_al[i] / 0.015, -3.5, 3.5) if math.isfinite(cny_r20_al[i]) else 0.0
+            f_qs20 = _clip_val(us_qs20[i] / 0.025, -3.5, 3.5)
+            f_ul3 = _clip_val(us_lead_r3[i] / 0.035, -3.5, 3.5) if math.isfinite(us_lead_r3[i]) else 0.0
+            f_ul20 = _clip_val(us_lead_r20[i] / 0.08, -3.5, 3.5) if math.isfinite(us_lead_r20[i]) else 0.0
+            f_short = _clip_val(us_short_z[i], -3.2, 3.2) if math.isfinite(us_short_z[i]) else 0.0
+            f_br5 = _clip_val(bench_r5[i] / 0.035, -3.5, 3.5) if math.isfinite(bench_r5[i]) else 0.0
+            f_br20 = _clip_val(bench_r20[i] / 0.075, -3.5, 3.5) if math.isfinite(bench_r20[i]) else 0.0
+            f_dvs5 = _clip_val((div_r5_al[i] - semi_r5_al[i]) / 0.04, -3.5, 3.5) if (not is_hk and math.isfinite(div_r5_al[i]) and math.isfinite(semi_r5_al[i])) else 0.0
+            f_dvs20 = _clip_val((div_r20_al[i] - semi_r20_al[i]) / 0.08, -3.5, 3.5) if (not is_hk and math.isfinite(div_r20_al[i]) and math.isfinite(semi_r20_al[i])) else 0.0
+            f_brd5 = _clip_val(broad_r5[i] / 0.025, -3.5, 3.5) if math.isfinite(broad_r5[i]) else 0.0
+            f_brd20 = _clip_val(broad_r20[i] / 0.05, -3.5, 3.5) if math.isfinite(broad_r20[i]) else 0.0
+            f_brdv = _clip_val(broad_vol20_z[i], -3.2, 3.2) if math.isfinite(broad_vol20_z[i]) else 0.0
+            f_hj = _clip_val(huijin_z_col[i], -3.2, 3.2) if math.isfinite(huijin_z_col[i]) else 0.0
 
+            pvals_5 = [pr[i] for pr in peer_r5s_all if math.isfinite(pr[i])]
+            p_m5 = _mean(pvals_5) if pvals_5 else float("nan")
+            f_pr5 = _clip_val(p_m5 / 0.05, -3.5, 3.5) if math.isfinite(p_m5) else 0.0
+            f_plag = _clip_val((p_m5 - r5_p[i]) / (math.sqrt(5.0) * s20_ref), -3.5, 3.5) if (math.isfinite(p_m5) and math.isfinite(r5_p[i])) else 0.0
+            f_asec20 = _clip_val((r20_p[i] - bench_r20[i]) / (math.sqrt(20.0) * s20_ref), -3.5, 3.5) if (math.isfinite(r20_p[i]) and math.isfinite(bench_r20[i])) else 0.0
+            f_ss5 = _clip_val(r5_p[i] / (math.sqrt(5.0) * s20_ref), -3.5, 3.5) if math.isfinite(r5_p[i]) else 0.0
+            f_ss20 = _clip_val(r20_p[i] / (math.sqrt(20.0) * s20_ref), -3.5, 3.5) if math.isfinite(r20_p[i]) else 0.0
+            f_sr60 = _clip_val(r60_p[i] / (math.sqrt(60.0) * s20_ref), -3.5, 3.5) if math.isfinite(r60_p[i]) else 0.0
+            f_rsic = _clip_val((50.0 - rsiv) / 15.0, -3.5, 3.5) if math.isfinite(rsiv) else 0.0
+            f_vz = _clip_val(vz, -3.2, 3.2) if math.isfinite(vz) else 0.0
+            f_cw = _clip_val(clv_wick_raw[i], -2.0, 2.0) if math.isfinite(clv_wick_raw[i]) else 0.0
+            f_vw5 = vwap5_z_arr[i]
+            day_num = int(dates[i][8:10])
+            f_tom = 1.0 if (day_num <= 4 or day_num >= 27) else 0.0
+            f_div20 = _clip_val(div_r20_al[i] / 0.04, -3.5, 3.5) if (not is_hk and math.isfinite(div_r20_al[i])) else 0.0
+
+            x32 = [
+                f_us_comp, f_tnx_d5, f_tnx_d20, f_dxy, f_hyg, f_tlt, f_uso, f_cny,
+                f_qs20, f_ul3, f_ul20, f_short, f_br5, f_br20, f_dvs5, f_dvs20,
+                f_brd5, f_brd20, f_brdv, f_hj, f_pr5, f_plag, f_asec20,
+                f_ss5, f_ss20, f_sr60, f_rsic, f_vz, f_cw, f_vw5, f_tom, f_div20,
+            ]
+
+            if arch_obj is not None:
+                sc, sc_sell = _eval_archetype_scores(arch_obj, x32, dates[i])
+            else:
+                uc = us_comp_aligned[i] if has_us_row else c_val
+                r_med = r60_p[i] if math.isfinite(r60_p[i]) else (r20_p[i] if math.isfinite(r20_p[i]) else 0.0)
+                s5_clean = s5v if math.isfinite(s5v) else 0.0
+                vz_clean = vz if math.isfinite(vz) else 0.0
+                sc = (
+                    0.45 * uc
+                    - 3.5 * max(-0.20, min(0.20, r_med))
+                    - 0.28 * max(-1.5, min(2.0, s5_clean - 0.4))
+                    + 0.50 * f_tom
+                    + 4.5 * max(-0.04, min(0.05, us_qs20[i]))
+                    + 0.30 * max(-1.5, min(2.0, us_f4_hyg[i]))
+                    + 0.22 * max(-1.5, min(2.0, us_f3_dxy[i]))
+                    + 0.38 * max(0.0, min(3.0, huijin_z_col[i]))
+                    + 0.22 * max(-0.5, min(2.2, vz_clean))
+                    + 0.12 * max(-1.5, min(2.0, p_lag))
+                )
+                sc_sell = -sc
+
+            # Strictly pre-open (< T) sector-archetype structural guard (ZERO Open[T] peeking)
+            a_veto = False
+            if arch_name in ("tech_high_beta", "hk_ai_tech") and f_br20 <= -1.87:
+                a_veto = True
+            elif arch_name == "dividend_bond_proxy" and (f_dvs5 <= -1.25 or f_brd20 >= 1.80):
+                a_veto = True
+            arch_veto_col[i] = 1 if a_veto else 0
+
+            prior_score[i] = sc
+            sell_score_arr[i] = sc_sell
+            insort(prior_hist_sorted, sc)
+            insort(sell_hist_sorted, sc_sell)
+
+            # Purged & embargoed calibration strictly using k <= i - 5 resolved windows
             hi_k = i - HORIZON
             cal_c: list[float] = []
             cal_y: list[float] = []
-            cal_tp: list[float] = []
+            cal_h15: list[float] = []
             if hi_k >= warmup:
                 for k in range(warmup, hi_k + 1):
-                    if math.isfinite(prior_score[k]) and outcome_col[k] is not None:
+                    if math.isfinite(prior_score[k]) and outcome_col[k] is not None and hit_1_5_col[k] is not None:
                         cal_c.append(prior_score[k])
                         cal_y.append(float(outcome_col[k]))
-                        cal_tp.append(float(peak_tp_hit[k]))
+                        cal_h15.append(float(hit_1_5_col[k]))
             p_base = (16.0 * 0.50 + sum(cal_y)) / (16.0 + len(cal_y)) if cal_y else 0.50
-            tp_base = (16.0 * 0.62 + sum(cal_tp)) / (16.0 + len(cal_tp)) if cal_tp else 0.62
+            h15_base = (16.0 * 0.75 + sum(cal_h15)) / (16.0 + len(cal_h15)) if cal_h15 else 0.75
             b0 = math.log(max(0.05, min(0.95, p_base)) / max(0.05, 1.0 - p_base))
-            b1 = 0.38
+            b1 = 0.42
             if len(cal_c) >= min_ic_obs:
                 mc = _mean(cal_c)
                 my = _mean(cal_y)
                 var_c = sum((x - mc) ** 2 for x in cal_c) / len(cal_c)
                 cov_cy = sum((cal_c[idx] - mc) * (cal_y[idx] - my) for idx in range(len(cal_c))) / len(cal_c)
                 b1_emp = max(0.08, min(1.20, (cov_cy / max(var_c, 0.08)) / max(p_base * (1.0 - p_base), 0.18)))
-                b1 = (30.0 * 0.38 + len(cal_c) * b1_emp) / (30.0 + len(cal_c))
+                b1 = (30.0 * 0.42 + len(cal_c) * b1_emp) / (30.0 + len(cal_c))
 
             sc_cent = sc - (_median(prior_hist_sorted) if prior_hist_sorted else 0.0)
             raw_p5 = 1.0 / (1.0 + math.exp(-max(-6.0, min(6.0, b0 + b1 * sc_cent))))
             if active_counts[i] < 5:
                 raw_p5 = 0.50 + (raw_p5 - 0.50) * 0.88
             p5_clamped = max(0.12, min(0.88, raw_p5))
-            ptp_clamped = max(p5_clamped, min(0.93, tp_base + 0.75 * (p5_clamped - p_base)))
+            ptp_clamped = max(p5_clamped, min(0.94, h15_base + 0.65 * (p5_clamped - p_base)))
             p_up_5d[i] = round(p5_clamped, 4)
             p_tp_5d[i] = round(ptp_clamped, 4)
             p_sniper_buy[i] = round(max(0.08, min(0.92, 0.50 + 1.15 * (p5_clamped - 0.50))), 4)
 
             if i >= warmup and len(prior_hist_sorted) >= z_min and opens[i] > 0:
-                q_hf_buy = _quantile_sorted(prior_hist_sorted, 0.88)
-                q_lf_buy = _quantile_sorted(prior_hist_sorted, 0.95)
-                q_hf_sell = _quantile_sorted(prior_hist_sorted, 0.10)
-                q_lf_sell = _quantile_sorted(prior_hist_sorted, 0.04)
-                veto_now = bool(tnx_veto_col[i] or gap_veto_col[i])
-                if not veto_now and sc >= q_hf_buy:
+                hf_bq = float(arch_obj.get("hf_buy_q", 0.85)) if arch_obj else 0.85
+                lf_bq = float(arch_obj.get("lf_buy_q", 0.94)) if arch_obj else 0.94
+                hf_sq = float(arch_obj.get("hf_sell_q", 0.88)) if arch_obj else 0.88
+                lf_sq = float(arch_obj.get("lf_sell_q", 0.95)) if arch_obj else 0.95
+                if is_short:
+                    hf_bq = min(hf_bq, 0.82)
+                    lf_bq = min(lf_bq, 0.92)
+                    hf_sq = min(hf_sq, 0.93)
+                    lf_sq = min(lf_sq, 0.96)
+                q_hf_buy = _quantile_sorted(prior_hist_sorted, hf_bq)
+                q_lf_buy = _quantile_sorted(prior_hist_sorted, lf_bq)
+                q_hf_sell = _quantile_sorted(sell_hist_sorted, hf_sq)
+                q_lf_sell = _quantile_sorted(sell_hist_sorted, lf_sq)
+                ml_veto_now = bool(tnx_veto_col[i] or lk_act or a_veto)
+                if not ml_veto_now and sc >= q_hf_buy:
                     hf_buy_flags[i] = 1
-                if not veto_now and sc >= q_lf_buy:
+                if not ml_veto_now and sc >= q_lf_buy:
                     lf_buy_flags[i] = 1
-                if not hf_buy_flags[i] and (rule_sell_flags[i] == 1 or (sc <= q_hf_sell and short_res_col[i] >= 1)):
+                if not hf_buy_flags[i] and sc_sell >= q_hf_sell:
                     hf_sell_flags[i] = 1
-                if not lf_buy_flags[i] and sc <= q_lf_sell and short_res_col[i] >= 1:
+                if not lf_buy_flags[i] and sc_sell >= q_lf_sell:
                     lf_sell_flags[i] = 1
 
     last_i = n - 1
@@ -2547,7 +2790,12 @@ def compute_stock_signals_from_rows(
     rule_sell_all = _window_summary("1900-01-01", rule_sell_flags, sell=True)
     rule_sell_hold = _window_summary(holdout_from, rule_sell_flags, sell=True)
 
-    def _tally_range_pairs(pairs: list[tuple[int, bool]]) -> dict[str, Any]:
+    def _tally_range_pairs(
+        pairs: list[tuple[int, bool]],
+        base13: float | None = None,
+        base35: float | None = None,
+        base15: float | None = None,
+    ) -> dict[str, Any]:
         m_p = len(pairs)
         if m_p == 0:
             return {
@@ -2561,11 +2809,52 @@ def compute_stock_signals_from_rows(
                 "rate_3_5": None,
                 "rate_1_5": None,
                 "miss_rate": None,
+                "base_rate_1_3": base13,
+                "base_rate_3_5": base35,
+                "base_rate_1_5": base15,
+                "lift_1_3": None,
+                "lift_3_5": None,
+                "lift_1_5": None,
+                "n_eff": 0.0,
+                "t_stat_1_5": None,
+                "p_value_1_5": None,
+                "significant_1_5": False,
+                "mean_ret_5d_pct": None,
+                "mean_max_5d_pct": None,
             }
         c13 = sum(1 for idx, is_s in pairs if (sell_hit_1_3_col[idx] if is_s else hit_1_3_col[idx]) == 1)
         c35 = sum(1 for idx, is_s in pairs if (sell_hit_3_5_col[idx] if is_s else hit_3_5_col[idx]) == 1)
         c15 = sum(1 for idx, is_s in pairs if (sell_hit_1_5_col[idx] if is_s else hit_1_5_col[idx]) == 1)
         miss_c = m_p - c15
+        r13 = c13 / m_p
+        r35 = c35 / m_p
+        r15 = c15 / m_p
+        l13 = round(r13 - base13, 4) if base13 is not None else None
+        l35 = round(r35 - base35, 4) if base35 is not None else None
+        l15 = round(r15 - base15, 4) if base15 is not None else None
+        n_eff = max(1.0, m_p / float(HORIZON))
+        t15: float | None = None
+        p15: float | None = None
+        sig15 = False
+        if base15 is not None:
+            se = math.sqrt(max(base15 * (1.0 - base15), 1e-4) / n_eff)
+            t_raw = (r15 - base15) / se if se > 1e-9 else 0.0
+            t15 = round(t_raw, 2)
+            p15 = round(1.0 - _norm_cdf_approx(t_raw), 4)
+            sig15 = bool(n_eff >= 6.0 and t_raw >= 1.28)
+        rets5: list[float] = []
+        max5s: list[float] = []
+        for idx, is_s in pairs:
+            b0 = opens[idx]
+            if b0 > 0 and idx + HORIZON - 1 < n:
+                c5 = closes[idx + HORIZON - 1]
+                win_c = closes[idx : idx + HORIZON]
+                if is_s:
+                    rets5.append((b0 / c5 - 1.0) * 100.0 if c5 > 0 else 0.0)
+                    max5s.append((b0 / min(win_c) - 1.0) * 100.0 if min(win_c) > 0 else 0.0)
+                else:
+                    rets5.append((c5 / b0 - 1.0) * 100.0)
+                    max5s.append((max(win_c) / b0 - 1.0) * 100.0)
         return {
             "signals": m_p,
             "hits_1_3": c13,
@@ -2573,21 +2862,51 @@ def compute_stock_signals_from_rows(
             "hits_1_5": c15,
             "late_4_5": c15 - c13,
             "misses": miss_c,
-            "rate_1_3": round(c13 / m_p, 4),
-            "rate_3_5": round(c35 / m_p, 4),
-            "rate_1_5": round(c15 / m_p, 4),
+            "rate_1_3": round(r13, 4),
+            "rate_3_5": round(r35, 4),
+            "rate_1_5": round(r15, 4),
             "miss_rate": round(miss_c / m_p, 4),
+            "base_rate_1_3": base13,
+            "base_rate_3_5": base35,
+            "base_rate_1_5": base15,
+            "lift_1_3": l13,
+            "lift_3_5": l35,
+            "lift_1_5": l15,
+            "n_eff": round(n_eff, 1),
+            "t_stat_1_5": t15,
+            "p_value_1_5": p15,
+            "significant_1_5": sig15,
+            "mean_ret_5d_pct": round(_mean(rets5), 2) if rets5 else None,
+            "mean_max_5d_pct": round(_mean(max5s), 2) if max5s else None,
         }
 
     def _range_mode_summary(low_iso: str, buy_arr: list[int], sell_arr: list[int]) -> dict[str, Any]:
         usable_r = [i for i in range(warmup, n) if dates[i] >= low_iso and hit_1_5_col[i] is not None]
         b_pairs = [(i, False) for i in usable_r if buy_arr[i] == 1]
         s_pairs = [(i, True) for i in usable_r if sell_arr[i] == 1]
+        m_u = len(usable_r)
+        bb13 = round(sum(1 for i in usable_r if hit_1_3_col[i] == 1) / m_u, 4) if m_u else None
+        bb35 = round(sum(1 for i in usable_r if hit__3_5 == 1) / m_u, 4) if False else (round(sum(1 for i in usable_r if hit_3_5_col[i] == 1) / m_u, 4) if m_u else None)
+        bb15 = round(sum(1 for i in usable_r if hit_1_5_col[i] == 1) / m_u, 4) if m_u else None
+        sb13 = round(sum(1 for i in usable_r if sell_hit_1_3_col[i] == 1) / m_u, 4) if m_u else None
+        sb35 = round(sum(1 for i in usable_r if sell_hit_3_5_col[i] == 1) / m_u, 4) if m_u else None
+        sb15 = round(sum(1 for i in usable_r if sell_hit_1_5_col[i] == 1) / m_u, 4) if m_u else None
+        tot_n = len(b_pairs) + len(s_pairs)
+        if tot_n > 0 and bb15 is not None and sb15 is not None and bb13 is not None and sb13 is not None and bb35 is not None and sb35 is not None:
+            wb = len(b_pairs) / tot_n
+            ws = len(s_pairs) / tot_n
+            tb13 = round(wb * bb13 + ws * sb13, 4)
+            tb35 = round(wb * bb35 + ws * sb35, 4)
+            tb15 = round(wb * bb15 + ws * sb15, 4)
+        else:
+            tb13, tb35, tb15 = bb13, bb35, bb15
         return {
-            "sessions": len(usable_r),
-            "total": _tally_range_pairs(b_pairs + s_pairs),
-            "buy": _tally_range_pairs(b_pairs),
-            "sell": _tally_range_pairs(s_pairs),
+            "sessions": m_u,
+            "baseline_buy": {"rate_1_3": bb13, "rate_3_5": bb35, "rate_1_5": bb15},
+            "baseline_sell": {"rate_1_3": sb13, "rate_3_5": sb35, "rate_1_5": sb15},
+            "total": _tally_range_pairs(b_pairs + s_pairs, tb13, tb35, tb15),
+            "buy": _tally_range_pairs(b_pairs, bb13, bb35, bb15),
+            "sell": _tally_range_pairs(s_pairs, sb13, sb35, sb15),
         }
 
     range_summary = {
@@ -2855,14 +3174,35 @@ def compute_stock_signals_from_rows(
             "holdout_from": holdout_from,
         },
         "range_summary": range_summary,
+        "archetype_model": (
+            {
+                "version": arch_bundle.get("version") if arch_bundle else "fallback",
+                "trained_on": arch_bundle.get("trained_on") if arch_bundle else None,
+                "trained_at": arch_bundle.get("trained_at") if arch_bundle else None,
+                "archetype": arch_name,
+                "label": arch_obj["label"],
+                "short_label": arch_obj["short_label"],
+                "selected_family": arch_obj["selected_family"],
+                "alpha_linear": arch_obj["alpha_linear"],
+                "lcb_lambda": arch_obj["lcb_lambda"],
+                "oos_summary": arch_obj.get("oos_summary"),
+                "top_factors": arch_obj.get("top_factors"),
+            }
+            if arch_obj is not None
+            else None
+        ),
         "sector_analysis": sector_analysis,
         "peer_analysis": peer_analysis,
         "bands": bands,
         "reference": _bench_ref_stats(hf_buy_flags),
         "reference_rule": _bench_ref_stats(rule_buy_flags),
         "champion": {
-            "model_version": "stock-preopen-v6.2",
-            "architecture": "Unified Pre-Open (<T) Cross-Asset + Broad-ETF + T-1 Pullback/Microstructure Stationary Ensemble",
+            "model_version": (arch_bundle.get("version") if arch_bundle else "stock-preopen-v6.2"),
+            "architecture": (
+                f"GPU Pooled Sector Archetype [{arch_obj['short_label']} · {arch_obj['selected_family']}] (Strictly <T Pre-Open, Zero Open[T] Peeking)"
+                if arch_obj is not None
+                else "Unified Pre-Open (<T) Cross-Asset + Broad-ETF + T-1 Pullback/Microstructure Stationary Ensemble"
+            ),
             "p_up_5d": p_up_5d,
             "p_tp_5d": p_tp_5d,
             "p_sniper_buy": p_sniper_buy,

@@ -418,13 +418,31 @@ def us_close_dates(root: Path) -> list[str]:
 
 def _settlement_arrays(
     opens: np.ndarray, closes: np.ndarray, dates: list[str]
-) -> tuple[np.ndarray, list[str | None], np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[
+    np.ndarray,
+    list[str | None],
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    list[int | None],
+    list[int | None],
+    list[int | None],
+    list[int | None],
+    list[int | None],
+    list[int | None],
+]:
     n = len(dates)
     peak = np.full(n, np.nan)
     peak_at: list[str | None] = [None] * n
     close3 = np.full(n, np.nan)
     close5 = np.full(n, np.nan)
     base_close = np.full(n, np.nan)
+    hit_1_3: list[int | None] = [None] * n
+    hit_3_5: list[int | None] = [None] * n
+    hit_1_5: list[int | None] = [None] * n
+    sell_hit_1_3: list[int | None] = [None] * n
+    sell_hit_3_5: list[int | None] = [None] * n
+    sell_hit_1_5: list[int | None] = [None] * n
     for i in range(n - HORIZON + 1):
         window = closes[i : i + HORIZON]
         if np.isfinite(opens[i]) and opens[i] > 0 and np.all(np.isfinite(window)):
@@ -434,7 +452,26 @@ def _settlement_arrays(
             base_close[i] = opens[i]
             close3[i] = closes[i + 2]
             close5[i] = closes[i + HORIZON - 1]
-    return peak, peak_at, close3, close5, base_close
+            b0 = float(opens[i])
+            hit_1_3[i] = int(float(np.max(window[:3])) > b0)
+            hit_3_5[i] = int(float(np.max(window[2:])) > b0)
+            hit_1_5[i] = int(float(np.max(window)) > b0)
+            sell_hit_1_3[i] = int(float(np.min(window[:3])) < b0)
+            sell_hit_3_5[i] = int(float(np.min(window[2:])) < b0)
+            sell_hit_1_5[i] = int(float(np.min(window)) < b0)
+    return (
+        peak,
+        peak_at,
+        close3,
+        close5,
+        base_close,
+        hit_1_3,
+        hit_3_5,
+        hit_1_5,
+        sell_hit_1_3,
+        sell_hit_3_5,
+        sell_hit_1_5,
+    )
 
 
 def _component_row(
@@ -471,7 +508,19 @@ def _build_session_state(root: Path) -> dict[str, Any]:
     series = load_series(root, TARGET)
     dates, opens, highs, lows, closes, volumes = _sessions(series)
     n = len(dates)
-    peak, peak_at, close3, close5, base_close = _settlement_arrays(opens, closes, dates)
+    (
+        peak,
+        peak_at,
+        close3,
+        close5,
+        base_close,
+        hit_1_3,
+        hit_3_5,
+        hit_1_5,
+        sell_hit_1_3,
+        sell_hit_3_5,
+        sell_hit_1_5,
+    ) = _settlement_arrays(opens, closes, dates)
 
     first_us_close = close_days[0] if close_days else signal_doc["time"][0]
     first = int(np.searchsorted(np.array(dates), first_us_close, side="right"))
@@ -554,6 +603,12 @@ def _build_session_state(root: Path) -> dict[str, Any]:
         "close3": close3,
         "close5": close5,
         "base_close": base_close,
+        "hit_1_3": hit_1_3,
+        "hit_3_5": hit_3_5,
+        "hit_1_5": hit_1_5,
+        "sell_hit_1_3": sell_hit_1_3,
+        "sell_hit_3_5": sell_hit_3_5,
+        "sell_hit_1_5": sell_hit_1_5,
         "first": first,
         "kept": kept,
         "comp_rows": comp_rows,
@@ -830,6 +885,12 @@ def document(root: Path) -> dict:
         "close3": [round(float(close3[i]), 2) if np.isfinite(close3[i]) else None for i in kept],
         "close5": [round(float(close5[i]), 2) if np.isfinite(close5[i]) else None for i in kept],
         "hit3": [int(close3[i] > base_close[i]) if np.isfinite(close3[i]) and np.isfinite(base_close[i]) else None for i in kept],
+        "hit_1_3": [st["hit_1_3"][i] for i in kept],
+        "hit_3_5": [st["hit_3_5"][i] for i in kept],
+        "hit_1_5": [st["hit_1_5"][i] for i in kept],
+        "sell_hit_1_3": [st["sell_hit_1_3"][i] for i in kept],
+        "sell_hit_3_5": [st["sell_hit_3_5"][i] for i in kept],
+        "sell_hit_1_5": [st["sell_hit_1_5"][i] for i in kept],
         "flag": buy_flags,
         "sell_flag": sell_flags,
         "us_date": us_date_col,

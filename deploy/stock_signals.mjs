@@ -5,6 +5,8 @@
  * 1:1 deterministic port of `src/forecast_log/stock_signals.py`.
  */
 
+import { SECTOR_ARCHETYPES_MODEL } from "./sector_archetypes_weights.mjs";
+
 export const HORIZON = 5;
 export const HOLDOUT_DEFAULT = "2020-01-01";
 export const MAX_STALENESS_DAYS = 14;
@@ -916,6 +918,111 @@ export function resolveAnyStockSlug(key) {
   return ALL_STOCK_ALIASES[String(key).trim().toLowerCase()] || null;
 }
 
+const SECTOR_ARCHETYPE_EXTRA_SYMBOLS = [
+  "USO",
+  "TLT",
+  "CNY=X",
+  "510880.SS",
+  "512480.SS",
+];
+
+function clipVal(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function erfApprox(x) {
+  const sign = x < 0 ? -1 : 1;
+  const ax = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * ax);
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) * Math.exp(-ax * ax);
+  return sign * y;
+}
+
+function normCdfApprox(z) {
+  return 0.5 * (1 + erfApprox(z / Math.SQRT2));
+}
+
+function selectArchetypeFold(archObj, dateIso) {
+  const folds = archObj.folds;
+  if (!folds) return archObj;
+  const liveAfter = String(archObj.live_after || "2026-12-21");
+  if (dateIso > liveAfter && folds.live) return folds.live;
+  if (dateIso >= "2026-07-01" && folds["2026H2"]) return folds["2026H2"];
+  const yr = String(dateIso).slice(0, 4);
+  if (folds[yr]) return folds[yr];
+  if (yr < "2022" && folds["2022"]) return folds["2022"];
+  return folds["2026"] || folds.live || Object.values(folds)[0];
+}
+
+function evalArchetypeScores(archObj, x32, dateIso) {
+  const fold = selectArchetypeFold(archObj, dateIso);
+  const idxs = archObj.feature_indices;
+  const mu = fold.scaler_mean;
+  const sd = fold.scaler_std;
+  const d = idxs.length;
+  const xs = new Array(d);
+  const xc = new Array(d);
+  for (let k = 0; k < d; k += 1) {
+    const sVal = (x32[idxs[k]] - mu[k]) / sd[k];
+    xs[k] = sVal;
+    xc[k] = clipVal(sVal, -4, 4);
+  }
+
+  const wb = fold.ridge_buy_w;
+  const ws = fold.ridge_sell_w;
+  let linB = Number(fold.ridge_buy_b);
+  let linS = Number(fold.ridge_sell_b);
+  for (let k = 0; k < d; k += 1) {
+    linB += xs[k] * wb[k];
+    linS += xs[k] * ws[k];
+  }
+
+  const alpha = Number(archObj.alpha_linear ?? 1.0);
+  const lcb = Number(archObj.lcb_lambda ?? 0.0);
+  const nets = fold.mlp_nets || [];
+  if (!nets.length || alpha >= 0.999) return [linB, linS];
+
+  const bPreds = [];
+  const sPreds = [];
+  for (const net of nets) {
+    const { W1, b1, W2, b2, W3, b3 } = net;
+    const h1Len = b1.length;
+    const h1 = new Array(h1Len);
+    for (let j = 0; j < h1Len; j += 1) {
+      let acc = b1[j];
+      for (let k = 0; k < d; k += 1) acc += xc[k] * W1[k][j];
+      const cAcc = clipVal(acc, -20, 20);
+      h1[j] = acc / (1 + Math.exp(-cAcc));
+    }
+    const h2Len = b2.length;
+    const h2 = new Array(h2Len);
+    for (let j = 0; j < h2Len; j += 1) {
+      let acc = b2[j];
+      for (let k = 0; k < h1Len; k += 1) acc += h1[k] * W2[k][j];
+      const cAcc = clipVal(acc, -20, 20);
+      h2[j] = acc / (1 + Math.exp(-cAcc));
+    }
+    const out = [0, 0, 0, 0];
+    for (let j = 0; j < 4; j += 1) {
+      let acc = b3[j];
+      for (let k = 0; k < h2Len; k += 1) acc += h2[k] * W3[k][j];
+      out[j] = acc;
+    }
+    const bRaw = 0.55 * out[0] + 0.3 * out[1] + 0.15 * out[2];
+    const sRaw = out[3];
+    bPreds.push((bRaw - Number(net.buy_mu)) / Number(net.buy_sd));
+    sPreds.push((sRaw - Number(net.sell_mu)) / Number(net.sell_sd));
+  }
+
+  const mb = meanArr(bPreds);
+  const sb = stdPop(bPreds);
+  const ms = meanArr(sPreds);
+  const ss = stdPop(sPreds);
+  const buySc = alpha * linB + (1 - alpha) * (mb - lcb * sb);
+  const sellSc = alpha * linS + (1 - alpha) * (ms - lcb * ss);
+  return [buySc, sellSc];
+}
+
 export function requiredSymbolsForStock(slug) {
   const cfg = STOCK_REGISTRY[slug];
   const extraPeers = (SECTOR_AND_PEER_SPECS[slug]?.peers || []).map((p) => p.symbol);
@@ -924,6 +1031,7 @@ export function requiredSymbolsForStock(slug) {
     ...cfg.macro_symbols,
     ...NATIONAL_TEAM_ETFS,
     ...US_CORE_MACRO_SYMBOLS,
+    ...SECTOR_ARCHETYPE_EXTRA_SYMBOLS,
     ...extraPeers,
   ]);
   return [...seen];
@@ -2002,6 +2110,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
   const volZ20 = rollZList(logVp, !isShort ? 20 : 12, !isShort ? 8 : 6);
 
   const clvWickRaw = new Array(n).fill(NaN);
+  const vwap5ZArr = new Array(n).fill(0);
   for (let i = 1; i < n; i += 1) {
     if (Number.isFinite(hPrev[i]) && Number.isFinite(lPrev[i]) && Number.isFinite(cPrev[i]) && Number.isFinite(oPrev[i])) {
       const rng = Math.max(hPrev[i] - lPrev[i], 1e-6);
@@ -2009,6 +2118,21 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       const lwick = (Math.min(oPrev[i], cPrev[i]) - lPrev[i]) / rng;
       const uwick = (hPrev[i] - Math.max(oPrev[i], cPrev[i])) / rng;
       clvWickRaw[i] = 0.5 * clv + 0.5 * (lwick - uwick);
+    }
+    if (i >= 6 && Number.isFinite(sig20[i]) && sig20[i] > 0 && Number.isFinite(cPrev[i]) && cPrev[i] > 0) {
+      let vNum = 0;
+      let vDen = 0;
+      for (let j = i - 4; j <= i; j += 1) {
+        if (Number.isFinite(cPrev[j]) && Number.isFinite(hPrev[j]) && Number.isFinite(lPrev[j]) && Number.isFinite(vPrev[j]) && vPrev[j] > 0) {
+          const tp = (hPrev[j] + lPrev[j] + 2 * cPrev[j]) / 4;
+          vNum += tp * vPrev[j];
+          vDen += vPrev[j];
+        }
+      }
+      if (vDen > 0 && vNum > 0) {
+        const vw5 = vNum / vDen;
+        vwap5ZArr[i] = clipVal(Math.log(cPrev[i] / vw5) / (Math.sqrt(3) * sig20[i]), -3.5, 3.5);
+      }
     }
   }
 
@@ -2050,10 +2174,38 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
 
   const benchR5 = logRetList(benchC, 5);
   const benchR10 = logRetList(benchC, 10);
+  const benchR20 = logRetList(benchC, 20);
+  const broadR1 = logRetList(broadC, 1);
   const broadR5 = logRetList(broadC, 5);
+  const broadR20 = logRetList(broadC, 20);
+  const broadVol20 = new Array(n).fill(NaN);
+  for (let i = 20; i < n; i += 1) {
+    const bw = [];
+    for (let j = i - 19; j <= i; j += 1) if (Number.isFinite(broadR1[j])) bw.push(broadR1[j]);
+    if (bw.length >= 12) broadVol20[i] = stdPop(bw);
+  }
+  const broadVol20Z = rollZList(broadVol20, 60, 20);
+
   const usLeadR3 = logRetList(usLeadC, 3);
+  const usLeadR20 = logRetList(usLeadC, 20);
   const usLeadZ = rollZList(usLeadR3, zWin, zMin);
   const benchVz = rollZList(benchV.map((v) => (Number.isFinite(v) && v > 0 ? Math.log(v) : NaN)), 20, 8);
+
+  const [tltCAl] = alignClosedRows(dates, ords, rowsBySym["TLT"] || [], true);
+  const [usoCAl] = alignClosedRows(dates, ords, rowsBySym["USO"] || [], true);
+  const [cnyCAl] = alignClosedRows(dates, ords, rowsBySym["CNY=X"] || [], true);
+  const [divCAl] = alignClosedRows(dates, ords, rowsBySym["510880.SS"] || [], true);
+  const [semiCAl] = alignClosedRows(dates, ords, rowsBySym["512480.SS"] || [], true);
+  const tltR20Al = logRetList(tltCAl, 20);
+  const usoR20Al = logRetList(usoCAl, 20);
+  const cnyR20Al = logRetList(cnyCAl, 20);
+  const divR5Al = logRetList(divCAl, 5);
+  const divR20Al = logRetList(divCAl, 20);
+  const semiR5Al = logRetList(semiCAl, 5);
+  const semiR20Al = logRetList(semiCAl, 20);
+  const peerR5sAll = peerCloses.map((pc) => logRetList(pc, 5));
+  const tnxD20Us = usTbl.tnx_c && usTbl.tnx_c.length ? diffKList(usTbl.tnx_c, 20) : [];
+  const usTnxD20 = new Array(n).fill(NaN);
 
   const peerK = isShort ? 3 : 5;
   const selfRk = logRetList(cPrev, peerK);
@@ -2115,6 +2267,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
         const uc = usTbl.comp[uidx];
         usTnxC[i] = usTbl.tnx_c[uidx];
         usTnxD5[i] = usTbl.tnx_d5[uidx];
+        if (uidx < tnxD20Us.length) usTnxD20[i] = tnxD20Us[uidx];
         usShortZ[i] = usTbl.short_z20[uidx];
         if (Number.isFinite(usTnxD5[i]) && usTnxD5[i] >= TNX_SURGE_5D_BP) tnxVetoCol[i] = 1;
         if (Number.isFinite(uc)) {
@@ -2339,6 +2492,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
   const sellThresholdCol = new Array(n).fill(null);
 
   const priorScore = new Array(n).fill(NaN);
+  const sellScoreArr = new Array(n).fill(NaN);
   const pUp5d = new Array(n).fill(null);
   const pTp5d = new Array(n).fill(null);
   const pSniperBuy = new Array(n).fill(null);
@@ -2347,9 +2501,15 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
   const lfBuyFlags = new Array(n).fill(0);
   const lfSellFlags = new Array(n).fill(0);
   const lockupFlags = new Array(n).fill(false);
+  const archVetoCol = new Array(n).fill(0);
+
+  const archBundle = SECTOR_ARCHETYPES_MODEL || null;
+  const archName = archBundle && archBundle.stock_archetype ? archBundle.stock_archetype[slug] : null;
+  const archObj = archBundle && archName && archBundle.archetypes ? archBundle.archetypes[archName] : null;
 
   const compHistSorted = [];
   const priorHistSorted = [];
+  const sellHistSorted = [];
 
   for (let i = 0; i < n; i += 1) {
     const [lkAct] = lockupActiveAt(ords[i], cfg.lockups);
@@ -2420,49 +2580,105 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
     }
 
     if (i >= zMin && Number.isFinite(cVal)) {
-      const uc = hasUsRow ? usCompAligned[i] : cVal;
-      const rMed = Number.isFinite(r60P[i]) ? r60P[i] : Number.isFinite(r20P[i]) ? r20P[i] : 0;
-      const s5Clean = Number.isFinite(s5v) ? s5v : 0;
-      const vzClean = Number.isFinite(vz) ? vz : 0;
+      // Strictly pre-open (< T closed bars, ZERO Open[T] / gap_z peeking) 32-D archetype feature vector
+      const s20Ref = Number.isFinite(sig20[i]) && sig20[i] > 0 ? sig20[i] : 0.025;
+      const fUsComp = hasUsRow ? clipVal(usCompAligned[i], -3.5, 3.5) : 0;
+      const fTnxD5 = Number.isFinite(usTnxD5[i]) ? clipVal(-usTnxD5[i] / 0.15, -3.5, 3.5) : 0;
+      const fTnxD20 = Number.isFinite(usTnxD20[i]) ? clipVal(-usTnxD20[i] / 0.3, -3.5, 3.5) : 0;
+      const fDxy = clipVal(usF3Dxy[i], -3.5, 3.5);
+      const fHyg = clipVal(usF4Hyg[i], -3.5, 3.5);
+      const fTlt = Number.isFinite(tltR20Al[i]) ? clipVal(tltR20Al[i] / 0.04, -3.5, 3.5) : 0;
+      const fUso = Number.isFinite(usoR20Al[i]) ? clipVal(usoR20Al[i] / 0.08, -3.5, 3.5) : 0;
+      const fCny = Number.isFinite(cnyR20Al[i]) ? clipVal(cnyR20Al[i] / 0.015, -3.5, 3.5) : 0;
+      const fQs20 = clipVal(usQs20[i] / 0.025, -3.5, 3.5);
+      const fUl3 = Number.isFinite(usLeadR3[i]) ? clipVal(usLeadR3[i] / 0.035, -3.5, 3.5) : 0;
+      const fUl20 = Number.isFinite(usLeadR20[i]) ? clipVal(usLeadR20[i] / 0.08, -3.5, 3.5) : 0;
+      const fShort = Number.isFinite(usShortZ[i]) ? clipVal(usShortZ[i], -3.2, 3.2) : 0;
+      const fBr5 = Number.isFinite(benchR5[i]) ? clipVal(benchR5[i] / 0.035, -3.5, 3.5) : 0;
+      const fBr20 = Number.isFinite(benchR20[i]) ? clipVal(benchR20[i] / 0.075, -3.5, 3.5) : 0;
+      const fDvs5 = !isHk && Number.isFinite(divR5Al[i]) && Number.isFinite(semiR5Al[i]) ? clipVal((divR5Al[i] - semiR5Al[i]) / 0.04, -3.5, 3.5) : 0;
+      const fDvs20 = !isHk && Number.isFinite(divR20Al[i]) && Number.isFinite(semiR20Al[i]) ? clipVal((divR20Al[i] - semiR20Al[i]) / 0.08, -3.5, 3.5) : 0;
+      const fBrd5 = Number.isFinite(broadR5[i]) ? clipVal(broadR5[i] / 0.025, -3.5, 3.5) : 0;
+      const fBrd20 = Number.isFinite(broadR20[i]) ? clipVal(broadR20[i] / 0.05, -3.5, 3.5) : 0;
+      const fBrdv = Number.isFinite(broadVol20Z[i]) ? clipVal(broadVol20Z[i], -3.2, 3.2) : 0;
+      const fHj = Number.isFinite(huijinZCol[i]) ? clipVal(huijinZCol[i], -3.2, 3.2) : 0;
+
+      const pvals5 = [];
+      for (const pr of peerR5sAll) if (Number.isFinite(pr[i])) pvals5.push(pr[i]);
+      const pM5 = pvals5.length ? meanArr(pvals5) : NaN;
+      const fPr5 = Number.isFinite(pM5) ? clipVal(pM5 / 0.05, -3.5, 3.5) : 0;
+      const fPlag = Number.isFinite(pM5) && Number.isFinite(r5P[i]) ? clipVal((pM5 - r5P[i]) / (Math.sqrt(5) * s20Ref), -3.5, 3.5) : 0;
+      const fAsec20 = Number.isFinite(r20P[i]) && Number.isFinite(benchR20[i]) ? clipVal((r20P[i] - benchR20[i]) / (Math.sqrt(20) * s20Ref), -3.5, 3.5) : 0;
+      const fSs5 = Number.isFinite(r5P[i]) ? clipVal(r5P[i] / (Math.sqrt(5) * s20Ref), -3.5, 3.5) : 0;
+      const fSs20 = Number.isFinite(r20P[i]) ? clipVal(r20P[i] / (Math.sqrt(20) * s20Ref), -3.5, 3.5) : 0;
+      const fSr60 = Number.isFinite(r60P[i]) ? clipVal(r60P[i] / (Math.sqrt(60) * s20Ref), -3.5, 3.5) : 0;
+      const fRsic = Number.isFinite(rsiv) ? clipVal((50 - rsiv) / 15, -3.5, 3.5) : 0;
+      const fVz = Number.isFinite(vz) ? clipVal(vz, -3.2, 3.2) : 0;
+      const fCw = Number.isFinite(clvWickRaw[i]) ? clipVal(clvWickRaw[i], -2.0, 2.0) : 0;
+      const fVw5 = vwap5ZArr[i];
       const dayNum = Number(dates[i].slice(8, 10));
-      const tom = dayNum <= 4 || dayNum >= 27 ? 1 : 0;
-      let sc =
-        0.5 * ruleBuyFlags[i] +
-        0.45 * uc -
-        3.5 * Math.max(-0.2, Math.min(0.2, rMed)) -
-        0.28 * Math.max(-1.5, Math.min(2.0, s5Clean - 0.4)) +
-        0.5 * tom +
-        4.5 * Math.max(-0.04, Math.min(0.05, usQs20[i])) +
-        0.3 * Math.max(-1.5, Math.min(2.0, usF4Hyg[i])) +
-        0.22 * Math.max(-1.5, Math.min(2.0, usF3Dxy[i])) +
-        0.38 * Math.max(0, Math.min(3.0, huijinZCol[i])) +
-        0.22 * Math.max(-0.5, Math.min(2.2, vzClean)) +
-        0.12 * Math.max(-1.5, Math.min(2.0, pLag)) -
-        0.48 * Math.max(0, Math.min(3.0, gapZ[i] - 0.5));
-      if (tnxVetoCol[i]) sc -= 0.85;
-      if (lkAct) sc -= 0.55;
+      const fTom = dayNum <= 4 || dayNum >= 27 ? 1 : 0;
+      const fDiv20 = !isHk && Number.isFinite(divR20Al[i]) ? clipVal(divR20Al[i] / 0.04, -3.5, 3.5) : 0;
+
+      const x32 = [
+        fUsComp, fTnxD5, fTnxD20, fDxy, fHyg, fTlt, fUso, fCny,
+        fQs20, fUl3, fUl20, fShort, fBr5, fBr20, fDvs5, fDvs20,
+        fBrd5, fBrd20, fBrdv, fHj, fPr5, fPlag, fAsec20,
+        fSs5, fSs20, fSr60, fRsic, fVz, fCw, fVw5, fTom, fDiv20,
+      ];
+
+      let sc;
+      let scSell;
+      if (archObj) {
+        [sc, scSell] = evalArchetypeScores(archObj, x32, dates[i]);
+      } else {
+        const uc = hasUsRow ? usCompAligned[i] : cVal;
+        const rMed = Number.isFinite(r60P[i]) ? r60P[i] : Number.isFinite(r20P[i]) ? r20P[i] : 0;
+        const s5Clean = Number.isFinite(s5v) ? s5v : 0;
+        const vzClean = Number.isFinite(vz) ? vz : 0;
+        sc =
+          0.45 * uc -
+          3.5 * Math.max(-0.2, Math.min(0.2, rMed)) -
+          0.28 * Math.max(-1.5, Math.min(2.0, s5Clean - 0.4)) +
+          0.5 * fTom +
+          4.5 * Math.max(-0.04, Math.min(0.05, usQs20[i])) +
+          0.3 * Math.max(-1.5, Math.min(2.0, usF4Hyg[i])) +
+          0.22 * Math.max(-1.5, Math.min(2.0, usF3Dxy[i])) +
+          0.38 * Math.max(0, Math.min(3.0, huijinZCol[i])) +
+          0.22 * Math.max(-0.5, Math.min(2.2, vzClean)) +
+          0.12 * Math.max(-1.5, Math.min(2.0, pLag));
+        scSell = -sc;
+      }
+
+      let aVeto = false;
+      if ((archName === "tech_high_beta" || archName === "hk_ai_tech") && fBr20 <= -1.87) aVeto = true;
+      else if (archName === "dividend_bond_proxy" && (fDvs5 <= -1.25 || fBrd20 >= 1.8)) aVeto = true;
+      archVetoCol[i] = aVeto ? 1 : 0;
+
       priorScore[i] = sc;
+      sellScoreArr[i] = scSell;
       insortNum(priorHistSorted, sc);
+      insortNum(sellHistSorted, scSell);
 
       const hiK = i - HORIZON;
       const calC = [];
       const calY = [];
-      const calTp = [];
+      const calH15 = [];
       if (hiK >= warmup) {
         for (let k = warmup; k <= hiK; k += 1) {
-          if (Number.isFinite(priorScore[k]) && outcomeCol[k] !== null) {
+          if (Number.isFinite(priorScore[k]) && outcomeCol[k] !== null && hit15Col[k] !== null) {
             calC.push(priorScore[k]);
             calY.push(Number(outcomeCol[k]));
-            calTp.push(Number(peakTpHit[k]));
+            calH15.push(Number(hit15Col[k]));
           }
         }
       }
       const sumY = calY.reduce((a, b) => a + b, 0);
-      const sumTp = calTp.reduce((a, b) => a + b, 0);
+      const sumH15 = calH15.reduce((a, b) => a + b, 0);
       const pBase = calY.length ? (16 * 0.5 + sumY) / (16 + calY.length) : 0.5;
-      const tpBase = calTp.length ? (16 * 0.62 + sumTp) / (16 + calTp.length) : 0.62;
+      const h15Base = calH15.length ? (16 * 0.75 + sumH15) / (16 + calH15.length) : 0.75;
       const b0 = Math.log(Math.max(0.05, Math.min(0.95, pBase)) / Math.max(0.05, 1 - pBase));
-      let b1 = 0.38;
+      let b1 = 0.42;
       if (calC.length >= minIcObs) {
         const mc = meanArr(calC);
         const my = meanArr(calY);
@@ -2475,28 +2691,38 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
         varC /= calC.length;
         covCy /= calC.length;
         const b1Emp = Math.max(0.08, Math.min(1.2, (covCy / Math.max(varC, 0.08)) / Math.max(pBase * (1 - pBase), 0.18)));
-        b1 = (30 * 0.38 + calC.length * b1Emp) / (30 + calC.length);
+        b1 = (30 * 0.42 + calC.length * b1Emp) / (30 + calC.length);
       }
 
       const scCent = sc - (priorHistSorted.length ? quantileSorted(priorHistSorted, 0.5) : 0);
       let rawP5 = 1 / (1 + Math.exp(-Math.max(-6, Math.min(6, b0 + b1 * scCent))));
       if (activeCounts[i] < 5) rawP5 = 0.5 + (rawP5 - 0.5) * 0.88;
       const p5Clamped = Math.max(0.12, Math.min(0.88, rawP5));
-      const ptpClamped = Math.max(p5Clamped, Math.min(0.93, tpBase + 0.75 * (p5Clamped - pBase)));
+      const ptpClamped = Math.max(p5Clamped, Math.min(0.94, h15Base + 0.65 * (p5Clamped - pBase)));
       pUp5d[i] = rnd(p5Clamped, 4);
       pTp5d[i] = rnd(ptpClamped, 4);
       pSniperBuy[i] = rnd(Math.max(0.08, Math.min(0.92, 0.5 + 1.15 * (p5Clamped - 0.5))), 4);
 
       if (i >= warmup && priorHistSorted.length >= zMin && opens[i] > 0) {
-        const qHfBuy = quantileSorted(priorHistSorted, 0.88);
-        const qLfBuy = quantileSorted(priorHistSorted, 0.95);
-        const qHfSell = quantileSorted(priorHistSorted, 0.1);
-        const qLfSell = quantileSorted(priorHistSorted, 0.04);
-        const vetoNow = Boolean(tnxVetoCol[i] || gapVetoCol[i]);
-        if (!vetoNow && sc >= qHfBuy) hfBuyFlags[i] = 1;
-        if (!vetoNow && sc >= qLfBuy) lfBuyFlags[i] = 1;
-        if (!hfBuyFlags[i] && (ruleSellFlags[i] === 1 || (sc <= qHfSell && shortResCol[i] >= 1))) hfSellFlags[i] = 1;
-        if (!lfBuyFlags[i] && sc <= qLfSell && shortResCol[i] >= 1) lfSellFlags[i] = 1;
+        let hfBq = archObj && Number.isFinite(Number(archObj.hf_buy_q)) ? Number(archObj.hf_buy_q) : 0.85;
+        let lfBq = archObj && Number.isFinite(Number(archObj.lf_buy_q)) ? Number(archObj.lf_buy_q) : 0.94;
+        let hfSq = archObj && Number.isFinite(Number(archObj.hf_sell_q)) ? Number(archObj.hf_sell_q) : 0.88;
+        let lfSq = archObj && Number.isFinite(Number(archObj.lf_sell_q)) ? Number(archObj.lf_sell_q) : 0.95;
+        if (isShort) {
+          hfBq = Math.min(hfBq, 0.82);
+          lfBq = Math.min(lfBq, 0.92);
+          hfSq = Math.min(hfSq, 0.93);
+          lfSq = Math.min(lfSq, 0.96);
+        }
+        const qHfBuy = quantileSorted(priorHistSorted, hfBq);
+        const qLfBuy = quantileSorted(priorHistSorted, lfBq);
+        const qHfSell = quantileSorted(sellHistSorted, hfSq);
+        const qLfSell = quantileSorted(sellHistSorted, lfSq);
+        const mlVetoNow = Boolean(tnxVetoCol[i] || lkAct || aVeto);
+        if (!mlVetoNow && sc >= qHfBuy) hfBuyFlags[i] = 1;
+        if (!mlVetoNow && sc >= qLfBuy) lfBuyFlags[i] = 1;
+        if (!hfBuyFlags[i] && scSell >= qHfSell) hfSellFlags[i] = 1;
+        if (!lfBuyFlags[i] && scSell >= qLfSell) lfSellFlags[i] = 1;
       }
     }
   }
@@ -2675,7 +2901,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
   const ruleSellAll = windowSummary("1900-01-01", ruleSellFlags, true);
   const ruleSellHold = windowSummary(holdoutFrom, ruleSellFlags, true);
 
-  function tallyRangePairs(pairs) {
+  function tallyRangePairs(pairs, base13 = null, base35 = null, base15 = null) {
     const mP = pairs.length;
     if (!mP) {
       return {
@@ -2689,17 +2915,65 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
         rate_3_5: null,
         rate_1_5: null,
         miss_rate: null,
+        base_rate_1_3: base13,
+        base_rate_3_5: base35,
+        base_rate_1_5: base15,
+        lift_1_3: null,
+        lift_3_5: null,
+        lift_1_5: null,
+        n_eff: 0.0,
+        t_stat_1_5: null,
+        p_value_1_5: null,
+        significant_1_5: false,
+        mean_ret_5d_pct: null,
+        mean_max_5d_pct: null,
       };
     }
     let c13 = 0;
     let c35 = 0;
     let c15 = 0;
+    const rets5 = [];
+    const max5s = [];
     for (const [idx, isS] of pairs) {
       if ((isS ? sellHit13Col[idx] : hit13Col[idx]) === 1) c13 += 1;
       if ((isS ? sellHit35Col[idx] : hit35Col[idx]) === 1) c35 += 1;
       if ((isS ? sellHit15Col[idx] : hit15Col[idx]) === 1) c15 += 1;
+      const b0 = opens[idx];
+      if (b0 > 0 && idx + HORIZON - 1 < n) {
+        const c5 = closes[idx + HORIZON - 1];
+        let wMax = closes[idx];
+        let wMin = closes[idx];
+        for (let off = 1; off < HORIZON; off += 1) {
+          if (closes[idx + off] > wMax) wMax = closes[idx + off];
+          if (closes[idx + off] < wMin) wMin = closes[idx + off];
+        }
+        if (isS) {
+          rets5.push(c5 > 0 ? (b0 / c5 - 1) * 100 : 0);
+          max5s.push(wMin > 0 ? (b0 / wMin - 1) * 100 : 0);
+        } else {
+          rets5.push((c5 / b0 - 1) * 100);
+          max5s.push((wMax / b0 - 1) * 100);
+        }
+      }
     }
     const missC = mP - c15;
+    const r13 = c13 / mP;
+    const r35 = c35 / mP;
+    const r15 = c15 / mP;
+    const l13 = base13 !== null ? rnd(r13 - base13, 4) : null;
+    const l35 = base35 !== null ? rnd(r35 - base35, 4) : null;
+    const l15 = base15 !== null ? rnd(r15 - base15, 4) : null;
+    const nEff = Math.max(1.0, mP / HORIZON);
+    let t15 = null;
+    let p15 = null;
+    let sig15 = false;
+    if (base15 !== null) {
+      const se = Math.sqrt(Math.max(base15 * (1 - base15), 1e-4) / nEff);
+      const tRaw = se > 1e-9 ? (r15 - base15) / se : 0;
+      t15 = rnd(tRaw, 2);
+      p15 = rnd(1 - normCdfApprox(tRaw), 4);
+      sig15 = nEff >= 6.0 && tRaw >= 1.28;
+    }
     return {
       signals: mP,
       hits_1_3: c13,
@@ -2707,10 +2981,22 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       hits_1_5: c15,
       late_4_5: c15 - c13,
       misses: missC,
-      rate_1_3: rnd(c13 / mP, 4),
-      rate_3_5: rnd(c35 / mP, 4),
-      rate_1_5: rnd(c15 / mP, 4),
+      rate_1_3: rnd(r13, 4),
+      rate_3_5: rnd(r35, 4),
+      rate_1_5: rnd(r15, 4),
       miss_rate: rnd(missC / mP, 4),
+      base_rate_1_3: base13,
+      base_rate_3_5: base35,
+      base_rate_1_5: base15,
+      lift_1_3: l13,
+      lift_3_5: l35,
+      lift_1_5: l15,
+      n_eff: rnd(nEff, 1),
+      t_stat_1_5: t15,
+      p_value_1_5: p15,
+      significant_1_5: sig15,
+      mean_ret_5d_pct: rets5.length ? rnd(meanArr(rets5), 2) : null,
+      mean_max_5d_pct: max5s.length ? rnd(meanArr(max5s), 2) : null,
     };
   }
 
@@ -2721,11 +3007,31 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
     }
     const bPairs = usableR.filter((i) => buyArr[i] === 1).map((i) => [i, false]);
     const sPairs = usableR.filter((i) => sellArr[i] === 1).map((i) => [i, true]);
+    const mU = usableR.length;
+    const bb13 = mU ? rnd(usableR.filter((i) => hit13Col[i] === 1).length / mU, 4) : null;
+    const bb35 = mU ? rnd(usableR.filter((i) => hit35Col[i] === 1).length / mU, 4) : null;
+    const bb15 = mU ? rnd(usableR.filter((i) => hit15Col[i] === 1).length / mU, 4) : null;
+    const sb13 = mU ? rnd(usableR.filter((i) => sellHit13Col[i] === 1).length / mU, 4) : null;
+    const sb35 = mU ? rnd(usableR.filter((i) => sellHit35Col[i] === 1).length / mU, 4) : null;
+    const sb15 = mU ? rnd(usableR.filter((i) => sellHit15Col[i] === 1).length / mU, 4) : null;
+    const totN = bPairs.length + sPairs.length;
+    let tb13 = bb13;
+    let tb35 = bb35;
+    let tb15 = bb15;
+    if (totN > 0 && bb15 !== null && sb15 !== null && bb13 !== null && sb13 !== null && bb35 !== null && sb35 !== null) {
+      const wb = bPairs.length / totN;
+      const ws = sPairs.length / totN;
+      tb13 = rnd(wb * bb13 + ws * sb13, 4);
+      tb35 = rnd(wb * bb35 + ws * sb35, 4);
+      tb15 = rnd(wb * bb15 + ws * sb15, 4);
+    }
     return {
-      sessions: usableR.length,
-      total: tallyRangePairs([...bPairs, ...sPairs]),
-      buy: tallyRangePairs(bPairs),
-      sell: tallyRangePairs(sPairs),
+      sessions: mU,
+      baseline_buy: { rate_1_3: bb13, rate_3_5: bb35, rate_1_5: bb15 },
+      baseline_sell: { rate_1_3: sb13, rate_3_5: sb35, rate_1_5: sb15 },
+      total: tallyRangePairs([...bPairs, ...sPairs], tb13, tb35, tb15),
+      buy: tallyRangePairs(bPairs, bb13, bb35, bb15),
+      sell: tallyRangePairs(sPairs, sb13, sb35, sb15),
     };
   }
 
@@ -2995,14 +3301,31 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       holdout_from: holdoutFrom,
     },
     range_summary: rangeSummary,
+    archetype_model: archObj
+      ? {
+          version: archBundle ? archBundle.version : "fallback",
+          trained_on: archBundle ? archBundle.trained_on : null,
+          trained_at: archBundle ? archBundle.trained_at : null,
+          archetype: archName,
+          label: archObj.label,
+          short_label: archObj.short_label,
+          selected_family: archObj.selected_family,
+          alpha_linear: archObj.alpha_linear,
+          lcb_lambda: archObj.lcb_lambda,
+          oos_summary: archObj.oos_summary || null,
+          top_factors: archObj.top_factors || null,
+        }
+      : null,
     sector_analysis: sectorAnalysis,
     peer_analysis: peerAnalysis,
     bands,
     reference: benchRefStats(hfBuyFlags),
     reference_rule: benchRefStats(ruleBuyFlags),
     champion: {
-      model_version: "stock-preopen-v6.2",
-      architecture: "Unified Pre-Open (<T) Cross-Asset + Broad-ETF + T-1 Pullback/Microstructure Stationary Ensemble",
+      model_version: archBundle ? archBundle.version : "stock-preopen-v6.2",
+      architecture: archObj
+        ? `GPU Pooled Sector Archetype [${archObj.short_label} · ${archObj.selected_family}] (Strictly <T Pre-Open, Zero Open[T] Peeking)`
+        : "Unified Pre-Open (<T) Cross-Asset + Broad-ETF + T-1 Pullback/Microstructure Stationary Ensemble",
       p_up_5d: pUp5d,
       p_tp_5d: pTp5d,
       p_sniper_buy: pSniperBuy,

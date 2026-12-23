@@ -32,3 +32,4 @@ deploy/seed/
 # A100 训练中间权重与 Parquet 预测明细（本地推理仅需 src/forecast_log/models/champion_v3.npz）
 artifacts/ml_champion/*.pt
 artifacts/ml_champion/*.parquet
+artifacts/ml_champion/*.npz

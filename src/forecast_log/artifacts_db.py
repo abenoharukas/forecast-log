@@ -778,6 +778,47 @@ def load_cross_market(root: Path, market: str, _include_cross_ref: bool = True) 
         if any(v is not None for v in values):
             doc[column] = values
 
+    # 统一超短线区间收盘命中（主口径，Open[T] 入场 → Close[T..T+2] / Close[T..T+4]）
+    n_rows = len(rows)
+    hit_1_3_col: list[int | None] = [None] * n_rows
+    hit_3_5_col: list[int | None] = [None] * n_rows
+    hit_1_5_col: list[int | None] = [None] * n_rows
+    sell_hit_1_3_col: list[int | None] = [None] * n_rows
+    sell_hit_3_5_col: list[int | None] = [None] * n_rows
+    sell_hit_1_5_col: list[int | None] = [None] * n_rows
+    for i in range(n_rows - 4):
+        r0 = rows[i]
+        if r0["outcome"] is None:
+            continue
+        b0_raw = r0["base_close"] if r0["base_close"] is not None else (r0["entry"] if r0["entry"] is not None else r0["open"])
+        if b0_raw is None:
+            continue
+        b0 = float(b0_raw)
+        if b0 <= 0.0:
+            continue
+        win_c: list[float] = []
+        ok_w = True
+        for off in range(5):
+            cv = rows[i + off]["close"]
+            if cv is None or not int(rows[i + off]["is_closed"]):
+                ok_w = False
+                break
+            win_c.append(float(cv))
+        if not ok_w:
+            continue
+        hit_1_3_col[i] = 1 if max(win_c[0], win_c[1], win_c[2]) > b0 else 0
+        hit_3_5_col[i] = 1 if max(win_c[2], win_c[3], win_c[4]) > b0 else 0
+        hit_1_5_col[i] = 1 if max(win_c) > b0 else 0
+        sell_hit_1_3_col[i] = 1 if min(win_c[0], win_c[1], win_c[2]) < b0 else 0
+        sell_hit_3_5_col[i] = 1 if min(win_c[2], win_c[3], win_c[4]) < b0 else 0
+        sell_hit_1_5_col[i] = 1 if min(win_c) < b0 else 0
+    doc["hit_1_3"] = hit_1_3_col
+    doc["hit_3_5"] = hit_3_5_col
+    doc["hit_1_5"] = hit_1_5_col
+    doc["sell_hit_1_3"] = sell_hit_1_3_col
+    doc["sell_hit_3_5"] = sell_hit_3_5_col
+    doc["sell_hit_1_5"] = sell_hit_1_5_col
+
     doc["components"] = {
         ctx["key"]: [_unpack_factor_slot(int(r["factors_packed"]), pos) for r in rows]
         for pos, ctx in enumerate(contexts)

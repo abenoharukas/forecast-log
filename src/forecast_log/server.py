@@ -499,6 +499,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
+    def handle_one_request(self) -> None:
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
         self.send_header("Pragma", "no-cache")
@@ -967,13 +973,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+class QuietThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    """Suppress noisy tracebacks when browsers cancel in-flight requests on reload/navigation."""
+
+    def handle_error(self, request, client_address) -> None:
+        exc_type = sys.exc_info()[0]
+        if exc_type is not None and issubclass(exc_type, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="forecast-log serve", description="本地看板服务（仅启动 HTTP 服务，OHLCV 刷新由前端页面按需发起）")
     parser.add_argument("port", nargs="?", type=int, default=DEFAULT_PORT, help=f"端口，默认 {DEFAULT_PORT}")
     args = parser.parse_args(argv)
 
     try:
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+        server = QuietThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     except OSError as exc:
         print(f"端口 {args.port} 起不来（{exc}）。多半是已经跑着一个了：", file=sys.stderr)
         print(f"  lsof -nP -iTCP:{args.port} -sTCP:LISTEN", file=sys.stderr)

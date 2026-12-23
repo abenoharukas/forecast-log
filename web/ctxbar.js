@@ -276,39 +276,77 @@
 
   function summariseRangeStock(flags, sellFlags) {
     const holdout = (data.summary && data.summary.holdout_from) || "1900-01-01";
-    function tally(pairs) {
+    const fmtLift = (r, b) => (r == null || b == null ? null : r - b);
+    function tally(pairs, base13, base35, base15) {
       const m = pairs.length;
-      if (!m) return { signals: 0, hits13: 0, hits35: 0, hits15: 0, misses: 0, rate13: null, rate35: null, rate15: null };
+      if (!m) {
+        return {
+          signals: 0, hits13: 0, hits35: 0, hits15: 0, misses: 0,
+          rate13: null, rate35: null, rate15: null,
+          base13, base35, base15,
+          lift13: null, lift35: null, lift15: null,
+        };
+      }
       let c13 = 0, c35 = 0, c15 = 0;
       pairs.forEach(([idx, isSell]) => {
         if ((isSell ? data.sell_hit_1_3[idx] : data.hit_1_3[idx]) === 1) c13 += 1;
         if ((isSell ? data.sell_hit_3_5[idx] : data.hit_3_5[idx]) === 1) c35 += 1;
         if ((isSell ? data.sell_hit_1_5[idx] : data.hit_1_5[idx]) === 1) c15 += 1;
       });
+      const r13 = c13 / m, r35 = c35 / m, r15 = c15 / m;
       return {
         signals: m,
         hits13: c13,
         hits35: c35,
         hits15: c15,
         misses: m - c15,
-        rate13: c13 / m,
-        rate35: c35 / m,
-        rate15: c15 / m,
+        rate13: r13,
+        rate35: r35,
+        rate15: r15,
+        base13,
+        base35,
+        base15,
+        lift13: fmtLift(r13, base13),
+        lift35: fmtLift(r35, base35),
+        lift15: fmtLift(r15, base15),
       };
     }
     const bPairs = [], sPairs = [];
+    let uN = 0, bb13 = 0, bb35 = 0, bb15 = 0, sb13 = 0, sb35 = 0, sb15 = 0;
     data.time.forEach((day, idx) => {
       if (day < holdout) return;
       if (data.hit_1_5[idx] === null || data.hit_1_5[idx] === undefined) return;
+      uN += 1;
+      if (data.hit_1_3[idx] === 1) bb13 += 1;
+      if (data.hit_3_5 && data.hit_3_5[idx] === 1) bb35 += 1;
+      if (data.hit_1_5[idx] === 1) bb15 += 1;
+      if (data.sell_hit_1_3 && data.sell_hit_1_3[idx] === 1) sb13 += 1;
+      if (data.sell_hit_3_5 && data.sell_hit_3_5[idx] === 1) sb35 += 1;
+      if (data.sell_hit_1_5 && data.sell_hit_1_5[idx] === 1) sb15 += 1;
       if (flags[idx]) bPairs.push([idx, false]);
       else if (sellFlags[idx]) sPairs.push([idx, true]);
     });
+    const bBase13 = uN ? bb13 / uN : null;
+    const bBase35 = uN ? bb35 / uN : null;
+    const bBase15 = uN ? bb15 / uN : null;
+    const sBase13 = uN ? sb13 / uN : null;
+    const sBase35 = uN ? sb35 / uN : null;
+    const sBase15 = uN ? sb15 / uN : null;
+    const totN = bPairs.length + sPairs.length;
+    const wb = totN ? bPairs.length / totN : 1;
+    const ws = totN ? sPairs.length / totN : 0;
+    const tBase13 = bBase13 != null && sBase13 != null ? wb * bBase13 + ws * sBase13 : bBase13;
+    const tBase35 = bBase35 != null && sBase35 != null ? wb * bBase35 + ws * sBase35 : bBase35;
+    const tBase15 = bBase15 != null && sBase15 != null ? wb * bBase15 + ws * sBase15 : bBase15;
     return {
-      total: tally(bPairs.concat(sPairs)),
-      buy: tally(bPairs),
-      sell: tally(sPairs),
+      sessions: uN,
+      total: tally(bPairs.concat(sPairs), tBase13, tBase35, tBase15),
+      buy: tally(bPairs, bBase13, bBase35, bBase15),
+      sell: tally(sPairs, sBase13, sBase35, sBase15),
     };
   }
+
+  const fmtPp = (val) => (val === null || val === undefined ? "—" : (val >= 0 ? "+" : "−") + Math.abs(val * 100).toFixed(1) + "pp");
 
   function render() {
     if (!data) return;
@@ -336,17 +374,27 @@
     const totalHoldoutPrecision = totalHoldoutSignals ? totalHoldoutHits / totalHoldoutSignals : null;
 
     const rangeStats = isRangeStock ? summariseRangeStock(flags, sellFlags) : null;
+    const evStats = (typeof window.computeExpectedValueSummary === "function")
+      ? window.computeExpectedValueSummary(data, flags, sellFlags)
+      : null;
+    const fmtEv = (v, d = 2) => (v == null || !Number.isFinite(v) ? "—" : (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(d) + "%");
+    const fmtPf = (b) => (b && b.profitFactor != null ? b.profitFactor.toFixed(2) : "—");
 
     const table = document.querySelector("#ctx-table");
     if (table) {
       table.textContent = "";
       if (isRangeStock && rangeStats) {
-        row(table, ["范围指标", "买+卖合计", "看涨 (BUY)", "看跌 (SELL)"], true);
+        row(table, ["范围与期望指标 (扣0.2%双边费)", "买+卖合计", "看涨 (BUY)", "看跌 (SELL)"], true);
+        if (evStats) {
+          row(table, ["5d 净期望 EV (去重叠)", fmtEv(evStats.total.netEv), fmtEv(evStats.buy.netEv), fmtEv(evStats.sell.netEv)]);
+          row(table, ["随机基准 / 择时超额", fmtEv(evStats.total.randNetEv) + " / " + fmtEv(evStats.total.alphaEv), fmtEv(evStats.buy.randNetEv) + " / " + fmtEv(evStats.buy.alphaEv), fmtEv(evStats.sell.randNetEv) + " / " + fmtEv(evStats.sell.alphaEv)]);
+          row(table, ["c5 定点胜率 / 盈亏比 PF", pct(evStats.total.c5WinRate) + " / " + fmtPf(evStats.total), pct(evStats.buy.c5WinRate) + " / " + fmtPf(evStats.buy), pct(evStats.sell.c5WinRate) + " / " + fmtPf(evStats.sell)]);
+          row(table, ["去重叠复利 (独立笔)", fmtEv(evStats.total.stratCum, 1) + " (" + evStats.total.nIndep + ")", fmtEv(evStats.buy.stratCum, 1) + " (" + evStats.buy.nIndep + ")", fmtEv(evStats.sell.stratCum, 1) + " (" + evStats.sell.nIndep + ")"]);
+        }
         row(table, ["已结算信号数", String(rangeStats.total.signals), String(rangeStats.buy.signals), String(rangeStats.sell.signals)]);
-        row(table, ["第 1~3 天命中率", pct(rangeStats.total.rate13), pct(rangeStats.buy.rate13), pct(rangeStats.sell.rate13)]);
-        row(table, ["第 3~5 天命中率", pct(rangeStats.total.rate35), pct(rangeStats.buy.rate35), pct(rangeStats.sell.rate35)]);
-        row(table, ["第 1~5 天总命中率", pct(rangeStats.total.rate15), pct(rangeStats.buy.rate15), pct(rangeStats.sell.rate15)]);
-        row(table, ["1~5 天未中笔数", String(rangeStats.total.misses), String(rangeStats.buy.misses), String(rangeStats.sell.misses)]);
+        row(table, ["1~3d 命中率 (Lift)", pct(rangeStats.total.rate13) + " / " + fmtPp(rangeStats.total.lift13), pct(rangeStats.buy.rate13) + " / " + fmtPp(rangeStats.buy.lift13), pct(rangeStats.sell.rate13) + " / " + fmtPp(rangeStats.sell.lift13)]);
+        row(table, ["1~5d 命中率 (Lift)", pct(rangeStats.total.rate15) + " / " + fmtPp(rangeStats.total.lift15), pct(rangeStats.buy.rate15) + " / " + fmtPp(rangeStats.buy.lift15), pct(rangeStats.sell.rate15) + " / " + fmtPp(rangeStats.sell.lift15)]);
+        row(table, ["1~5d 无脑基准", pct(rangeStats.total.base15), pct(rangeStats.buy.base15), pct(rangeStats.sell.base15)]);
         row(table, [
           "最新交易日",
           latestFlag ? "BUY" : latestSellFlag ? "SELL" : "HOLD",
@@ -389,23 +437,11 @@
     if (rule) {
       rule.textContent = "";
       if (isRangeStock && rangeStats) {
-        rule.title = "历史回测命中率：统计过去已触发且已结算的所有信号，在对应天数区间内任一收盘价高于开盘价（看跌反之）的比例。点击可展开因子面板。";
-        const line1 = document.createElement("span");
-        line1.className = "rule-line";
-        line1.textContent =
-          "历史回测命中率：总信号 " + rangeStats.total.signals + "笔" +
-          " · 1~3天 " + pct(rangeStats.total.rate13) +
-          " · 3~5天 " + pct(rangeStats.total.rate35) +
-          " · 1~5天 " + pct(rangeStats.total.rate15) +
-          " · 未中 " + rangeStats.total.misses + "笔";
-        const line2 = document.createElement("span");
-        line2.className = "rule-line";
-        line2.textContent =
-          "▲ 历史看涨 " + rangeStats.buy.signals + "笔 (1~5天 " + pct(rangeStats.buy.rate15) + ")" +
-          " · ▼ 历史看跌 " + rangeStats.sell.signals + "笔 (1~5天 " + pct(rangeStats.sell.rate15) + ")" +
-          " · 规则开关 " + active.length + "/" + data.contexts.length;
-        rule.appendChild(line1);
-        rule.appendChild(line2);
+        if (typeof window.renderHeroMetricsGrid === "function") {
+          window.renderHeroMetricsGrid(rule, data, flags, sellFlags, { mode: "rules", dirMode: "both" });
+        } else {
+          rule.textContent = "规则模式：" + rangeStats.total.signals + "笔 · 1~5d " + pct(rangeStats.total.rate15);
+        }
       } else {
         const buyLine = document.createElement("span");
         buyLine.className = "rule-line";

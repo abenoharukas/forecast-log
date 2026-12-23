@@ -413,15 +413,22 @@ class Call:
     high: float | None = None
     low: float | None = None
     volume: int | None = None
-    # 真正能成交的那个价：信号成立之后第一个交易日的开盘价。
+    # 真正能成交的那个价：交易日 T 当天开盘价 Open[T]（盘前出信号，集合竞价按开盘价入场）。
     entry: float | None = None
     entry_at: str | None = None
-    # 第 3 根、第 5 根收盘。判定只看这两个数，不看「期间任意一根」。
-    base_close: float | None = None   # 信号那天收盘，颜色的比较基准
-    close3: float | None = None       # 信号后第 3 天收盘
-    close5: float | None = None       # 信号后第 5 天收盘
-    # `hit3` = 第 3 天收盘高于买入价（绿）。`outcome` = 第 5 天收盘高于买入价（绿 + 黄）。
+    # 入场基准价 Open[T]（保留 base_close 字段名兼容旧协议）与第 3 根、第 5 根收盘。
+    base_close: float | None = None   # 交易日 T 开盘入场价 Open[T]，颜色与命中判定唯一基准
+    close3: float | None = None       # 信号日含当日第 3 天收盘 Close[T+2]
+    close5: float | None = None       # 信号日含当日第 5 天收盘 Close[T+4]
+    # `hit3` = 定点 Close[T+2] > Open[T]。`outcome` = 定点 Close[T+4] > Open[T]。
     hit3: int | None = None
+    # 统一超短线区间收盘命中（主口径）：1~3d = max(Close[T..T+2]) > Open[T]；1~5d = max(Close[T..T+4]) > Open[T]
+    hit_1_3: int | None = None
+    hit_3_5: int | None = None
+    hit_1_5: int | None = None
+    sell_hit_1_3: int | None = None
+    sell_hit_3_5: int | None = None
+    sell_hit_1_5: int | None = None
     # 窗口里最高的那根收盘（页面读数用），和它落在哪天。`outcome` 就是「它比入场价高」。
     peak: float | None = None
     peak_at: str | None = None
@@ -616,9 +623,15 @@ def calls(root: Path, series: Series, target: Series | None = None) -> list[Call
     close3 = np.full(n, np.nan)
     close5 = np.full(n, np.nan)
     base_close = np.full(n, np.nan)
+    hit_1_3_arr: list[int | None] = [None] * n
+    hit_3_5_arr: list[int | None] = [None] * n
+    hit_1_5_arr: list[int | None] = [None] * n
+    sell_hit_1_3_arr: list[int | None] = [None] * n
+    sell_hit_3_5_arr: list[int | None] = [None] * n
+    sell_hit_1_5_arr: list[int | None] = [None] * n
     for i in range(n - HORIZON + 1):
         window = closes[i : i + HORIZON]
-        if not np.isfinite(opens[i]) or not np.all(np.isfinite(window)):
+        if not np.isfinite(opens[i]) or opens[i] <= 0 or not np.all(np.isfinite(window)):
             continue
         entry[i] = opens[i]
         entry_at[i] = dates[i]
@@ -628,6 +641,13 @@ def calls(root: Path, series: Series, target: Series | None = None) -> list[Call
         offset = int(np.argmax(window))
         peak[i] = window[offset]
         peak_at[i] = dates[i + offset]
+        b0 = float(opens[i])
+        hit_1_3_arr[i] = int(float(np.max(window[:3])) > b0)
+        hit_3_5_arr[i] = int(float(np.max(window[2:])) > b0)
+        hit_1_5_arr[i] = int(float(np.max(window)) > b0)
+        sell_hit_1_3_arr[i] = int(float(np.min(window[:3])) < b0)
+        sell_hit_3_5_arr[i] = int(float(np.min(window[2:])) < b0)
+        sell_hit_1_5_arr[i] = int(float(np.min(window)) < b0)
     dates_np = np.array([np.datetime64(d) for d in dates])
     tnx_pre = _aligned(dates_np, load_series(root, "^TNX"), strict_before=True)
     tnx_d5 = _leg(tnx_pre, "diff5")
@@ -686,6 +706,12 @@ def calls(root: Path, series: Series, target: Series | None = None) -> list[Call
                 close3=float(close3[i]) if resolved else None,
                 close5=float(close5[i]) if resolved else None,
                 hit3=int(close3[i] > base_close[i]) if resolved else None,
+                hit_1_3=hit_1_3_arr[i] if resolved else None,
+                hit_3_5=hit_3_5_arr[i] if resolved else None,
+                hit_1_5=hit_1_5_arr[i] if resolved else None,
+                sell_hit_1_3=sell_hit_1_3_arr[i] if resolved else None,
+                sell_hit_3_5=sell_hit_3_5_arr[i] if resolved else None,
+                sell_hit_1_5=sell_hit_1_5_arr[i] if resolved else None,
                 score=float(scores[i]),
                 threshold=threshold,
                 flag=flag,
@@ -1028,6 +1054,12 @@ def document(
         "close3": [round(row.close3, 2) if row.close3 is not None else None for row in rows],
         "close5": [round(row.close5, 2) if row.close5 is not None else None for row in rows],
         "hit3": [row.hit3 for row in rows],
+        "hit_1_3": [row.hit_1_3 for row in rows],
+        "hit_3_5": [row.hit_3_5 for row in rows],
+        "hit_1_5": [row.hit_1_5 for row in rows],
+        "sell_hit_1_3": [row.sell_hit_1_3 for row in rows],
+        "sell_hit_3_5": [row.sell_hit_3_5 for row in rows],
+        "sell_hit_1_5": [row.sell_hit_1_5 for row in rows],
         "score": [round(row.score, 4) for row in rows],
         "threshold": [round(row.threshold, 4) for row in rows],
         "sell_threshold": [round(row.sell_threshold, 4) for row in rows],

@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="/theme.css?v=20261201a">
   <script src="/vendor/lightweight-charts.standalone.production.js" defer></script>
   <script src="/theme.js?v=20261201a" defer></script>
-  <script src="/ctxbar.js?v=20261203a" defer></script>
+  <script src="/ctxbar.js?v=20261222c" defer></script>
   <style>
     * { box-sizing: border-box; }
     html, body { height: 100%; }
@@ -35,13 +35,35 @@
       display: flex; flex-direction: column; position: relative; overflow: hidden;
     }
     .pane-head {
-      display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 12px;
+      display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 8px;
       background: var(--panel-head-bg);
       border-bottom: 1px solid var(--rule); font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px;
+      container: pane-head / inline-size;
     }
-    .pane-head .name { font-size: 14.5px; font-weight: 500; }
+    .pane-row {
+      display: flex; flex-wrap: wrap; align-items: safe center; gap: 6px 10px; min-inline-size: 0;
+    }
+    .pane-row-top { justify-content: space-between; gap: 6px 10px; }
+    .pane-title-wrap {
+      display: flex; flex-wrap: wrap; align-items: safe center; gap: 8px 10px; min-inline-size: 0;
+    }
+    .pane-head .name {
+      font-size: 16px; font-weight: 700; color: var(--ink); letter-spacing: -0.015em; white-space: nowrap;
+    }
+    .pane-arch-tag {
+      margin-inline-start: auto; font-size: 11px; color: var(--muted);
+      padding: 2px 8px; border-radius: 999px; border: 1px solid var(--rule); background: var(--sheet);
+      white-space: nowrap; font-variant-numeric: tabular-nums;
+    }
+    .pane-arch-tag:empty { display: none; }
+    .pane-row-controls {
+      justify-content: space-between; gap: 6px 10px;
+    }
+    .pane-toggles {
+      display: flex; flex-wrap: wrap; align-items: safe center; gap: 5px;
+    }
     .pane-head .toggle {
-      font: inherit; font-size: 11px; font-weight: 500; line-height: 1.2; color: var(--ink);
+      font: inherit; font-size: 11.5px; font-weight: 500; line-height: 1.25; color: var(--ink);
       background: linear-gradient(180deg, var(--btn-top) 0%, var(--btn-mid) 54%, var(--btn-bot) 100%);
       border: 1px solid var(--btn-border); border-bottom-color: var(--btn-border-bot); border-radius: 5px;
       padding: 3px 9px; min-block-size: 26px; cursor: pointer;
@@ -49,6 +71,183 @@
       box-shadow: var(--btn-shadow);
       transition: background 0.1s ease, box-shadow 0.1s ease, transform 0.07s ease, border-color 0.1s ease;
     }
+    .live-pill {
+      display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap;
+      padding: 3px 10px; border-radius: 999px;
+      border: 1px solid var(--rule); background: var(--sheet);
+      color: var(--ink); font-size: 12px; line-height: 1.3;
+      font-variant-numeric: tabular-nums; white-space: nowrap;
+      box-shadow: 0 1px 1px rgba(15, 23, 42, 0.04);
+    }
+    .live-pill[data-state="buy"] {
+      border-color: color-mix(in oklab, var(--green) 55%, var(--rule));
+      background: color-mix(in oklab, var(--green) 11%, var(--sheet));
+    }
+    .live-pill[data-state="sell"] {
+      border-color: color-mix(in oklab, var(--red) 55%, var(--rule));
+      background: color-mix(in oklab, var(--red) 10%, var(--sheet));
+    }
+    .live-pill[data-state="hold"] {
+      border-color: var(--rule);
+      background: var(--well);
+    }
+    .live-action { font-weight: 700; letter-spacing: 0.01em; }
+    .live-pill[data-state="buy"] .live-action { color: var(--green-text); }
+    .live-pill[data-state="sell"] .live-action { color: var(--red); }
+    .live-pill[data-state="hold"] .live-action { color: var(--ink); }
+    .live-meta { color: var(--muted); font-size: 10px; }
+    .live-prob { color: var(--ink); font-weight: 500; font-size: 10.5px; }
+    .ext-pill {
+      display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px;
+      border: 1px solid var(--rule); background: var(--sheet); font-size: 10px; font-weight: 500; white-space: nowrap;
+    }
+    .pane-row-metrics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      inline-size: 100%;
+      cursor: pointer; padding: 0; border-bottom: none;
+    }
+    @container pane-head (inline-size < 740px) {
+      .pane-row-metrics {
+        grid-template-columns: 1fr;
+      }
+    }
+    .hero-card {
+      grid-row: span 3;
+      display: grid;
+      grid-template-rows: auto auto 1fr;
+      grid-template-rows: subgrid;
+      gap: 4px;
+      min-inline-size: 0;
+      padding: 9px 12px;
+      border-radius: 7px;
+      border: 1px solid var(--rule);
+      background: var(--sheet);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "IBM Plex Mono", sans-serif;
+      font-variant-numeric: tabular-nums;
+      transition: border-color 0.12s ease, box-shadow 0.12s ease;
+    }
+    .pane-row-metrics:hover .hero-card {
+      border-color: #aeb7c4;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+    }
+    .hero-card.ev-pos {
+      border-color: color-mix(in oklab, var(--green) 48%, var(--rule));
+      background: color-mix(in oklab, var(--green) 6%, var(--sheet));
+    }
+    .hero-card.ev-warn {
+      border-color: color-mix(in oklab, var(--amber) 50%, var(--rule));
+      background: color-mix(in oklab, var(--amber) 6%, var(--sheet));
+    }
+    .hero-card.ev-neg {
+      border-color: color-mix(in oklab, var(--red) 48%, var(--rule));
+      background: color-mix(in oklab, var(--red) 6%, var(--sheet));
+    }
+    .hero-card-head {
+      display: flex; align-items: safe center; justify-content: space-between; gap: 6px;
+      min-inline-size: 0;
+    }
+    .hero-card-title {
+      font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap;
+      overflow: hidden; text-overflow: ellipsis;
+    }
+    .hero-tag {
+      font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+      white-space: nowrap; flex: none;
+      border: 1px solid var(--rule); background: var(--paper); color: var(--muted);
+    }
+    .hero-tag.pos {
+      color: var(--green-text);
+      border-color: color-mix(in oklab, var(--green) 45%, var(--rule));
+      background: color-mix(in oklab, var(--green) 13%, var(--sheet));
+    }
+    .hero-tag.warn {
+      color: var(--amber-text);
+      border-color: color-mix(in oklab, var(--amber) 48%, var(--rule));
+      background: color-mix(in oklab, var(--amber) 14%, var(--sheet));
+    }
+    .hero-tag.neg {
+      color: var(--red);
+      border-color: color-mix(in oklab, var(--red) 45%, var(--rule));
+      background: color-mix(in oklab, var(--red) 12%, var(--sheet));
+    }
+    .hero-card-main {
+      display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px;
+      line-height: 1.25; min-inline-size: 0;
+    }
+    .hero-big {
+      font-size: 19px; font-weight: 700; color: var(--ink); letter-spacing: -0.02em;
+    }
+    .hero-big.pos { color: var(--green-text); }
+    .hero-big.neg { color: var(--red); }
+    .hero-big.warn { color: var(--amber-text); }
+    .hero-delta {
+      font-size: 13px; font-weight: 600; color: var(--muted);
+    }
+    .hero-delta.pos { color: var(--green-text); }
+    .hero-delta.neg { color: var(--red); }
+    .hero-card-sub {
+      display: flex; flex-direction: column; gap: 2px;
+      font-size: 11.5px; line-height: 1.42; color: var(--muted);
+      min-inline-size: 0;
+    }
+    .hero-card-sub strong { color: var(--ink); font-weight: 600; }
+    .metric-chip {
+      display: inline-flex; align-items: baseline; gap: 4px; flex: none;
+      padding: 2px 7px; border-radius: 5px;
+      border: 1px solid var(--rule); background: var(--sheet);
+      font-variant-numeric: tabular-nums; line-height: 1.35; white-space: nowrap;
+      transition: border-color 0.1s ease, background 0.1s ease;
+    }
+    .pane-row-metrics:hover .metric-chip { border-color: #aeb7c4; }
+    .metric-chip.primary {
+      background: color-mix(in oklab, var(--accent-mid) 16%, var(--sheet));
+      border-color: color-mix(in oklab, var(--accent-border) 55%, var(--rule));
+    }
+    .metric-chip.ev-pos {
+      background: color-mix(in oklab, var(--green) 11%, var(--sheet));
+      border-color: color-mix(in oklab, var(--green) 48%, var(--rule));
+    }
+    .metric-chip.ev-warn {
+      background: color-mix(in oklab, var(--amber) 12%, var(--sheet));
+      border-color: color-mix(in oklab, var(--amber) 50%, var(--rule));
+    }
+    .metric-chip.ev-neg {
+      background: color-mix(in oklab, var(--red) 10%, var(--sheet));
+      border-color: color-mix(in oklab, var(--red) 48%, var(--rule));
+    }
+    .metric-chip.ev-pos .metric-val { color: var(--green-text); }
+    .metric-chip.ev-neg .metric-val { color: var(--red); }
+    .metric-lbl { font-size: 10px; color: var(--muted); font-weight: 500; }
+    .metric-val { font-size: 11.5px; font-weight: 700; color: var(--ink); }
+    .metric-lift {
+      font-size: 10px; font-weight: 600; padding: 0 3.5px; border-radius: 3px;
+    }
+    .metric-lift.pos {
+      color: var(--green-text);
+      background: color-mix(in oklab, var(--green) 12%, var(--sheet));
+    }
+    .metric-lift.neg {
+      color: var(--red);
+      background: color-mix(in oklab, var(--red) 11%, var(--sheet));
+    }
+    .metric-base { font-size: 9.5px; color: var(--muted); }
+    .metric-foot {
+      font-size: 10px; color: var(--muted); margin-inline-start: auto;
+      white-space: nowrap;
+    }
+    .pane-row-util {
+      justify-content: space-between; gap: 4px 10px;
+      padding-top: 3px; border-top: 1px dashed color-mix(in oklab, var(--rule) 80%, transparent);
+      font-size: 10.5px;
+    }
+    #marker-legend {
+      display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 6px;
+      font-size: 11px; color: var(--muted); margin-inline-start: auto; white-space: nowrap;
+    }
+    #marker-legend .leg-grp { white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+    #marker-legend .leg-sep { color: var(--rule); }
     .pane-head .toggle:hover {
       background: linear-gradient(180deg, var(--btn-hover-top) 0%, var(--btn-hover-mid) 54%, var(--btn-hover-bot) 100%);
       border-color: #aeb7c4; border-bottom-color: #8f9aab;
@@ -151,15 +350,9 @@
       font-size: 9.5px; color: var(--muted); font-variant-numeric: tabular-nums;
     }
     .ev-cluster-title { font-size: 10.5px; color: var(--ink); line-height: 1.38; word-break: break-word; }
-    #rule {
-      flex-basis: 100%; display: flex; flex-direction: column; gap: 2px;
-      cursor: pointer; border-bottom: none; line-height: 1.4;
-    }
-    #rule .rule-line {
-      width: fit-content; border-bottom: 1px dotted var(--control);
-    }
     #readout {
-      flex: 1 1 240px; min-width: 0; min-height: 15px; color: var(--ink);
+      flex: 1 1 220px; min-inline-size: 0; min-height: 15px; color: var(--muted);
+      font-size: 10.5px;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     aside {
@@ -527,20 +720,33 @@
     .sig-verdict-sub { font-size: 10px; color: var(--ink); font-variant-numeric: tabular-nums; }
     .stk-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
     .stk-kpi-card { border: 1px solid var(--rule); border-radius: 5px; padding: 7px 9px; background: var(--panel); }
+    .stk-kpi-card.ev-pos { border-color: color-mix(in oklab, var(--green) 45%, var(--rule)); background: color-mix(in oklab, var(--green) 7%, var(--sheet)); }
+    .stk-kpi-card.ev-warn { border-color: color-mix(in oklab, var(--amber) 48%, var(--rule)); background: color-mix(in oklab, var(--amber) 7%, var(--sheet)); }
+    .stk-kpi-card.ev-neg { border-color: color-mix(in oklab, var(--red) 45%, var(--rule)); background: color-mix(in oklab, var(--red) 7%, var(--sheet)); }
     .stk-kpi-lbl { font-size: 10px; color: var(--muted); margin-bottom: 2px; }
     .stk-kpi-val { font-size: 15px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
-    .stk-kpi-val.up { color: var(--green); }
-    .stk-kpi-val.down { color: var(--red); }
-    .stk-kpi-sub { font-size: 10px; color: var(--muted); margin-top: 1px; font-variant-numeric: tabular-nums; }
+    .stk-kpi-val.up, .stk-kpi-val.pos { color: var(--green-text); }
+    .stk-kpi-val.down, .stk-kpi-val.neg { color: var(--red); }
+    .stk-kpi-val.warn { color: var(--amber-text); }
+    .stk-kpi-sub { font-size: 10px; color: var(--muted); margin-top: 1px; font-variant-numeric: tabular-nums; line-height: 1.35; }
+    .ev-formula-box {
+      margin: 0 0 8px; padding: 6px 8px; border-radius: 4px;
+      border: 1px dashed var(--rule); background: var(--paper);
+      font-size: 10.5px; line-height: 1.45; color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+    .ev-formula-box .ev-f-muted { color: var(--muted); font-size: 10px; display: block; margin-top: 2px; }
     .stk-badge-row { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 6px; align-items: center; }
     .stk-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 500; border: 1px solid var(--rule); color: var(--ink); background: var(--panel); }
-    .stk-pill.bull { color: var(--green); border-color: color-mix(in srgb, var(--green) 42%, var(--rule)); }
-    .stk-pill.bear { color: var(--red); border-color: color-mix(in srgb, var(--red) 42%, var(--rule)); }
+    .stk-pill.bull { color: var(--green-text); border-color: color-mix(in oklab, var(--green) 45%, var(--rule)); background: color-mix(in oklab, var(--green) 9%, var(--sheet)); }
+    .stk-pill.bear { color: var(--red); border-color: color-mix(in oklab, var(--red) 45%, var(--rule)); background: color-mix(in oklab, var(--red) 9%, var(--sheet)); }
+    .stk-pill.warn { color: var(--amber-text); border-color: color-mix(in oklab, var(--amber) 48%, var(--rule)); background: color-mix(in oklab, var(--amber) 10%, var(--sheet)); }
     .stk-driver-list { margin: 5px 0 7px; padding-left: 15px; font-size: 11px; color: var(--muted); line-height: 1.45; }
     .stk-driver-list li { margin-bottom: 2px; }
-    .stk-tbl-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 4px; }
-    .stk-tbl-wrap > .stk-tbl { margin-top: 0; min-width: max-content; }
-    .stk-tbl-wrap > .stk-tbl th:first-child, .stk-tbl-wrap > .stk-tbl td:first-child { min-width: 150px; white-space: normal; }
+    .stk-tbl-wrap { max-inline-size: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 4px; container-type: inline-size; }
+    .stk-tbl-wrap > .stk-tbl, .stk-tbl-wrap > table { margin-top: 0; min-width: max-content; border-collapse: separate; border-spacing: 0; }
+    .stk-tbl-wrap thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--sheet); }
+    .stk-tbl-wrap > .stk-tbl th:first-child, .stk-tbl-wrap > .stk-tbl td:first-child { min-width: 145px; white-space: normal; }
     .stk-tbl { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; margin-top: 4px; }
     .stk-tbl th, .stk-tbl td { padding: 4px 5px; border-bottom: 1px solid var(--rule); text-align: right; vertical-align: top; }
     .stk-tbl th:first-child, .stk-tbl td:first-child { text-align: left; }
@@ -623,31 +829,44 @@
       </div>
       <div class="pane">
         <div class="pane-head">
-          <span class="name" id="pane-name">Cross-asset composite → 5-day BUY &amp; SELL signals</span>
-          <span class="sub" id="live-call" style="font-weight:500;">—</span>
-          <span class="sub" id="extended-hours-badge" style="font-weight:500;display:none;"></span>
-          <span class="sub" id="rule" title="Click to configure context factors">—</span>
-          <span class="sub" id="marker-legend">BUY (below): <b style="color:#00c853">▲ green</b> d3↑ · <b style="color:#ff9100">▲ amber</b> d4-5↑ · <b style="color:#64748b">▲ grey</b> miss · <b style="color:#0091ea">▲ blue</b> pending | SELL (above): <b style="color:#e53935">▼ red</b> d3↓ · <b style="color:#9c27b0">▼ violet</b> d4-5↓ · <b style="color:#64748b">▼ grey</b> miss · <b style="color:#d500f9">▼ pink</b> pending</span>
-          <span class="sub" id="readout">hover a candle: open / high / low / close, plus day-3 and day-5 outcomes</span>
-          <div class="pane-toggles">
-            <span class="group" id="engine-mode" role="group" aria-label="信号频率模式" style="display:inline-flex;gap:4px;">
-              <button class="toggle active" type="button" data-engine="high" aria-pressed="true" title="高频模式（V6.2 纯量价被迫交易+跨资产共振FUSED门控+Kronos离散量化元集成：100%零新闻因子，融合A股两融T-2去杠杆、跨资产相关性边密度迟滞状态机与Qlib158缩量衰竭门控，2015+ 出手 172–307 次，样本外 5d 胜率 72.5%–75.6% / d3-d5 止盈率 81.8%–84.3% / 买卖总胜率 72.4%–74.9%）">高频模式</button>
-              <button class="toggle" type="button" data-engine="low" aria-pressed="false" title="低频模式（V4 极低频精选模型：2015+ 十年间仅出手 27–38 次极端错杀共振点，年均 ~2–3 次，样本外 5d 胜率 71.4%–81.6% / d3-d5 止盈率 82.9%–92.1%）">低频模式</button>
-            </span>
-            <span class="group" id="sig-filter" role="group" aria-label="Signal direction" style="display:inline-flex;gap:4px;">
-              <button class="toggle active" type="button" data-dir="both" aria-pressed="true">Buy+Sell</button>
-              <button class="toggle" type="button" data-dir="buy" aria-pressed="false">Buy</button>
-              <button class="toggle" type="button" data-dir="sell" aria-pressed="false">Sell</button>
-            </span>
-            <span class="group" id="ranges" role="group" aria-label="Time range" style="display:inline-flex;gap:4px;">
-              <button class="toggle" type="button" data-span="90" aria-pressed="false">3M</button>
-              <button class="toggle active" type="button" data-span="365" aria-pressed="true">1Y</button>
-              <button class="toggle" type="button" data-span="1825" aria-pressed="false">5Y</button>
-              <button class="toggle" type="button" data-span="0" aria-pressed="false">All</button>
-            </span>
-            <button class="toggle active" id="toggle-events" type="button" aria-pressed="true" title="Toggle major historical events on the date axis (up to 7 for current zoom)">Events</button>
-            <button class="toggle" id="ctx-toggle" type="button" aria-controls="ctxbar" aria-expanded="false" title="Configure model context factors">factors &#9662;</button>
-            <button class="toggle" id="toggle-panel" type="button" aria-controls="side-panel" aria-expanded="true" title="Collapse the side panel">panel &#8250;</button>
+          <div class="pane-row pane-row-top">
+            <div class="pane-title-wrap">
+              <span class="name" id="pane-name">Cross-asset composite → 5-day BUY &amp; SELL signals</span>
+              <span class="live-pill" id="live-call" data-state="hold">—</span>
+              <span class="sub ext-pill" id="extended-hours-badge" style="display:none;"></span>
+            </div>
+            <span class="pane-arch-tag" id="pane-arch-tag"></span>
+          </div>
+          <div class="pane-row pane-row-metrics" id="rule" title="点击展开因子配置面板">—</div>
+          <div class="pane-row pane-row-controls">
+            <div class="pane-toggles">
+              <span class="group" id="engine-mode" role="group" aria-label="信号频率模式" style="display:inline-flex;gap:3px;">
+                <button class="toggle active" type="button" data-engine="high" aria-pressed="true" title="高频模式（主力模型）">高频</button>
+                <button class="toggle" type="button" data-engine="low" aria-pressed="false" title="低频模式（极端精选）">低频</button>
+              </span>
+              <span class="group" id="sig-filter" role="group" aria-label="Signal direction" style="display:inline-flex;gap:3px;">
+                <button class="toggle active" type="button" data-dir="both" aria-pressed="true">Buy+Sell</button>
+                <button class="toggle" type="button" data-dir="buy" aria-pressed="false">Buy</button>
+                <button class="toggle" type="button" data-dir="sell" aria-pressed="false">Sell</button>
+              </span>
+              <span class="group" id="entry-mode" role="group" aria-label="买入时机口径" style="display:inline-flex;gap:3px;">
+                <button class="toggle active" type="button" data-entry="close" aria-pressed="true" title="按信号日当天尾盘收盘价 Close[T] 买入，拿满 5 个交易日至 Close[T+5] 平仓">尾盘买</button>
+                <button class="toggle" type="button" data-entry="open" aria-pressed="false" title="按信号日集合竞价开盘价 Open[T] 买入，拿 5 个交易日至 Close[T+4] 平仓">开盘买</button>
+              </span>
+              <span class="group" id="ranges" role="group" aria-label="Time range" style="display:inline-flex;gap:3px;">
+                <button class="toggle" type="button" data-span="90" aria-pressed="false">3M</button>
+                <button class="toggle active" type="button" data-span="365" aria-pressed="true">1Y</button>
+                <button class="toggle" type="button" data-span="1825" aria-pressed="false">5Y</button>
+                <button class="toggle" type="button" data-span="0" aria-pressed="false">All</button>
+              </span>
+              <button class="toggle active" id="toggle-events" type="button" aria-pressed="true" title="Toggle major historical events on the date axis (up to 7 for current zoom)">Events</button>
+              <button class="toggle" id="ctx-toggle" type="button" aria-controls="ctxbar" aria-expanded="false" title="Configure model context factors">factors &#9662;</button>
+              <button class="toggle" id="toggle-panel" type="button" aria-controls="side-panel" aria-expanded="true" title="Collapse the side panel">panel &#8250;</button>
+            </div>
+            <span class="sub" id="marker-legend"></span>
+          </div>
+          <div class="pane-row pane-row-util">
+            <span class="sub" id="readout">悬停 K 线查看 OHLC 与 1~5d 结算</span>
           </div>
         </div>
         <div class="chart-stage" id="chart-stage">
@@ -983,8 +1202,20 @@
         "shuguang", "hudian", "tongfu", "baiwei", "zhaoshang", "zhaoyi",
         "dongshan", "shenghong", "jiuan", "jingce", "changdian",
       ];
-      const INDEX_LEGEND_HTML = 'BUY (below): <b style="color:#00c853">▲ green</b> d3↑ · <b style="color:#ff9100">▲ amber</b> d4-5↑ · <b style="color:#64748b">▲ grey</b> miss · <b style="color:#0091ea">▲ blue</b> pending | SELL (above): <b style="color:#e53935">▼ red</b> d3↓ · <b style="color:#9c27b0">▼ violet</b> d4-5↓ · <b style="color:#64748b">▼ grey</b> miss · <b style="color:#d500f9">▼ pink</b> pending';
-      const STOCK_LEGEND_HTML = '看涨 (下方): <b style="color:#00c853">▲ 绿</b> 1~3天命中 · <b style="color:#ff9100">▲ 橙</b> 4~5天补中 · <b style="color:#64748b">▲ 灰</b> 1~5天未中 · <b style="color:#0091ea">▲ 蓝</b> 待结算 | 看跌 (上方): <b style="color:#e53935">▼ 红</b> 1~3天命中 · <b style="color:#9c27b0">▼ 紫</b> 4~5天补中 · <b style="color:#64748b">▼ 灰</b> 1~5天未中 · <b style="color:#d500f9">▼ 粉</b> 待结算';
+      const UNIFIED_LEGEND_HTML =
+        '<span class="leg-grp"><span>买</span>' +
+        '<b style="color:#00c853">▲1~3d</b>' +
+        '<b style="color:#ff9100">▲4~5d</b>' +
+        '<b style="color:#64748b">▲未中</b>' +
+        '<b style="color:#0091ea">▲待结</b></span>' +
+        '<span class="leg-sep" aria-hidden="true">|</span>' +
+        '<span class="leg-grp"><span>卖</span>' +
+        '<b style="color:#e53935">▼1~3d</b>' +
+        '<b style="color:#9c27b0">▼4~5d</b>' +
+        '<b style="color:#64748b">▼未中</b>' +
+        '<b style="color:#d500f9">▼待结</b></span>';
+      const INDEX_LEGEND_HTML = UNIFIED_LEGEND_HTML;
+      const STOCK_LEGEND_HTML = UNIFIED_LEGEND_HTML;
 
       function syncMarketTabsForMode(cfg) {
         const tabsBox = document.querySelector("#market-tabs");
@@ -1068,6 +1299,7 @@
       let currentData = null;
       let span = 365;
       let signalFilter = "both";
+      let entryMode = "close"; // 默认按尾盘收盘价 Close[T] 买入（可一键切换 open 开盘买）
       const initModeParam = new URLSearchParams(window.location.search).get("mode");
       let engineMode = initModeParam === "low" || initModeParam === "sniper" ? "low" : "high";
       let latestRuleFlags = { flags: [], sellFlags: [] };
@@ -1121,10 +1353,116 @@
         const times = currentData.time;
         if (!span) {
           chart.timeScale().fitContent();
+          scheduleEvRefresh(true);
           return;
         }
         const from = barIndexOnOrAfter(times, shiftIso(times[times.length - 1], -span));
         chart.timeScale().setVisibleLogicalRange({ from, to: times.length - 1 });
+        scheduleEvRefresh(true);
+      }
+
+      function getVisibleDateBounds(data) {
+        const times = (data && data.time) || [];
+        const holdout = (data && data.summary && data.summary.holdout_from) || "2015-01-01";
+        if (!times.length) {
+          return {
+            fromDate: holdout,
+            toDate: "9999-12-31",
+            rangeLabel: holdout.slice(0, 4) + "起",
+            dateSpanText: "",
+            isInSample: false,
+          };
+        }
+        const n = times.length;
+        let i0 = 0;
+        let i1 = n - 1;
+        let hasVr = false;
+        if (chart && currentData === data) {
+          try {
+            const vr = chart.timeScale().getVisibleLogicalRange();
+            if (vr && Number.isFinite(vr.from) && Number.isFinite(vr.to)) {
+              i0 = Math.max(0, Math.min(n - 1, Math.floor(vr.from)));
+              i1 = Math.max(i0, Math.min(n - 1, Math.ceil(vr.to)));
+              hasVr = true;
+            }
+          } catch (_) {}
+        }
+        if (!hasVr) {
+          i1 = n - 1;
+          if (span > 0) {
+            i0 = barIndexOnOrAfter(times, shiftIso(times[n - 1], -span));
+          } else {
+            i0 = barIndexOnOrAfter(times, holdout);
+          }
+        }
+        const visFrom = times[i0];
+        const visTo = times[i1];
+        let fromDate = visFrom;
+        const toDate = visTo;
+        let clampedToHoldout = false;
+        let isInSample = false;
+        if (visTo >= holdout && visFrom < holdout) {
+          fromDate = holdout;
+          clampedToHoldout = true;
+        } else if (visTo < holdout) {
+          isInSample = true;
+        }
+
+        const fmtYm = (d) => (d ? d.slice(0, 7) : "");
+        const dateSpanText = fromDate && toDate
+          ? (fromDate.slice(0, 4) === toDate.slice(0, 4)
+            ? fmtYm(fromDate) + "~" + toDate.slice(5, 7)
+            : fmtYm(fromDate) + "~" + fmtYm(toDate))
+          : "";
+
+        let rangeLabel = dateSpanText || (fromDate.slice(0, 4) + "起");
+        const nearRightEdge = i1 >= n - 3;
+        if (nearRightEdge) {
+          if (span === 0 && i0 <= 4) {
+            rangeLabel = fromDate.slice(0, 4) + "起全样本";
+          } else if (span > 0) {
+            const expI0 = barIndexOnOrAfter(times, shiftIso(times[n - 1], -span));
+            if (Math.abs(i0 - expI0) <= 6) {
+              if (span === 90) rangeLabel = "近3月";
+              else if (span === 365) rangeLabel = "近1年";
+              else if (span === 1825) rangeLabel = clampedToHoldout ? (fromDate.slice(0, 4) + "起") : "近5年";
+            }
+          }
+        }
+        if (isInSample) rangeLabel += "·训练期";
+        return { fromDate, toDate, rangeLabel, dateSpanText, isInSample };
+      }
+      window.getVisibleDateBounds = getVisibleDateBounds;
+
+      let evRefreshTimer = null;
+      let lastEvBoundsKey = "";
+      function refreshVisibleEvViews(force = false) {
+        if (!shown || !shown.data || !Array.isArray(shown.data.time) || !shown.data.time.length) return;
+        const b = getVisibleDateBounds(shown.data);
+        const key = [b.fromDate, b.toDate, shown.market, engineMode, signalFilter, entryMode].join("|");
+        if (!force && key === lastEvBoundsKey) return;
+        lastEvBoundsKey = key;
+        if (engineMode !== "rules") {
+          renderChampionRuleSummary(shown.flags, shown.sellFlags, shown.data, engineMode);
+        } else if (typeof window.renderHeroMetricsGrid === "function") {
+          const ruleEl = document.querySelector("#rule");
+          window.renderHeroMetricsGrid(ruleEl, shown.data, shown.flags, shown.sellFlags, { mode: "rules", dirMode: signalFilter, entryMode });
+        }
+        renderAside(shown.market, shown.data, { preserveScroll: true });
+      }
+      function scheduleEvRefresh(immediate = false) {
+        if (evRefreshTimer) {
+          clearTimeout(evRefreshTimer);
+          evRefreshTimer = null;
+        }
+        if (immediate) {
+          requestAnimationFrame(() => refreshVisibleEvViews(true));
+        } else {
+          evRefreshTimer = setTimeout(() => {
+            evRefreshTimer = null;
+            refreshVisibleEvViews(false);
+          }, 85);
+        }
       }
 
       function markerPalette(p) {
@@ -1158,7 +1496,7 @@
         arrowByMarkerId.clear();
         const showBuy = signalFilter === "both" || signalFilter === "buy";
         const showSell = signalFilter === "both" || signalFilter === "sell";
-        const useRangeHit = Boolean(cfg && cfg.isStock && Array.isArray(data.hit_1_5));
+        const useRangeHit = Array.isArray(data.hit_1_5);
 
         if (showBuy && Array.isArray(flags)) {
           flags.forEach((flag, index) => {
@@ -1333,7 +1671,7 @@
           ohlcParts.push("AI 5d↑ " + (Number(data.champion.p_up_5d[index]) * 100).toFixed(1) + "%" + tpPart);
         }
 
-        const useRange = Boolean(MARKETS[shown.market] && MARKETS[shown.market].isStock && Array.isArray(data.hit_1_5));
+        const useRange = Array.isArray(data.hit_1_5);
         const sig = entryOf[day];
         if (sig !== undefined) {
           const base = data.base_close[sig];
@@ -1391,7 +1729,7 @@
         return ohlcParts.join(" · ");
       }
 
-      const IDLE_READOUT = "hover a candle: open / high / low / close, plus day-3 and day-5 outcomes";
+      const IDLE_READOUT = "悬停 K 线查看 OHLC 与 1~5d 结算";
 
       // ---------------- 信号箭头悬停 & 点击溯源面板 ----------------
       const signalDetailCache = new Map();
@@ -1802,7 +2140,7 @@
         }
 
         const isChina = mkt === "ssec" || Boolean(MARKETS[mkt] && MARKETS[mkt].marketType === "cn");
-        const isRangeStock = Boolean(MARKETS[mkt] && MARKETS[mkt].isStock && Array.isArray(data.hit_1_5));
+        const isRangeStock = Array.isArray(data.hit_1_5);
         const isBuy = arrow.direction === "BUY";
         const boxTone = isBuy ? (isChina ? "down" : "up") : (isChina ? "up" : "down");
         const vbox = document.createElement("div");
@@ -2358,6 +2696,7 @@
 
       chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
         scheduleEventRender();
+        scheduleEvRefresh(false);
       });
       if (typeof ResizeObserver === "function" && chartStageEl) {
         new ResizeObserver(() => scheduleEventRender()).observe(chartStageEl);
@@ -2365,6 +2704,7 @@
 
       function makeTable(rows, headers) {
         const table = document.createElement("table");
+        const thead = document.createElement("thead");
         const head = document.createElement("tr");
         headers.forEach((text) => {
           const th = document.createElement("th");
@@ -2372,7 +2712,9 @@
           th.textContent = text;
           head.appendChild(th);
         });
-        table.appendChild(head);
+        thead.appendChild(head);
+        table.appendChild(thead);
+        const tbody = document.createElement("tbody");
         rows.forEach((row) => {
           const tr = document.createElement("tr");
           row.forEach((value, col) => {
@@ -2382,9 +2724,20 @@
             if (value === "—") cell.className = "weak";
             tr.appendChild(cell);
           });
-          table.appendChild(tr);
+          tbody.appendChild(tr);
         });
+        table.appendChild(tbody);
         return table;
+      }
+
+      function wrapScrollTable(table, label) {
+        const wrap = document.createElement("div");
+        wrap.className = "stk-tbl-wrap";
+        wrap.tabIndex = 0;
+        wrap.setAttribute("role", "region");
+        wrap.setAttribute("aria-label", label);
+        wrap.appendChild(table);
+        return wrap;
       }
 
       function addBlock(aside, titleText) {
@@ -2636,22 +2989,757 @@
         b4.appendChild(n4);
       }
 
+      const EV_ROUND_TRIP_FEE_PCT = 0.20; // 双边 0.20%（20 bps：佣金 + 印花税 + 滑点）
+
+      function computeExpectedValueSummary(data, buyFlags, sellFlags, opts = {}) {
+        const fee = EV_ROUND_TRIP_FEE_PCT;
+        const eMode = opts.entryMode || entryMode || "close";
+        const isCloseEntry = eMode === "close";
+        const holdout = (data.summary && data.summary.holdout_from) || "2015-01-01";
+        const times = data.time || [];
+        const opens = data.open || [];
+        const closes = data.close || [];
+        const baseArr = data.base_close || opens;
+        const c5Arr = data.close5 || [];
+        const h13Arr = Array.isArray(data.hit_1_3) ? data.hit_1_3 : null;
+        const h15Arr = Array.isArray(data.hit_1_5) ? data.hit_1_5 : null;
+        const sh13Arr = Array.isArray(data.sell_hit_1_3) ? data.sell_hit_1_3 : null;
+        const sh15Arr = Array.isArray(data.sell_hit_1_5) ? data.sell_hit_1_5 : null;
+        const n = times.length;
+
+        const visBounds = opts.useVisibleRange === false
+          ? {
+              fromDate: holdout,
+              toDate: times.length ? times[times.length - 1] : "9999-12-31",
+              rangeLabel: holdout.slice(0, 4) + "起全样本",
+              dateSpanText: "",
+              isInSample: false,
+            }
+          : getVisibleDateBounds(data);
+        const fromDate = opts.fromDate || visBounds.fromDate;
+        const toDate = opts.toDate || visBounds.toDate;
+
+        const randBuyGross = [];
+        let firstRefPx = null;
+        let lastClose = null;
+        let firstDate = null;
+        let lastDate = null;
+        let holdoutDays = 0;
+
+        // 区间翻红统计（随 尾盘买 / 开盘买 + 图表可视时间范围自动同步口径）
+        let rDays = 0, bb13 = 0, bb15 = 0, sb13 = 0, sb15 = 0;
+        let mb13 = 0, mb15 = 0, mbN = 0, ms13 = 0, ms15 = 0, msN = 0;
+
+        // 纯现货：出买点满仓进 → 一直拿到出卖点全仓清（不做空）
+        let b2sEq = 1;
+        let b2sHold = false;
+        let b2sEntry = null;
+        let b2sTrades = 0, b2sWins = 0, b2sDaysHeld = 0, b2sTotalDays = 0;
+        let b2sCurHoldDays = 0;
+        let b2sHasOpen = false;
+        const b2sRets = [];
+        const b2sHoldLens = [];
+
+        // 卖法三（见红即卖）：买点进 → 未来 1~5 个交易日里，首次收盘真赚钱(>买入价×1.002覆盖费)当天尾盘全卖；若 5 天都不赚钱，第 5 天收盘强平割肉（不重仓叠加）
+        let tpNextFreeIdx = -1;
+        let tpEq = 1;
+        const tpRets = [];
+        const tpWinRets = [];
+        const tpLossRets = [];
+        const tpHoldLens = [];
+        const randTpNets = [];
+
+        const buyIndep = [];
+        const sellIndep = [];
+        const totIndep = [];
+        let lastB = -99, lastS = -99, lastA = -99;
+
+        for (let i = 0; i < n; i += 1) {
+          if (times[i] < fromDate || times[i] > toDate) continue;
+          const oPx = opens[i] != null && opens[i] > 0 ? Number(opens[i]) : (baseArr[i] != null && baseArr[i] > 0 ? Number(baseArr[i]) : null);
+          const cPx = closes[i] != null && closes[i] > 0 ? Number(closes[i]) : null;
+          const refPx = isCloseEntry ? cPx : oPx;
+          if (firstRefPx == null && refPx != null) { firstRefPx = refPx; firstDate = times[i]; }
+          if (cPx != null) { lastClose = cPx; lastDate = times[i]; }
+
+          const isB = Boolean(buyFlags && buyFlags[i]);
+          const isS = !isB && Boolean(sellFlags && sellFlags[i]);
+
+          // 纯现货：买点全买 → 等到卖点全卖
+          if (refPx != null) {
+            b2sTotalDays += 1;
+            if (b2sHold) {
+              b2sDaysHeld += 1;
+              b2sCurHoldDays += 1;
+            }
+            if (!b2sHold && isB) {
+              b2sHold = true;
+              b2sEntry = refPx;
+              b2sCurHoldDays = 0;
+            } else if (b2sHold && isS) {
+              const r = (refPx / b2sEntry - 1) * 100 - fee;
+              b2sEq *= Math.max(0.05, 1 + r / 100);
+              b2sRets.push(r);
+              b2sHoldLens.push(Math.max(1, b2sCurHoldDays));
+              b2sTrades += 1;
+              if (r > 0) b2sWins += 1;
+              b2sHold = false;
+              b2sEntry = null;
+              b2sCurHoldDays = 0;
+            }
+          }
+
+          let entry = null;
+          let exitPx = null;
+          let h13 = null, h15 = null, sh13 = null, sh15 = null;
+          if (isCloseEntry) {
+            entry = cPx;
+            if (i + 5 < n && closes[i + 5] != null && Number(closes[i + 5]) > 0 && entry != null) {
+              exitPx = Number(closes[i + 5]);
+              let max3 = -Infinity, max5 = -Infinity, min3 = Infinity, min5 = Infinity;
+              let okWin = true;
+              for (let k = 1; k <= 5; k += 1) {
+                const ck = closes[i + k] != null ? Number(closes[i + k]) : NaN;
+                if (!Number.isFinite(ck) || ck <= 0) { okWin = false; break; }
+                if (k <= 3) { if (ck > max3) max3 = ck; if (ck < min3) min3 = ck; }
+                if (ck > max5) max5 = ck;
+                if (ck < min5) min5 = ck;
+              }
+              if (okWin) {
+                h13 = max3 > entry ? 1 : 0;
+                h15 = max5 > entry ? 1 : 0;
+                sh13 = min3 < entry ? 1 : 0;
+                sh15 = min5 < entry ? 1 : 0;
+              }
+            }
+          } else {
+            entry = baseArr[i] != null && Number(baseArr[i]) > 0 ? Number(baseArr[i]) : oPx;
+            exitPx = c5Arr[i] != null && Number(c5Arr[i]) > 0 ? Number(c5Arr[i]) : null;
+            h13 = h13Arr ? h13Arr[i] : null;
+            h15 = h15Arr ? h15Arr[i] : null;
+            sh13 = sh13Arr ? sh13Arr[i] : null;
+            sh15 = sh15Arr ? sh15Arr[i] : null;
+          }
+
+          if (entry == null || exitPx == null) continue;
+
+          // 卖法三：计算单笔「5天内首次真翻红尾盘卖，不红第5天收盘强平」真实落袋净收益
+          let tpTradeNet = null;
+          let tpTradeHold = 5;
+          let tpTradeWon = false;
+          const tpStartOffset = isCloseEntry ? 1 : 0;
+          const tpEndOffset = isCloseEntry ? 5 : 4;
+          if (entry > 0 && i + tpEndOffset < n) {
+            let validWin = true;
+            for (let k = tpStartOffset; k <= tpEndOffset; k += 1) {
+              const ck = closes[i + k] != null ? Number(closes[i + k]) : NaN;
+              if (!Number.isFinite(ck) || ck <= 0) { validWin = false; break; }
+              const netK = (ck / entry - 1) * 100 - fee;
+              if (netK > 0) {
+                tpTradeNet = netK;
+                tpTradeHold = isCloseEntry ? k : (k + 1);
+                tpTradeWon = true;
+                break;
+              }
+            }
+            if (validWin && tpTradeNet == null) {
+              const cLast = Number(closes[i + tpEndOffset]);
+              tpTradeNet = (cLast / entry - 1) * 100 - fee;
+              tpTradeHold = 5;
+              tpTradeWon = tpTradeNet > 0;
+            }
+            if (validWin && tpTradeNet != null) {
+              randTpNets.push(tpTradeNet);
+              if (isB && i >= tpNextFreeIdx) {
+                tpEq *= Math.max(0.05, 1 + tpTradeNet / 100);
+                tpRets.push(tpTradeNet);
+                tpHoldLens.push(tpTradeHold);
+                if (tpTradeWon) tpWinRets.push(tpTradeNet);
+                else tpLossRets.push(tpTradeNet);
+                tpNextFreeIdx = i + (isCloseEntry ? tpTradeHold : Math.max(1, tpTradeHold - 1)) + 1;
+              }
+            }
+          }
+
+          holdoutDays += 1;
+          const r5Buy = (exitPx / entry - 1) * 100;
+          randBuyGross.push(r5Buy);
+
+          if (h15 != null) {
+            rDays += 1;
+            if (h13 === 1) bb13 += 1;
+            if (h15 === 1) bb15 += 1;
+            if (sh13 === 1) sb13 += 1;
+            if (sh15 === 1) sb15 += 1;
+            if (isB) { mbN += 1; if (h13 === 1) mb13 += 1; if (h15 === 1) mb15 += 1; }
+            else if (isS) { msN += 1; if (sh13 === 1) ms13 += 1; if (sh15 === 1) ms15 += 1; }
+          }
+
+          if (isB) {
+            const rec = {
+              gross: r5Buy,
+              net: r5Buy - fee,
+              stockR5: r5Buy,
+              hit15: h15 != null ? h15 : (r5Buy > 0 ? 1 : 0),
+              isSell: false,
+            };
+            if (i - lastB >= 5) { lastB = i; buyIndep.push(rec); }
+            if (i - lastA >= 5) { lastA = i; totIndep.push(rec); }
+          } else if (isS) {
+            const r5Sell = (entry / exitPx - 1) * 100;
+            const rec = {
+              gross: r5Sell,
+              net: r5Sell - fee,
+              stockR5: r5Buy,
+              hit15: sh15 != null ? sh15 : (r5Sell > 0 ? 1 : 0),
+              isSell: true,
+            };
+            if (i - lastS >= 5) { lastS = i; sellIndep.push(rec); }
+            if (i - lastA >= 5) { lastA = i; totIndep.push(rec); }
+          }
+        }
+
+        if (b2sHold && b2sEntry != null && lastClose != null) {
+          b2sHasOpen = true;
+          const r = (lastClose / b2sEntry - 1) * 100 - fee;
+          b2sEq *= Math.max(0.05, 1 + r / 100);
+          b2sRets.push(r);
+          b2sHoldLens.push(Math.max(1, b2sCurHoldDays));
+          b2sTrades += 1;
+          if (r > 0) b2sWins += 1;
+        }
+
+        const meanArr = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
+        const randBuyGrossMean = meanArr(randBuyGross);
+        const randBuyNet = randBuyGrossMean != null ? randBuyGrossMean - fee : null;
+        const randSellNet = randBuyGrossMean != null ? -randBuyGrossMean - fee : null;
+        const bhCum = firstRefPx != null && lastClose != null ? (lastClose / firstRefPx - 1) * 100 : null;
+        let years = 1;
+        if (firstDate && lastDate) {
+          const ms = new Date(lastDate + "T00:00:00Z").getTime() - new Date(firstDate + "T00:00:00Z").getTime();
+          if (Number.isFinite(ms) && ms > 0) years = Math.max(1 / 52, ms / (365.25 * 86400000));
+        }
+        const isShortWindow = years < 0.75;
+        const bhEndWan = bhCum != null ? 10 * (1 + bhCum / 100) : null;
+        const bhCagrPct = (bhCum != null && (1 + bhCum / 100) > 0)
+          ? (Math.pow(1 + bhCum / 100, 1 / years) - 1) * 100
+          : null;
+        const b2sEndWan = b2sTrades > 0 ? 10 * b2sEq : null;
+        const b2sProfitWan = b2sEndWan != null ? b2sEndWan - 10 : null;
+        const b2sStratCum = b2sTrades > 0 ? (b2sEq - 1) * 100 : null;
+        const b2sCagrPct = (b2sTrades > 0 && b2sEq > 0) ? (Math.pow(b2sEq, 1 / years) - 1) * 100 : null;
+        const b2sNetEv = meanArr(b2sRets);
+        const b2sWinSum = b2sRets.filter((r) => r > 0).reduce((a, b) => a + b, 0);
+        const b2sLossSum = b2sRets.filter((r) => r <= 0).reduce((a, b) => a + Math.abs(b), 0);
+        const b2sPf = b2sLossSum > 1e-9 ? b2sWinSum / b2sLossSum : (b2sWinSum > 0 ? 9.99 : null);
+        const b2sAvgHold = b2sHoldLens.length ? Math.round(meanArr(b2sHoldLens)) : null;
+        let b2sVerdict;
+        if (b2sTrades === 0) {
+          b2sVerdict = { tone: "muted", shortLabel: "区间无买卖" };
+        } else if (b2sTrades < 3) {
+          b2sVerdict = { tone: "muted", shortLabel: "样本少 (" + b2sTrades + "轮)" };
+        } else if (b2sProfitWan > 0 && (bhEndWan == null || b2sEndWan >= bhEndWan)) {
+          b2sVerdict = { tone: "pos", shortLabel: "✓ 跑赢死拿" };
+        } else if (b2sProfitWan > 0) {
+          b2sVerdict = { tone: "warn", shortLabel: "◐ 赚钱但输死拿" };
+        } else if (bhEndWan != null && b2sEndWan > bhEndWan) {
+          b2sVerdict = { tone: "warn", shortLabel: "◐ 少亏跑赢死拿" };
+        } else {
+          b2sVerdict = { tone: "neg", shortLabel: "✗ 亏钱且输死拿" };
+        }
+        const buyToSell = {
+          trades: b2sTrades,
+          wins: b2sWins,
+          winRate: b2sTrades > 0 ? b2sWins / b2sTrades : null,
+          netEv: b2sNetEv,
+          perTradeYuan: b2sNetEv != null ? 1000 * b2sNetEv : null,
+          profitFactor: b2sPf,
+          avgHoldDays: b2sAvgHold,
+          hasOpen: b2sHasOpen,
+          endWan: b2sEndWan,
+          profitWan: b2sProfitWan,
+          stratCum: b2sStratCum,
+          cagrPct: b2sCagrPct,
+          timeInMarketPct: b2sTotalDays > 0 ? (b2sDaysHeld / b2sTotalDays) * 100 : 0,
+          verdict: b2sVerdict,
+        };
+
+        const mkRangeBucket = (h13c, h15c, cnt, b13, b15) => {
+          const r13 = cnt ? h13c / cnt : null;
+          const r15 = cnt ? h15c / cnt : null;
+          return {
+            signals: cnt,
+            rate13: r13,
+            rate15: r15,
+            base13: b13,
+            base15: b15,
+            lift13: r13 != null && b13 != null ? r13 - b13 : null,
+            lift15: r15 != null && b15 != null ? r15 - b15 : null,
+          };
+        };
+        const bB13 = rDays ? bb13 / rDays : null;
+        const bB15 = rDays ? bb15 / rDays : null;
+        const sB13 = rDays ? sb13 / rDays : null;
+        const sB15 = rDays ? sb15 / rDays : null;
+        const tCnt = mbN + msN;
+        const tB13 = tCnt && bB13 != null && sB13 != null ? (mbN * bB13 + msN * sB13) / tCnt : bB13;
+        const tB15 = tCnt && bB15 != null && sB15 != null ? (mbN * bB15 + msN * sB15) / tCnt : bB15;
+        const rangeByEntry = {
+          buy: mkRangeBucket(mb13, mb15, mbN, bB13, bB15),
+          sell: mkRangeBucket(ms13, ms15, msN, sB13, sB15),
+          total: mkRangeBucket(mb13 + ms13, mb15 + ms15, tCnt, tB13, tB15),
+        };
+
+        const summarizeTrades = (trades, randNetRef) => {
+          const m = trades.length;
+          if (!m) {
+            return {
+              nIndep: 0, netEv: null, grossEv: null, randNetEv: randNetRef, alphaEv: null,
+              c5WinRate: null, netWinRate: null, avgWin: null, avgLoss: null, profitFactor: null,
+              hit15Net: null, miss15Net: null, tVs0: null, tVsRand: null,
+              stratCum: null, bhCum, endWan: null, profitWan: null, bhEndWan, cagrPct: null, bhCagrPct,
+              perTradeYuan: null, years, timeInMarketPct: 0, stockAfterSellMean: null,
+              verdict: { tone: "muted", label: "暂无独立交易样本", shortLabel: "暂无样本" },
+            };
+          }
+          let netSum = 0, grossSum = 0, c5Wins = 0, netWins = 0, winSum = 0, lossSum = 0, lossCnt = 0;
+          let h15Sum = 0, h15Cnt = 0, m15Sum = 0, m15Cnt = 0, sellStockSum = 0, sellStockCnt = 0;
+          let eq = 1;
+          for (const tr of trades) {
+            netSum += tr.net;
+            grossSum += tr.gross;
+            if (tr.gross > 0) c5Wins += 1;
+            if (tr.net > 0) { netWins += 1; winSum += tr.net; }
+            else { lossCnt += 1; lossSum += Math.abs(tr.net); }
+            if (tr.hit15 === 1) { h15Sum += tr.net; h15Cnt += 1; }
+            else if (tr.hit15 === 0) { m15Sum += tr.net; m15Cnt += 1; }
+            if (tr.isSell) { sellStockSum += tr.stockR5; sellStockCnt += 1; }
+            eq *= Math.max(0.05, 1 + tr.net / 100);
+          }
+          const netEv = netSum / m;
+          const grossEv = grossSum / m;
+          const alphaEv = randNetRef != null ? netEv - randNetRef : null;
+          let varSum = 0;
+          for (const tr of trades) {
+            const d = tr.net - netEv;
+            varSum += d * d;
+          }
+          const sd = m > 1 ? Math.sqrt(varSum / m) : 0;
+          const se = m > 1 && sd > 1e-9 ? sd / Math.sqrt(m) : null;
+          const tVs0 = se != null ? netEv / se : null;
+          const tVsRand = se != null && alphaEv != null ? alphaEv / se : null;
+          const avgWin = netWins > 0 ? winSum / netWins : null;
+          const avgLoss = lossCnt > 0 ? lossSum / lossCnt : null;
+          const profitFactor = lossSum > 1e-9 ? winSum / lossSum : (winSum > 0 ? 9.99 : null);
+          const stratCum = (eq - 1) * 100;
+          const endWan = 10 * eq;
+          const profitWan = endWan - 10;
+          const cagrPct = eq > 0 ? (Math.pow(eq, 1 / years) - 1) * 100 : null;
+          const perTradeYuan = 1000 * netEv;
+          const timeInMarketPct = holdoutDays > 0 ? Math.min(100, (m * 5 / holdoutDays) * 100) : 0;
+
+          let verdict;
+          if (m < 8) {
+            verdict = { tone: "muted", label: "样本过少 (" + m + "笔) · 仅供参考", shortLabel: "样本过少" };
+          } else if (netEv > 0 && (alphaEv == null || alphaEv > 0) && tVs0 != null && tVs0 >= 1.65 && (tVsRand == null || tVsRand >= 1.28)) {
+            verdict = { tone: "pos", label: "✓ 显著正期望 (t=" + tVs0.toFixed(2) + ")", shortLabel: "✓ 值得跟" };
+          } else if (netEv > 0 && (alphaEv == null || alphaEv > 0)) {
+            verdict = { tone: "warn", label: "◐ 温和正期望 (未达强显著)", shortLabel: "◐ 仅供参考" };
+          } else if (netEv > 0 && alphaEv != null && alphaEv <= 0) {
+            verdict = { tone: "warn", label: "⚠ 跑输无脑随机买 · 慎用", shortLabel: "⚠ 跑输瞎买" };
+          } else {
+            verdict = { tone: "neg", label: "✗ 扣费后负期望 · 仅观察", shortLabel: "✗ 不建议跟" };
+          }
+
+          return {
+            nIndep: m,
+            netEv,
+            grossEv,
+            randNetEv: randNetRef,
+            alphaEv,
+            c5WinRate: c5Wins / m,
+            netWinRate: netWins / m,
+            avgWin,
+            avgLoss,
+            profitFactor,
+            hit15Net: h15Cnt > 0 ? h15Sum / h15Cnt : null,
+            miss15Net: m15Cnt > 0 ? m15Sum / m15Cnt : null,
+            tVs0,
+            tVsRand,
+            stratCum,
+            bhCum,
+            endWan,
+            profitWan,
+            bhEndWan,
+            cagrPct,
+            bhCagrPct,
+            perTradeYuan,
+            years,
+            timeInMarketPct,
+            stockAfterSellMean: sellStockCnt > 0 ? sellStockSum / sellStockCnt : null,
+            verdict,
+          };
+        };
+
+        const nTotB = totIndep.filter((t) => !t.isSell).length;
+        const nTotS = totIndep.length - nTotB;
+        const randTotNet = (totIndep.length && randBuyNet != null && randSellNet != null)
+          ? (nTotB * randBuyNet + nTotS * randSellNet) / totIndep.length
+          : randBuyNet;
+
+        const tpTrades = tpRets.length;
+        const tpEndWan = tpTrades > 0 ? 10 * tpEq : null;
+        const tpProfitWan = tpEndWan != null ? tpEndWan - 10 : null;
+        const tpNetEv = meanArr(tpRets);
+        const tpRandNetEv = meanArr(randTpNets);
+        const tpAlphaEv = tpNetEv != null && tpRandNetEv != null ? tpNetEv - tpRandNetEv : null;
+        const tpWinRate = tpTrades > 0 ? tpWinRets.length / tpTrades : null;
+        const tpAvgWin = meanArr(tpWinRets);
+        const tpAvgLoss = meanArr(tpLossRets);
+        const tpAvgHold = tpHoldLens.length ? meanArr(tpHoldLens) : null;
+        const tpWinSum = tpWinRets.reduce((a, b) => a + b, 0);
+        const tpLossSum = tpLossRets.reduce((a, b) => a + Math.abs(b), 0);
+        const tpPf = tpLossSum > 1e-9 ? tpWinSum / tpLossSum : (tpWinSum > 0 ? 9.99 : null);
+        const firstRedExit = {
+          trades: tpTrades,
+          wins: tpWinRets.length,
+          winRate: tpWinRate,
+          netEv: tpNetEv,
+          randNetEv: tpRandNetEv,
+          alphaEv: tpAlphaEv,
+          avgWin: tpAvgWin,
+          avgLoss: tpAvgLoss,
+          avgHoldDays: tpAvgHold,
+          profitFactor: tpPf,
+          endWan: tpEndWan,
+          profitWan: tpProfitWan,
+          perTradeYuan: tpNetEv != null ? 1000 * tpNetEv : null,
+        };
+
+        return {
+          feePct: fee,
+          entryMode: eMode,
+          holdoutFrom: holdout,
+          fromDate,
+          toDate,
+          rangeLabel: visBounds.rangeLabel,
+          dateSpanText: visBounds.dateSpanText,
+          isInSample: visBounds.isInSample,
+          isShortWindow,
+          firstDate,
+          lastDate,
+          years,
+          holdoutDays,
+          bhCum,
+          bhEndWan,
+          bhCagrPct,
+          buyToSell,
+          firstRedExit,
+          range: rangeByEntry,
+          buy: summarizeTrades(buyIndep, randBuyNet),
+          sell: summarizeTrades(sellIndep, randSellNet),
+          total: summarizeTrades(totIndep, randTotNet),
+        };
+      }
+      window.computeExpectedValueSummary = computeExpectedValueSummary;
+
+      function formatHumanModelTag(data, mode) {
+        if (mode === "rules") return "自定义规则模式";
+        if (data && data.archetype_model && data.archetype_model.short_label) {
+          return data.archetype_model.short_label + (mode === "low" ? " · 低频精选" : " · 板块分模");
+        }
+        return mode === "low" ? "V4 低频狙击模型" : "V6.2 指数高频模型";
+      }
+
+      function renderHeroMetricsGrid(ruleEl, data, flags, sellFlags, opts = {}) {
+        if (!ruleEl || !data || !Array.isArray(data.time)) return;
+        const dirMode = opts.dirMode || signalFilter || "both";
+        const eMode = opts.entryMode || entryMode || "close";
+        const evAll = computeExpectedValueSummary(data, flags, sellFlags, { entryMode: eMode });
+        // A股/港股与上证指数实际只能做多（不做空）：Buy+Sell 模式下卡片统计只算做多买点，不把“假想做空卖点”的亏损混进来误导收益
+        const isLongOnly = Boolean(data && (data.slug || data.market_type === "cn" || data.market_type === "hk" || data.symbol === "000001.SS"));
+        const effectiveDir = (isLongOnly && dirMode === "both") ? "buy" : dirMode;
+        const focusEv = effectiveDir === "buy" ? evAll.buy : effectiveDir === "sell" ? evAll.sell : evAll.total;
+        const focusRs = effectiveDir === "buy" ? evAll.range.buy : effectiveDir === "sell" ? evAll.range.sell : evAll.range.total;
+        const fmtR = (v) => (v == null ? "—" : (v * 100).toFixed(1) + "%");
+        const fmtWan = (v) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(1) + "万");
+        const fmtSignedWan = (v) => (v == null || !Number.isFinite(v) ? "—" : (v >= 0 ? "净赚 +" : "净亏 −") + Math.abs(v).toFixed(1) + "万");
+        const fmtYuan = (v) => {
+          if (v == null || !Number.isFinite(v)) return "—";
+          const a = Math.abs(Math.round(v));
+          return "约 " + (v >= 0 ? "+" : "−") + a.toLocaleString("en-US") + " 元/次";
+        };
+        const rangePrefix = evAll.rangeLabel || ((evAll.firstDate || evAll.holdoutFrom || "").slice(0, 4) + "起");
+        const entryTag = eMode === "close" ? "尾盘买" : "开盘买";
+        const dirTitle = effectiveDir === "buy" ? entryTag + "做多(拿5天)" : effectiveDir === "sell" ? entryTag + "卖点避险(假设做空5天)" : entryTag + "波段(拿5天)";
+
+        const makeCard = ({ title, tagText, tagTone, bigText, bigTone, deltaText, deltaTone, subLines, cardCls }) => {
+          const card = document.createElement("div");
+          card.className = "hero-card" + (cardCls ? " " + cardCls : "");
+
+          const head = document.createElement("div");
+          head.className = "hero-card-head";
+          const tEl = document.createElement("span");
+          tEl.className = "hero-card-title";
+          tEl.textContent = title;
+          head.appendChild(tEl);
+          if (tagText) {
+            const tg = document.createElement("span");
+            tg.className = "hero-tag" + (tagTone ? " " + tagTone : "");
+            tg.textContent = tagText;
+            head.appendChild(tg);
+          }
+          card.appendChild(head);
+
+          const main = document.createElement("div");
+          main.className = "hero-card-main";
+          const bEl = document.createElement("span");
+          bEl.className = "hero-big" + (bigTone ? " " + bigTone : "");
+          bEl.textContent = bigText;
+          main.appendChild(bEl);
+          if (deltaText) {
+            const dEl = document.createElement("span");
+            dEl.className = "hero-delta" + (deltaTone ? " " + deltaTone : "");
+            dEl.textContent = deltaText;
+            main.appendChild(dEl);
+          }
+          card.appendChild(main);
+
+          const sub = document.createElement("div");
+          sub.className = "hero-card-sub";
+          subLines.forEach((parts) => {
+            const line = document.createElement("div");
+            parts.forEach((p) => {
+              if (typeof p === "string") {
+                line.appendChild(document.createTextNode(p));
+              } else {
+                const st = document.createElement("strong");
+                st.textContent = p.b;
+                line.appendChild(st);
+              }
+            });
+            sub.appendChild(line);
+          });
+          card.appendChild(sub);
+          return card;
+        };
+
+        const evCls = evToneClass(focusEv);
+        const vTone = focusEv.verdict.tone === "pos" ? "pos" : focusEv.verdict.tone === "neg" ? "neg" : focusEv.verdict.tone === "warn" ? "warn" : "";
+        const profTone = focusEv.profitWan == null ? "" : (focusEv.profitWan >= 0 ? "pos" : "neg");
+
+        const card1Line2 = [];
+        if (evAll.buyToSell && evAll.buyToSell.endWan != null) {
+          card1Line2.push("买进拿到卖点全清(不做空) ", { b: fmtWan(evAll.buyToSell.endWan) });
+          if (evAll.bhEndWan != null) {
+            card1Line2.push(" · 死拿 ", { b: fmtWan(evAll.bhEndWan) });
+          }
+        } else if (evAll.bhEndWan != null) {
+          card1Line2.push("同期死拿 ", { b: "10万→" + fmtWan(evAll.bhEndWan) });
+          if (evAll.bhCagrPct != null) {
+            card1Line2.push(" (年化 " + fmtSignedPct(evAll.bhCagrPct, 1) + ")");
+          }
+        } else {
+          card1Line2.push("已实扣每笔 0.20% 双边佣金印花税");
+        }
+
+        const alphaTone = focusEv.alphaEv == null ? "" : (focusEv.alphaEv >= 0 ? "pos" : "neg");
+        const alphaTag = focusEv.alphaEv == null
+          ? ""
+          : (focusEv.alphaEv >= 0 ? "跑赢瞎买 " : "跑输瞎买 ") + fmtSignedPct(focusEv.alphaEv);
+
+        const lift15Tone = focusRs.lift15 == null ? "" : (focusRs.lift15 >= 0 ? "pos" : "neg");
+        const lift15Tag = focusRs.lift15 == null
+          ? ""
+          : "比瞎买" + (focusRs.lift15 >= 0 ? "高 +" : "低 −") + Math.abs(focusRs.lift15 * 100).toFixed(1) + "%";
+
+        ruleEl.textContent = "";
+        ruleEl.title = "当前统计区间：" + (evAll.firstDate || evAll.fromDate) + " ~ " + (evAll.lastDate || evAll.toDate) + "（随下方 3M/1Y/5Y/All 及 K 线缩放拖拽实时重算，已实扣 0.20% 双边费率；点击可展开规则开关）";
+
+        const b2s = evAll.buyToSell;
+        const showB2sHero = dirMode !== "sell" && b2s;
+
+        // 卡片 1：按系统建议「买点全买 → 卖点全清（不做空）」真实账户收益与每轮期望
+        if (showB2sHero) {
+          const b2sTone = b2s.verdict.tone === "pos" ? "pos" : b2s.verdict.tone === "neg" ? "neg" : b2s.verdict.tone === "warn" ? "warn" : "";
+          const b2sCardCls = b2s.verdict.tone === "pos" ? "ev-pos" : b2s.verdict.tone === "neg" ? "ev-neg" : b2s.verdict.tone === "warn" ? "ev-warn" : "";
+          const b2sProfTone = b2s.profitWan == null ? "" : (b2s.profitWan >= 0 ? "pos" : "neg");
+          const b2sLine1 = b2s.trades > 0
+            ? [
+                "每轮均赚 ", { b: fmtSignedPct(b2s.netEv) },
+                " (" + fmtYuan(b2s.perTradeYuan).replace("约 ", "").replace("/次", "") + ") · ",
+                { b: b2s.trades + " 轮" },
+                b2s.avgHoldDays != null ? (" · 均持 " + b2s.avgHoldDays + " 天") : "",
+                b2s.hasOpen ? " (含持仓)" : "",
+              ]
+            : ["当前视野内无完整买卖信号（可点 1Y / 5Y / All 查看更长区间）"];
+          const b2sLine2 = [
+            "胜率 ", { b: fmtR(b2s.winRate) },
+            " · 盈亏比 ", { b: b2s.profitFactor != null ? b2s.profitFactor.toFixed(2) + " 倍" : "—" },
+            evAll.bhEndWan != null ? " · 死拿 " : "",
+            evAll.bhEndWan != null ? { b: fmtWan(evAll.bhEndWan) } : "",
+          ].filter((x) => x !== "");
+          ruleEl.appendChild(makeCard({
+            title: "投 10 万 · " + rangePrefix + " 按建议一买一卖",
+            tagText: b2s.verdict.shortLabel,
+            tagTone: b2sTone,
+            bigText: b2s.endWan != null ? "变 " + fmtWan(b2s.endWan) : "区间无成交",
+            bigTone: b2sProfTone,
+            deltaText: b2s.profitWan != null ? fmtSignedWan(b2s.profitWan) : "",
+            deltaTone: b2sProfTone,
+            cardCls: b2sCardCls,
+            subLines: [b2sLine1, b2sLine2],
+          }));
+        } else {
+          ruleEl.appendChild(makeCard({
+            title: "投 10 万 · " + rangePrefix + " " + dirTitle,
+            tagText: focusEv.verdict.shortLabel || focusEv.verdict.label,
+            tagTone: vTone,
+            bigText: focusEv.endWan != null ? "变 " + fmtWan(focusEv.endWan) : "区间无成交",
+            bigTone: profTone,
+            deltaText: focusEv.profitWan != null ? fmtSignedWan(focusEv.profitWan) : "",
+            deltaTone: profTone,
+            cardCls: evCls,
+            subLines: [
+              [
+                evAll.isShortWindow ? "区间 " : "年化 ",
+                { b: fmtSignedPct(evAll.isShortWindow ? focusEv.stratCum : focusEv.cagrPct, 1) },
+                " · 共 ", { b: focusEv.nIndep + " 次" },
+                "（", { b: focusEv.timeInMarketPct.toFixed(0) + "%" }, " 时间持股，扣0.2%费）",
+              ],
+              card1Line2,
+            ],
+          }));
+        }
+
+        // 卡片 2：固定 5 天短线波段（只看买点，固定拿满 5 天收盘平仓）
+        ruleEl.appendChild(makeCard({
+          title: "固定拿 5 天波段（" + entryTag + "单次期望）",
+          tagText: alphaTag,
+          tagTone: alphaTone,
+          bigText: fmtSignedPct(focusEv.netEv),
+          bigTone: focusEv.netEv == null ? "" : (focusEv.netEv >= 0 ? "pos" : "neg"),
+          deltaText: focusEv.endWan != null ? ("10万→" + fmtWan(focusEv.endWan)) : (focusEv.perTradeYuan != null ? fmtYuan(focusEv.perTradeYuan) : ""),
+          deltaTone: profTone,
+          cardCls: evCls,
+          subLines: [
+            [
+              "第 5 天真赚钱概率 ", { b: fmtR(focusEv.c5WinRate) },
+              " · 盈亏比 ", { b: focusEv.profitFactor != null ? focusEv.profitFactor.toFixed(2) + " 倍" : "—" },
+              " · 共 ", { b: focusEv.nIndep + " 次" },
+            ],
+            [
+              focusEv.perTradeYuan != null ? fmtYuan(focusEv.perTradeYuan) : "扣0.2%费",
+              " · ", evAll.isShortWindow ? "区间 " : "年化 ",
+              { b: fmtSignedPct(evAll.isShortWindow ? focusEv.stratCum : focusEv.cagrPct, 1) },
+              "（仅 ", { b: focusEv.timeInMarketPct.toFixed(0) + "%" }, " 持股）",
+            ],
+          ],
+        }));
+
+        // 卡片 3：见红即卖（5 天内首次真翻红尾盘卖，5 天都不红则第 5 天收盘强平，真实落袋收益）
+        const tp = evAll.firstRedExit;
+        const tpAlphaTone = tp && tp.alphaEv != null ? (tp.alphaEv >= 0 ? "pos" : "neg") : "";
+        const tpAlphaTag = tp && tp.alphaEv != null
+          ? (tp.alphaEv >= 0 ? "跑赢瞎买 " : "跑输瞎买 ") + fmtSignedPct(tp.alphaEv)
+          : "";
+        const tpProfTone = tp && tp.profitWan != null ? (tp.profitWan >= 0 ? "pos" : "neg") : "";
+        const tpCardCls = tp && tp.trades >= 5
+          ? (tp.netEv > 0 && (tp.alphaEv == null || tp.alphaEv > 0) ? "ev-pos" : (tp.netEv <= 0 ? "ev-neg" : "ev-warn"))
+          : "";
+        ruleEl.appendChild(makeCard({
+          title: "见红即卖（5天内翻红就卖·不红第5天强平）",
+          tagText: tpAlphaTag || lift15Tag,
+          tagTone: tpAlphaTag ? tpAlphaTone : lift15Tone,
+          bigText: tp && tp.endWan != null ? "变 " + fmtWan(tp.endWan) : "区间无成交",
+          bigTone: tpProfTone,
+          deltaText: tp && tp.netEv != null ? (fmtSignedPct(tp.netEv) + "/次") : "",
+          deltaTone: tp && tp.netEv != null ? (tp.netEv >= 0 ? "pos" : "neg") : "",
+          cardCls: tpCardCls,
+          subLines: [
+            [
+              "见红止盈率 ", { b: fmtR(tp ? tp.winRate : null) },
+              " · 共 ", { b: (tp ? tp.trades : 0) + " 次" },
+              tp && tp.avgHoldDays != null ? (" · 均持 " + tp.avgHoldDays.toFixed(1) + " 天") : "",
+            ],
+            [
+              "止盈均赚 ", { b: fmtSignedPct(tp ? tp.avgWin : null) },
+              " · 第5天强平均亏 ", { b: fmtSignedPct(tp ? tp.avgLoss : null) },
+              tp && tp.profitFactor != null ? (" · 盈亏比 " + tp.profitFactor.toFixed(2)) : "",
+            ],
+          ],
+        }));
+
+        const archEl = document.querySelector("#pane-arch-tag");
+        if (archEl) {
+          archEl.textContent = formatHumanModelTag(data, opts.mode || engineMode);
+        }
+      }
+      window.renderHeroMetricsGrid = renderHeroMetricsGrid;
+
+      function fmtSignedPct(v, digits = 2) {
+        if (v == null || !Number.isFinite(v)) return "—";
+        return (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(digits) + "%";
+      }
+
+      function evToneClass(bucket) {
+        if (!bucket || bucket.netEv == null || bucket.nIndep < 5) return "";
+        if (bucket.verdict && bucket.verdict.tone === "pos") return "ev-pos";
+        if (bucket.netEv <= 0 || (bucket.alphaEv != null && bucket.alphaEv < -0.25)) return "ev-neg";
+        return "ev-warn";
+      }
+
+      function renderEvFormulaLine(bucket) {
+        const box = document.createElement("div");
+        box.className = "ev-formula-box";
+        if (!bucket || !bucket.nIndep || bucket.netEv == null) {
+          box.textContent = "期望公式：EV = 胜率 × 均赚 − 败率 × 均亏（当前无已结算独立样本）";
+          return box;
+        }
+        const wr = (bucket.netWinRate * 100).toFixed(1) + "%";
+        const lr = ((1 - bucket.netWinRate) * 100).toFixed(1) + "%";
+        const aw = bucket.avgWin != null ? "+" + bucket.avgWin.toFixed(2) + "%" : "—";
+        const al = bucket.avgLoss != null ? bucket.avgLoss.toFixed(2) + "%" : "—";
+        box.textContent = "期望公式 EV = " + wr + " × (" + aw + ") − " + lr + " × (" + al + ") = " + fmtSignedPct(bucket.netEv) + " / 5天";
+        const sub = document.createElement("span");
+        sub.className = "ev-f-muted";
+        const hPart = bucket.hit15Net != null ? "1~5d命中均收 " + fmtSignedPct(bucket.hit15Net) : "";
+        const mPart = bucket.miss15Net != null ? "未中均亏 " + fmtSignedPct(bucket.miss15Net) : "";
+        sub.textContent = [
+          "去5日重叠独立 " + bucket.nIndep + " 笔 · 已扣 0.20% 双边费",
+          hPart && mPart ? (hPart + " / " + mPart) : (hPart || mPart),
+        ].filter(Boolean).join(" · ");
+        box.appendChild(sub);
+        return box;
+      }
+
       function computeOosModeStats(data, buyFlags, sellFlags) {
         const holdout = (data.summary && data.summary.holdout_from) || "2015-01-01";
-        let bN = 0, bHit5 = 0, bHit35 = 0, bRetSum = 0, bRetN = 0, upTot = 0;
-        let sN = 0, sHit5 = 0;
+        let bN = 0, bHit5 = 0, bHit13 = 0, bHit15 = 0, bRetSum = 0, bRetN = 0, upTot = 0;
+        let base13 = 0, base15 = 0, sBase15 = 0;
+        let sN = 0, sHit5 = 0, sHit15 = 0;
+        const hasRange = Array.isArray(data.hit_1_5);
         for (let i = 0; i < (data.time || []).length; i += 1) {
           if (data.time[i] < holdout) continue;
           const out = data.outcome ? data.outcome[i] : null;
           const h3 = data.hit3 ? data.hit3[i] === 1 : false;
+          const r13 = hasRange ? data.hit_1_3[i] : null;
+          const r15 = hasRange ? data.hit_1_5[i] : null;
+          const sr15 = hasRange && Array.isArray(data.sell_hit_1_5) ? data.sell_hit_1_5[i] : null;
           const base = data.base_close ? data.base_close[i] : null;
           const c5 = data.close5 ? data.close5[i] : null;
           if (out !== null && out !== undefined) {
             upTot += 1;
+            if (r13 === 1) base13 += 1;
+            if (r15 === 1) base15 += 1;
+            if (sr15 === 1) sBase15 += 1;
             if (buyFlags && buyFlags[i]) {
               bN += 1;
               bHit5 += out;
-              if (out === 1 || h3) bHit35 += 1;
+              if (hasRange && r13 !== null) bHit13 += r13;
+              else if (h3) bHit13 += 1;
+              if (hasRange && r15 !== null) bHit15 += r15;
+              else if (out === 1 || h3) bHit15 += 1;
               if (base && c5) { bRetSum += (c5 / base - 1) * 100; bRetN += 1; }
             }
           }
@@ -2659,19 +3747,33 @@
             if (sellFlags && sellFlags[i]) {
               sN += 1;
               if (c5 < base) sHit5 += 1;
+              if (hasRange && sr15 !== null) sHit15 += sr15;
+              else if (c5 < base) sHit15 += 1;
             }
           }
         }
         const yrs = Math.max(1, upTot / 252);
         const pctStr = (num, den) => (den > 0 ? ((num / den) * 100).toFixed(1) + "%" : "—");
+        const liftStr = (num, den, bNum, bDen) => {
+          if (!den || !bDen) return "—";
+          const d = (num / den - bNum / bDen) * 100;
+          return (d >= 0 ? "+" : "−") + Math.abs(d).toFixed(1) + "pp";
+        };
         const avgStr = bRetN > 0 ? ((bRetSum / bRetN >= 0 ? "+" : "−") + Math.abs(bRetSum / bRetN).toFixed(2) + "%") : "—";
+        const ev = computeExpectedValueSummary(data, buyFlags, sellFlags);
         return {
-          buyCalls: bN + " 次",
+          buyCalls: bN + " 次 (" + ev.buy.nIndep + "独立)",
           perYear: (bN / yrs).toFixed(1) + " 次/年",
+          hit13WithLift: pctStr(bHit13, bN) + " (" + liftStr(bHit13, bN, base13, upTot) + ")",
+          hit15WithLift: pctStr(bHit15, bN) + " (" + liftStr(bHit15, bN, base15, upTot) + ")",
+          base13_15: pctStr(base13, upTot) + " / " + pctStr(base15, upTot),
           hit5: pctStr(bHit5, bN),
-          hit35: pctStr(bHit35, bN),
           avgRet: avgStr,
-          sellSummary: sN + " 次 (" + pctStr(sHit5, sN) + ")",
+          netEvStr: fmtSignedPct(ev.buy.netEv) + " (" + fmtSignedPct(ev.buy.alphaEv) + ")",
+          pfStr: ev.buy.profitFactor != null ? ev.buy.profitFactor.toFixed(2) + " (" + (ev.buy.c5WinRate * 100).toFixed(1) + "%)" : "—",
+          cumStr: fmtSignedPct(ev.buy.stratCum, 1) + " (" + ev.buy.timeInMarketPct.toFixed(0) + "%在场)",
+          sellSummary: sN + " 次 (EV " + fmtSignedPct(ev.sell.netEv) + ")",
+          ev,
         };
       }
 
@@ -2680,54 +3782,199 @@
         const ch = data.champion;
         const hf = computeOosModeStats(data, ch.buy_flag, ch.sell_flag || []);
         const lf = computeOosModeStats(data, ch.sniper_buy_flag || [], ch.sniper_sell_flag || []);
-        const blk = addBlock(aside, "高频模式 vs 低频模式（2015+ 样本外对比）");
+        const activeFlags = engineMode === "rules"
+          ? (latestRuleFlags.flags.length ? latestRuleFlags.flags : (data.flag || []))
+          : engineMode === "low"
+            ? (ch.sniper_buy_flag || [])
+            : (ch.buy_flag || []);
+        const activeSellFlags = engineMode === "rules"
+          ? (latestRuleFlags.sellFlags.length ? latestRuleFlags.sellFlags : (data.sell_flag || []))
+          : engineMode === "low"
+            ? (ch.sniper_sell_flag || [])
+            : (ch.sell_flag || []);
+        const activeEv = computeExpectedValueSummary(data, activeFlags, activeSellFlags);
+        const isLongOnlyIdx = Boolean(data && data.symbol === "000001.SS");
+        const effIdxDir = (isLongOnlyIdx && signalFilter === "both") ? "buy" : signalFilter;
+        const focusEv = effIdxDir === "buy" ? activeEv.buy : effIdxDir === "sell" ? activeEv.sell : activeEv.total;
+        const focusRangeB = effIdxDir === "buy" ? activeEv.range.buy : effIdxDir === "sell" ? activeEv.range.sell : activeEv.range.total;
+        const modeLbl = engineMode === "low" ? "低频模式" : engineMode === "rules" ? "规则开关" : "高频模式";
+        const dirLbl = effIdxDir === "buy" ? (isLongOnlyIdx && signalFilter === "both" ? "看涨做多(不做空)" : "仅看涨") : effIdxDir === "sell" ? "仅看跌" : "买+卖合计";
+        const winLbl = activeEv.rangeLabel ? (" · " + activeEv.rangeLabel) : "";
+
+        const blk = addBlock(aside, "5d 赚钱期望 (EV) · " + modeLbl + " · " + dirLbl + winLbl);
+
+        const badgeRow = document.createElement("div");
+        badgeRow.className = "stk-badge-row";
+        const vPill = document.createElement("span");
+        vPill.className = "stk-pill " + (focusEv.verdict.tone === "pos" ? "bull" : focusEv.verdict.tone === "neg" ? "bear" : focusEv.verdict.tone === "warn" ? "warn" : "");
+        vPill.textContent = focusEv.verdict.label;
+        badgeRow.appendChild(vPill);
+        if (focusEv.tVsRand != null) {
+          const tPill = document.createElement("span");
+          tPill.className = "stk-pill";
+          tPill.textContent = "超随机 t=" + focusEv.tVsRand.toFixed(2) + " · 扣0.20%费";
+          badgeRow.appendChild(tPill);
+        }
+        blk.appendChild(badgeRow);
+
+        const kpiGrid = document.createElement("div");
+        kpiGrid.className = "stk-kpi-grid";
+        const fmtPct1 = (v) => (v == null ? "—" : (v * 100).toFixed(1) + "%");
+        const evCls = evToneClass(focusEv);
+        const kpis = [
+          {
+            lbl: "5d 单笔净期望 EV (扣0.2%费)",
+            val: fmtSignedPct(focusEv.netEv),
+            sub: "随机基准 " + fmtSignedPct(focusEv.randNetEv) + " · 超额 " + fmtSignedPct(focusEv.alphaEv),
+            cardCls: evCls,
+            valCls: focusEv.netEv == null ? "" : (focusEv.netEv > 0 ? "pos" : "neg"),
+          },
+          {
+            lbl: "盈亏比 PF / 5d 定点胜率",
+            val: focusEv.profitFactor != null ? "PF " + focusEv.profitFactor.toFixed(2) : "—",
+            sub: "c5胜率 " + fmtPct1(focusEv.c5WinRate) + " · 赚" + fmtSignedPct(focusEv.avgWin) + " / 亏−" + (focusEv.avgLoss != null ? focusEv.avgLoss.toFixed(2) + "%" : "—"),
+            cardCls: "",
+            valCls: focusEv.profitFactor != null ? (focusEv.profitFactor >= 1.3 ? "pos" : focusEv.profitFactor < 1 ? "neg" : "warn") : "",
+          },
+          {
+            lbl: "1~5d 区间命中 (vs 基准)",
+            val: fmtPct1(focusRangeB.rate15),
+            sub: "无脑基准 " + fmtPct1(focusRangeB.base15) + " · 命中均收 " + fmtSignedPct(focusEv.hit15Net),
+            cardCls: "",
+            valCls: "",
+          },
+          {
+            lbl: "去重叠累计复利 vs 死拿",
+            val: fmtSignedPct(focusEv.stratCum, 1),
+            sub: "死拿 " + fmtSignedPct(focusEv.bhCum, 1) + " · 独立" + focusEv.nIndep + "笔 (" + focusEv.timeInMarketPct.toFixed(0) + "%在场)",
+            cardCls: "",
+            valCls: focusEv.stratCum != null ? (focusEv.stratCum > 0 ? "pos" : "neg") : "",
+          },
+        ];
+        kpis.forEach((k) => {
+          const card = document.createElement("div");
+          card.className = "stk-kpi-card" + (k.cardCls ? " " + k.cardCls : "");
+          const lEl = document.createElement("div");
+          lEl.className = "stk-kpi-lbl";
+          lEl.textContent = k.lbl;
+          const vEl = document.createElement("div");
+          vEl.className = "stk-kpi-val" + (k.valCls ? " " + k.valCls : "");
+          vEl.textContent = k.val;
+          const sEl = document.createElement("div");
+          sEl.className = "stk-kpi-sub";
+          sEl.textContent = k.sub;
+          card.appendChild(lEl);
+          card.appendChild(vEl);
+          card.appendChild(sEl);
+          kpiGrid.appendChild(card);
+        });
+        blk.appendChild(kpiGrid);
+        blk.appendChild(renderEvFormulaLine(focusEv));
+
         const hfHead = engineMode === "high" ? "高频模式 ●" : "高频模式";
         const lfHead = engineMode === "low" ? "低频模式 ●" : "低频模式";
-        blk.appendChild(makeTable([
-          ["看涨出手总数", hf.buyCalls, lf.buyCalls],
-          ["年均出手频次", hf.perYear, lf.perYear],
-          ["5d 收盘胜率", hf.hit5, lf.hit5],
-          ["d3/d5 止盈胜率", hf.hit35, lf.hit35],
-          ["5d 单笔均收益", hf.avgRet, lf.avgRet],
-          ["看跌次数 (胜率)", hf.sellSummary, lf.sellSummary],
-        ], ["2015+ 盲测指标", hfHead, lfHead]));
+        blk.appendChild(wrapScrollTable(makeTable([
+          ["看涨 5d 净期望 (超随机)", hf.netEvStr, lf.netEvStr],
+          ["看涨盈亏比 PF (c5胜率)", hf.pfStr, lf.pfStr],
+          ["去重叠复利 (场内占比)", hf.cumStr, lf.cumStr],
+          ["看涨出手总数 (独立笔)", hf.buyCalls, lf.buyCalls],
+          ["1~3d 命中率 (Lift)", hf.hit13WithLift, lf.hit13WithLift],
+          ["1~5d 命中率 (Lift)", hf.hit15WithLift, lf.hit15WithLift],
+          ["无脑基准 (1~3 / 1~5d)", hf.base13_15, lf.base13_15],
+          ["看跌 (5d 净期望 EV)", hf.sellSummary, lf.sellSummary],
+        ], ["2015+ 样本外指标", hfHead, lfHead]), "指数高低频期望与命中率对照表"));
         const note = document.createElement("div");
         note.className = "note";
-        note.textContent = "高频模式采用 V6.2 纯量价被迫交易与跨资产共振门控元集成（100% 剔除新闻因子，融合分层球面 K 线量化 BSQ、VWAP 成交重心、A股两融 T-2 去杠杆 + 红利抱团否决、跨资产相关性边密度 FUSED 迟滞状态机 + Qlib158 VSUMD5 缩量衰竭过滤与 5 路分歧度下界 LCB，2015+ 样本外 5d 胜率全面达 72.5%–75.6%）；低频模式采用 V4 3.2x 假阳性重罚精选（仅在极端错杀共振时出手）。";
+        note.textContent = "所有期望 EV 均按 Open[T]→Close[T+4] 去 5 日重叠独立交易、实扣 0.20% 双边费率计算；1~5d 区间命中自带 ~80% 随机底分，请优先结合「5d 净期望 EV」「超随机超额」与「盈亏比 PF」决策。";
         blk.appendChild(note);
       }
 
       function computeStockRangeTally(data, buyFlags, sellFlags) {
         const holdout = (data.summary && data.summary.holdout_from) || "1900-01-01";
-        const tally = (pairs) => {
+        const erfApprox = (x) => {
+          const sign = x < 0 ? -1 : 1;
+          const ax = Math.abs(x);
+          const t = 1 / (1 + 0.3275911 * ax);
+          const y = 1 - (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) * Math.exp(-ax * ax);
+          return sign * y;
+        };
+        const tally = (pairs, base13, base35, base15) => {
           const m = pairs.length;
-          if (!m) return { signals: 0, hits13: 0, hits35: 0, hits15: 0, misses: 0, rate13: null, rate35: null, rate15: null, missRate: null };
+          if (!m) {
+            return {
+              signals: 0, hits13: 0, hits35: 0, hits15: 0, misses: 0,
+              rate13: null, rate35: null, rate15: null, missRate: null,
+              base13, base35, base15,
+              lift13: null, lift35: null, lift15: null,
+              nEff: 0, tStat15: null, pVal15: null, significant15: false,
+            };
+          }
           let c13 = 0, c35 = 0, c15 = 0;
           pairs.forEach(([i, isS]) => {
             if ((isS ? data.sell_hit_1_3[i] : data.hit_1_3[i]) === 1) c13 += 1;
             if ((isS ? data.sell_hit_3_5[i] : data.hit_3_5[i]) === 1) c35 += 1;
             if ((isS ? data.sell_hit_1_5[i] : data.hit_1_5[i]) === 1) c15 += 1;
           });
+          const r13 = c13 / m, r35 = c35 / m, r15 = c15 / m;
+          const nEff = Math.max(1, m / 5);
+          let tStat15 = null, pVal15 = null, significant15 = false;
+          if (base15 != null) {
+            const se = Math.sqrt(Math.max(base15 * (1 - base15), 1e-4) / nEff);
+            tStat15 = se > 1e-9 ? (r15 - base15) / se : 0;
+            pVal15 = 1 - 0.5 * (1 + erfApprox(tStat15 / Math.SQRT2));
+            significant15 = nEff >= 6 && tStat15 >= 1.28;
+          }
           return {
             signals: m,
             hits13: c13,
             hits35: c35,
             hits15: c15,
             misses: m - c15,
-            rate13: c13 / m,
-            rate35: c35 / m,
-            rate15: c15 / m,
+            rate13: r13,
+            rate35: r35,
+            rate15: r15,
             missRate: (m - c15) / m,
+            base13,
+            base35,
+            base15,
+            lift13: base13 != null ? r13 - base13 : null,
+            lift35: base35 != null ? r35 - base35 : null,
+            lift15: base15 != null ? r15 - base15 : null,
+            nEff,
+            tStat15,
+            pVal15,
+            significant15,
           };
         };
         const bPairs = [], sPairs = [];
+        let uN = 0, bb13 = 0, bb35 = 0, bb15 = 0, sb13 = 0, sb35 = 0, sb15 = 0;
         for (let i = 0; i < (data.time || []).length; i += 1) {
           if (data.time[i] < holdout) continue;
           if (data.hit_1_5[i] === null || data.hit_1_5[i] === undefined) continue;
+          uN += 1;
+          if (data.hit_1_3[i] === 1) bb13 += 1;
+          if (data.hit_3_5 && data.hit_3_5[i] === 1) bb35 += 1;
+          if (data.hit_1_5[i] === 1) bb15 += 1;
+          if (data.sell_hit_1_3 && data.sell_hit_1_3[i] === 1) sb13 += 1;
+          if (data.sell_hit_3_5 && data.sell_hit_3_5[i] === 1) sb35 += 1;
+          if (data.sell_hit_1_5 && data.sell_hit_1_5[i] === 1) sb15 += 1;
           if (buyFlags && buyFlags[i]) bPairs.push([i, false]);
           else if (sellFlags && sellFlags[i]) sPairs.push([i, true]);
         }
-        return { total: tally(bPairs.concat(sPairs)), buy: tally(bPairs), sell: tally(sPairs) };
+        const bB13 = uN ? bb13 / uN : null, bB35 = uN ? bb35 / uN : null, bB15 = uN ? bb15 / uN : null;
+        const sB13 = uN ? sb13 / uN : null, sB35 = uN ? sb35 / uN : null, sB15 = uN ? sb15 / uN : null;
+        const totN = bPairs.length + sPairs.length;
+        const wb = totN ? bPairs.length / totN : 1;
+        const ws = totN ? sPairs.length / totN : 0;
+        const tB13 = bB13 != null && sB13 != null ? wb * bB13 + ws * sB13 : bB13;
+        const tB35 = bB35 != null && sB35 != null ? wb * bB35 + ws * sB35 : bB35;
+        const tB15 = bB15 != null && sB15 != null ? wb * bB15 + ws * sB15 : bB15;
+        return {
+          sessions: uN,
+          total: tally(bPairs.concat(sPairs), tB13, tB35, tB15),
+          buy: tally(bPairs, bB13, bB35, bB15),
+          sell: tally(sPairs, sB13, sB35, sB15),
+        };
       }
 
       function renderStockAside(aside, marketKey, data) {
@@ -2761,45 +4008,118 @@
           return pos ? "stk-pos" : "stk-neg";
         };
 
-        // 1) 范围命中率总览
-        const bRange = addBlock(aside, "范围命中率总览 · " + modeLabel + " · " + dirLabel);
+        // 1) 赚钱期望 (EV) 与范围命中率总览
+        const fmtLiftPp = (v) => (v == null ? "—" : (v >= 0 ? "+" : "−") + Math.abs(v * 100).toFixed(1) + "pp");
+        const curEv = computeExpectedValueSummary(data, activeBuyFlags, activeSellFlags);
+        const hfEv = computeExpectedValueSummary(data, ch.buy_flag || [], ch.sell_flag || []);
+        const lfEv = computeExpectedValueSummary(data, ch.sniper_buy_flag || [], ch.sniper_sell_flag || []);
+        // 个股不做空：Buy+Sell 下右侧核心 KPI 也默认聚焦做多买点，并跟随当前图表视野范围实时重算
+        const focusEv = signalFilter === "sell" ? curEv.sell : curEv.buy;
+        const focusBucketLong = signalFilter === "sell" ? curStats.sell : curStats.buy;
+        const focusVisRange = signalFilter === "sell" ? curEv.range.sell : curEv.range.buy;
+        const asideDirLabel = signalFilter === "sell" ? "看跌卖点 (假设做空)" : "看涨买点 (只做多·不做空)";
+        const visTag = curEv.rangeLabel ? (" · " + curEv.rangeLabel) : "";
+
+        const bRange = addBlock(aside, "5d 赚钱期望 (EV) · " + modeLabel + " · " + asideDirLabel + visTag);
+
+        const am = data.archetype_model;
+        const badgeRow = document.createElement("div");
+        badgeRow.className = "stk-badge-row";
+        const pVerdict = document.createElement("span");
+        pVerdict.className = "stk-pill " + (focusEv.verdict.tone === "pos" ? "bull" : focusEv.verdict.tone === "neg" ? "bear" : focusEv.verdict.tone === "warn" ? "warn" : "");
+        pVerdict.textContent = focusEv.verdict.label;
+        badgeRow.appendChild(pVerdict);
+        if (am) {
+          const pArch = document.createElement("span");
+          pArch.className = "stk-pill";
+          pArch.textContent = (am.short_label || am.archetype) + " (" + (am.selected_family || "hybrid") + ")";
+          badgeRow.appendChild(pArch);
+        }
+        const pSig = document.createElement("span");
+        pSig.className = "stk-pill";
+        if (focusBucketLong.significant15) {
+          pSig.textContent = "1~5d 超额显著 (t=" + focusBucketLong.tStat15.toFixed(2) + ")";
+        } else {
+          pSig.style.opacity = "0.72";
+          pSig.textContent = "单股1~5d不显著 (N_eff=" + focusBucketLong.nEff.toFixed(1) + (focusBucketLong.tStat15 != null ? ", t=" + focusBucketLong.tStat15.toFixed(2) : "") + ")";
+        }
+        badgeRow.appendChild(pSig);
+        bRange.appendChild(badgeRow);
+
         const kpiGrid = document.createElement("div");
         kpiGrid.className = "stk-kpi-grid";
+        const evCardCls = evToneClass(focusEv);
         [
-          ["第 1~3 天命中率", fmtRate(focusBucket.rate13), "命中 " + focusBucket.hits13 + " / " + focusBucket.signals + " 笔"],
-          ["第 3~5 天命中率", fmtRate(focusBucket.rate35), "命中 " + focusBucket.hits35 + " / " + focusBucket.signals + " 笔"],
-          ["第 1~5 天总命中率", fmtRate(focusBucket.rate15), "命中 " + focusBucket.hits15 + " / " + focusBucket.signals + " 笔"],
-          ["1~5 天未中 (猜错)", focusBucket.misses + " 笔", "未中率 " + fmtRate(focusBucket.missRate)],
-        ].forEach(([lbl, val, sub]) => {
+          {
+            lbl: "5d 单笔净期望 EV (扣0.2%费)",
+            val: fmtSignedPct(focusEv.netEv),
+            sub: "随机基准 " + fmtSignedPct(focusEv.randNetEv) + " · 超额 " + fmtSignedPct(focusEv.alphaEv),
+            cardCls: evCardCls,
+            valCls: focusEv.netEv == null ? "" : (focusEv.netEv > 0 ? "pos" : "neg"),
+          },
+          {
+            lbl: "盈亏比 PF / 5d 定点胜率",
+            val: focusEv.profitFactor != null ? "PF " + focusEv.profitFactor.toFixed(2) : "—",
+            sub: "c5胜率 " + fmtRate(focusEv.c5WinRate) + " · 赚" + fmtSignedPct(focusEv.avgWin) + " / 亏−" + (focusEv.avgLoss != null ? focusEv.avgLoss.toFixed(2) + "%" : "—"),
+            cardCls: "",
+            valCls: focusEv.profitFactor != null ? (focusEv.profitFactor >= 1.3 ? "pos" : focusEv.profitFactor < 1 ? "neg" : "warn") : "",
+          },
+          {
+            lbl: "1~5d 区间命中 (vs 无脑基准)",
+            val: fmtRate(focusVisRange.rate15),
+            sub: "基准 " + fmtRate(focusVisRange.base15) + " (" + fmtLiftPp(focusVisRange.lift15) + ") · 未中均亏 " + fmtSignedPct(focusEv.miss15Net),
+            cardCls: "",
+            valCls: "",
+          },
+          {
+            lbl: "去重叠累计复利 vs 死拿",
+            val: fmtSignedPct(focusEv.stratCum, 1),
+            sub: "死拿 " + fmtSignedPct(focusEv.bhCum, 1) + " · 独立" + focusEv.nIndep + "笔 (" + focusEv.timeInMarketPct.toFixed(0) + "%在场)",
+            cardCls: "",
+            valCls: focusEv.stratCum != null ? (focusEv.stratCum > 0 ? "pos" : "neg") : "",
+          },
+        ].forEach((k) => {
           const card = document.createElement("div");
-          card.className = "stk-kpi-card";
+          card.className = "stk-kpi-card" + (k.cardCls ? " " + k.cardCls : "");
           const lEl = document.createElement("div");
           lEl.className = "stk-kpi-lbl";
-          lEl.textContent = lbl;
+          lEl.textContent = k.lbl;
           const vEl = document.createElement("div");
-          vEl.className = "stk-kpi-val";
-          vEl.textContent = val;
+          vEl.className = "stk-kpi-val" + (k.valCls ? " " + k.valCls : "");
+          vEl.textContent = k.val;
           const sEl = document.createElement("div");
           sEl.className = "stk-kpi-sub";
-          sEl.textContent = sub;
+          sEl.textContent = k.sub;
           card.appendChild(lEl);
           card.appendChild(vEl);
           card.appendChild(sEl);
           kpiGrid.appendChild(card);
         });
         bRange.appendChild(kpiGrid);
+        bRange.appendChild(renderEvFormulaLine(focusEv));
 
-        bRange.appendChild(makeTable([
-          ["已结算信号数", String(curStats.total.signals), String(curStats.buy.signals), String(curStats.sell.signals)],
-          ["第 1~3 天命中率", fmtRate(curStats.total.rate13), fmtRate(curStats.buy.rate13), fmtRate(curStats.sell.rate13)],
-          ["第 3~5 天命中率", fmtRate(curStats.total.rate35), fmtRate(curStats.buy.rate35), fmtRate(curStats.sell.rate35)],
-          ["第 1~5 天总命中率", fmtRate(curStats.total.rate15), fmtRate(curStats.buy.rate15), fmtRate(curStats.sell.rate15)],
-          ["1~5 天未中笔数", String(curStats.total.misses), String(curStats.buy.misses), String(curStats.sell.misses)],
-          ["高频 vs 低频 (1~5天)", fmtRate(hfStats.total.rate15), fmtRate(lfStats.total.rate15), "样本自 " + ((data.summary && data.summary.holdout_from) || "—")],
-        ], ["范围区间", "买+卖合计", "看涨 (BUY)", "看跌 (SELL)"]));
+        const fmtPf = (b) => (b.profitFactor != null ? b.profitFactor.toFixed(2) : "—");
+        const fmtWL = (b) => (b.avgWin != null || b.avgLoss != null ? fmtSignedPct(b.avgWin) + " / −" + (b.avgLoss != null ? b.avgLoss.toFixed(2) + "%" : "—") : "—");
+        const fmtHM = (b) => (b.hit15Net != null || b.miss15Net != null ? fmtSignedPct(b.hit15Net) + " / " + fmtSignedPct(b.miss15Net) : "—");
+        const b2sRowVal = curEv.buyToSell && curEv.buyToSell.trades > 0
+          ? ("10万→" + curEv.buyToSell.endWan.toFixed(1) + "万 (" + fmtSignedPct(curEv.buyToSell.netEv) + "/轮, " + curEv.buyToSell.trades + "轮)")
+          : "区间无买卖";
+        bRange.appendChild(wrapScrollTable(makeTable([
+          ["按建议一买一卖 (不做空)", b2sRowVal, "胜率 " + fmtRate(curEv.buyToSell.winRate) + " · PF " + (curEv.buyToSell.profitFactor != null ? curEv.buyToSell.profitFactor.toFixed(2) : "—"), "死拿 " + (curEv.bhEndWan != null ? "10万→" + curEv.bhEndWan.toFixed(1) + "万" : "—")],
+          ["去重叠独立交易笔数", curEv.total.nIndep + " 笔", curEv.buy.nIndep + " 笔", curEv.sell.nIndep + " 笔"],
+          ["5d 净期望 EV (扣0.2%费)", fmtSignedPct(curEv.total.netEv), fmtSignedPct(curEv.buy.netEv), fmtSignedPct(curEv.sell.netEv)],
+          ["随机基准 / 择时超额", fmtSignedPct(curEv.total.randNetEv) + " / " + fmtSignedPct(curEv.total.alphaEv), fmtSignedPct(curEv.buy.randNetEv) + " / " + fmtSignedPct(curEv.buy.alphaEv), fmtSignedPct(curEv.sell.randNetEv) + " / " + fmtSignedPct(curEv.sell.alphaEv)],
+          ["第5天定点胜率 (c5) / PF", fmtRate(curEv.total.c5WinRate) + " / " + fmtPf(curEv.total), fmtRate(curEv.buy.c5WinRate) + " / " + fmtPf(curEv.buy), fmtRate(curEv.sell.c5WinRate) + " / " + fmtPf(curEv.sell)],
+          ["盈利均赚 / 亏损均亏", fmtWL(curEv.total), fmtWL(curEv.buy), fmtWL(curEv.sell)],
+          ["1~5d 命中均收 / 未中均亏", fmtHM(curEv.total), fmtHM(curEv.buy), fmtHM(curEv.sell)],
+          ["去重叠累计复利 (死拿)", fmtSignedPct(curEv.total.stratCum, 1), fmtSignedPct(curEv.buy.stratCum, 1), curEv.sell.stockAfterSellMean != null ? "卖后原股 " + fmtSignedPct(curEv.sell.stockAfterSellMean) : "—"],
+          ["1~3d 命中率 (Lift)", fmtRate(curStats.total.rate13) + " (" + fmtLiftPp(curStats.total.lift13) + ")", fmtRate(curStats.buy.rate13) + " (" + fmtLiftPp(curStats.buy.lift13) + ")", fmtRate(curStats.sell.rate13) + " (" + fmtLiftPp(curStats.sell.lift13) + ")"],
+          ["1~5d 命中率 (Lift)", fmtRate(curStats.total.rate15) + " (" + fmtLiftPp(curStats.total.lift15) + ")", fmtRate(curStats.buy.rate15) + " (" + fmtLiftPp(curStats.buy.lift15) + ")", fmtRate(curStats.sell.rate15) + " (" + fmtLiftPp(curStats.sell.lift15) + ")"],
+          ["高频 vs 低频 (BUY EV)", fmtSignedPct(hfEv.buy.netEv) + " (超" + fmtSignedPct(hfEv.buy.alphaEv) + ")", fmtSignedPct(lfEv.buy.netEv) + " (超" + fmtSignedPct(lfEv.buy.alphaEv) + ")", "自 " + ((data.summary && data.summary.holdout_from) || "—")],
+        ], ["样本外指标", "买+卖合计", "看涨 (BUY)", "看跌 (SELL)"]), "个股期望收益与命中率汇总表"));
         const rNote = document.createElement("div");
         rNote.className = "note";
-        rNote.textContent = "判定口径：以 T 日开盘价 Open[T] 为基准，第 1~3 天内任一收盘高于开盘价即计入 1~3 天命中，第 3~5 天内任一收盘高于开盘价计入 3~5 天命中，5 天内任一收盘高于开盘价计入 1~5 天总命中（看跌反之）。";
+        rNote.textContent = "赚钱期望 EV 按去 5 日重叠独立实盘交易（Open[T] 开盘买 → Close[T+4] 第 5 天收盘卖，每笔实扣 0.20% 双边佣金/印花税/滑点）计算；SELL 列为做空视角净期望，并注明发出卖点后 5 天原股实际均涨跌。1~5d 区间命中随机底分约 75.6%，请以「5d 净期望 EV」「超随机超额」与「盈亏比 PF」为准。";
         bRange.appendChild(rNote);
 
         // 2) 所在板块景气与相对强弱分析
@@ -2884,6 +4204,9 @@
             tbl.appendChild(tbody);
             const sWrap = document.createElement("div");
             sWrap.className = "stk-tbl-wrap";
+            sWrap.tabIndex = 0;
+            sWrap.setAttribute("role", "region");
+            sWrap.setAttribute("aria-label", "所在板块基准对比表");
             sWrap.appendChild(tbl);
             bSec.appendChild(sWrap);
           }
@@ -2974,6 +4297,9 @@
           ptbl.appendChild(pbody);
           const pWrap = document.createElement("div");
           pWrap.className = "stk-tbl-wrap";
+          pWrap.tabIndex = 0;
+          pWrap.setAttribute("role", "region");
+          pWrap.setAttribute("aria-label", "同板块相邻股票对比表");
           pWrap.appendChild(ptbl);
           bPeer.appendChild(pWrap);
         }
@@ -3019,6 +4345,9 @@
         if (sigRows.length) {
           const wrap = document.createElement("div");
           wrap.className = "stk-audit-wrap";
+          wrap.tabIndex = 0;
+          wrap.setAttribute("role", "region");
+          wrap.setAttribute("aria-label", "近期历史信号逐笔范围审计表");
           const atbl = document.createElement("table");
           atbl.className = "stk-tbl";
           const ahead = document.createElement("thead");
@@ -3076,20 +4405,21 @@
         }
       }
 
-      function renderAside(marketKey, data) {
+      function renderAside(marketKey, data, opts = {}) {
         const statsBox = document.querySelector("#stats-view-inner");
         if (!statsBox) return;
+        const prevScroll = opts.preserveScroll ? statsBox.scrollTop : 0;
         statsBox.textContent = "";
         if (MARKETS[marketKey] && MARKETS[marketKey].isStock) {
           renderStockAside(statsBox, marketKey, data);
-          statsBox.scrollTop = 0;
+          statsBox.scrollTop = prevScroll;
           return;
         }
         renderFreqModeComparison(statsBox, data);
         if (marketKey === "spy") renderNdxAside(statsBox, data);
         else if (marketKey === "qqq") renderQqqAside(statsBox, data);
         else renderSsecAside(statsBox, data);
-        statsBox.scrollTop = 0;
+        statsBox.scrollTop = prevScroll;
       }
 
       // ---------------- 新闻与 5 日预测参考资料 ----------------
@@ -4170,44 +5500,60 @@
         if (!el || !data || !data.time.length) return;
         const idx = data.time.length - 1;
         const day = data.time[idx];
+        const shortDay = day.slice(5);
         const buySig = flags && flags[idx] === 1;
         const sellSig = !buySig && sellFlags && sellFlags[idx] === 1;
         const isClosed = Array.isArray(data.is_closed)
           ? Boolean(data.is_closed[idx])
           : (data.latest && data.latest.is_closed !== undefined ? Boolean(data.latest.is_closed) : true);
-        const statusTag = isClosed ? "" : " [盘中未收盘]";
-        const usRef = marketKey === "ssec" && data.latest && data.latest.us_date
-          ? " (依据美股 " + data.latest.us_date + ")"
-          : "";
         const chLatest = data.champion && data.champion.latest ? data.champion.latest : null;
         const rw = chLatest && chLatest.risk_wall ? chLatest.risk_wall : null;
-        const tpTag = chLatest && chLatest.p_tp_5d != null
-          ? " · 今日5日止盈概率 " + (Number(chLatest.p_tp_5d) * 100).toFixed(1) + "%"
-          : "";
-        const aiTag = chLatest && chLatest.p_up_5d != null
-          ? " · 今日实时看涨概率 " + (Number(chLatest.p_up_5d) * 100).toFixed(1) + "%" + tpTag + "（当天打分，非历史命中率）"
-          : "";
-        el.title = chLatest && chLatest.p_up_5d != null
-          ? "仅代表模型对今日的实时看涨/止盈概率估计，不等于下方历史回测命中率；未达触发阈值时显示观望(HOLD)。"
-          : "";
-        const rwActiveTag = rw
-          ? (" · 风控仓位 ≤" + Math.round(Number(rw.active_cap_if_triggered_pct || 0)) + "% (止损 -" + Number(rw.stop_loss_pct || 0).toFixed(1) + "%" + (rw.drift_tripped ? " · ⚠DRIFT降级" : "") + ")")
-          : "";
-        const rwWaitTag = (rw && rw.drift_tripped) ? " · [⚠DRIFT回撤保护]" : "";
-        const modePrefix = (chLatest && engineMode === "low")
-          ? "[低频模式] "
-          : (chLatest && engineMode === "high") ? "[高频模式] " : "";
-        const waitWord = engineMode === "low" ? "低频待机 (未达极端阈值)" : "观望 (HOLD)";
-        if (buySig) {
-          el.style.color = "var(--green-text)";
-          el.textContent = modePrefix + day + statusTag + usRef + " → ▲ 今日信号: 买入 (BUY)" + aiTag + rwActiveTag;
-        } else if (sellSig) {
-          el.style.color = "var(--red)";
-          el.textContent = modePrefix + day + statusTag + usRef + " → ▼ 今日信号: 卖出 (SELL)" + aiTag + rwActiveTag;
-        } else {
-          el.style.color = "var(--muted)";
-          el.textContent = modePrefix + day + statusTag + usRef + " → 今日信号: " + waitWord + aiTag + rwWaitTag;
+
+        el.textContent = "";
+        el.style.color = "";
+        el.dataset.state = buySig ? "buy" : sellSig ? "sell" : "hold";
+
+        const act = document.createElement("span");
+        act.className = "live-action";
+        act.textContent = buySig
+          ? "▲ 今日买入 BUY"
+          : sellSig
+            ? "▼ 今日卖出 SELL"
+            : (engineMode === "low" ? "低频待机 HOLD" : "今日观望 HOLD");
+        el.appendChild(act);
+
+        const dt = document.createElement("span");
+        dt.className = "live-meta";
+        dt.textContent = shortDay + (isClosed ? "" : " 盘中");
+        el.appendChild(dt);
+
+        if (chLatest && chLatest.p_up_5d != null) {
+          const p5 = (Number(chLatest.p_up_5d) * 100).toFixed(1) + "%";
+          const ptp = chLatest.p_tp_5d != null ? " · 1~5d " + (Number(chLatest.p_tp_5d) * 100).toFixed(1) + "%" : "";
+          const pr = document.createElement("span");
+          pr.className = "live-prob";
+          pr.textContent = "实时5d↑ " + p5 + ptp;
+          el.appendChild(pr);
         }
+
+        if ((buySig || sellSig) && rw) {
+          const rSpan = document.createElement("span");
+          rSpan.className = "live-meta";
+          rSpan.textContent = "仓位≤" + Math.round(Number(rw.active_cap_if_triggered_pct || 0)) + "% 止损-" + Number(rw.stop_loss_pct || 0).toFixed(1) + "%";
+          el.appendChild(rSpan);
+        } else if (rw && rw.drift_tripped) {
+          const dSpan = document.createElement("span");
+          dSpan.className = "live-meta";
+          dSpan.textContent = "⚠DRIFT保护";
+          el.appendChild(dSpan);
+        }
+
+        const usRef = marketKey === "ssec" && data.latest && data.latest.us_date
+          ? "依据美股 " + data.latest.us_date + " 收盘；"
+          : "";
+        el.title =
+          day + (isClosed ? "（已收盘）" : "（盘中未收盘）") + " · " + usRef +
+          "此处概率仅为模型对今日的实时打分（非下方历史回测命中率）；未达触发阈值时显示观望。";
       }
 
       async function loadExtendedHours(marketKey, { force = false } = {}) {
@@ -4267,25 +5613,7 @@
         const modeTag = mode === "low" ? "低频模式" : "高频模式";
 
         if (Array.isArray(data.hit_1_5)) {
-          const rs = computeStockRangeTally(data, flags, sellFlags);
-          const fmtR = (v) => (v == null ? "—" : (v * 100).toFixed(1) + "%");
-          ruleEl.textContent = "";
-          ruleEl.title = "历史回测命中率：统计过去已触发且已结算的所有信号，在对应天数区间内任一收盘价高于开盘价（看跌反之）的比例。点击可展开因子面板。";
-          const line1 = document.createElement("span");
-          line1.className = "rule-line";
-          line1.textContent =
-            "历史回测命中率：总信号 " + rs.total.signals + "笔" +
-            " · 第1~3天 " + fmtR(rs.total.rate13) +
-            " · 第3~5天 " + fmtR(rs.total.rate35) +
-            " · 第1~5天 " + fmtR(rs.total.rate15) +
-            " · 未中 " + rs.total.misses + "笔";
-          const line2 = document.createElement("span");
-          line2.className = "rule-line";
-          line2.textContent =
-            "▲ 历史看涨 " + rs.buy.signals + "笔 (1~3天 " + fmtR(rs.buy.rate13) + " · 3~5天 " + fmtR(rs.buy.rate35) + " · 1~5天 " + fmtR(rs.buy.rate15) + ")" +
-            " · ▼ 历史看跌 " + rs.sell.signals + "笔 (1~5天 " + fmtR(rs.sell.rate15) + ") · " + modeTag;
-          ruleEl.appendChild(line1);
-          ruleEl.appendChild(line2);
+          renderHeroMetricsGrid(ruleEl, data, flags, sellFlags, { mode, dirMode: signalFilter });
           return;
         }
 
@@ -4493,7 +5821,9 @@
 
         document.title = cfg.docTitle;
         document.querySelector("#page-title").textContent = cfg.title;
-        document.querySelector("#pane-name").textContent = cfg.paneName;
+        const paneNameEl = document.querySelector("#pane-name");
+        paneNameEl.textContent = cfg.tabLabel || cfg.paneName;
+        paneNameEl.title = cfg.paneName || "";
         document.querySelector("#ctxbar-title").textContent = cfg.panelTitle;
         document.querySelector("#readout").textContent = IDLE_READOUT;
 
@@ -4712,9 +6042,33 @@
           });
           if (shown.data) {
             applyMarkers(shown.flags, shown.sellFlags, shown.data, shown.market);
-            if (MARKETS[shown.market] && MARKETS[shown.market].isStock) {
-              renderAside(shown.market, shown.data);
+            if (engineMode !== "rules") {
+              renderChampionRuleSummary(shown.flags, shown.sellFlags, shown.data, engineMode);
             }
+            renderAside(shown.market, shown.data);
+          }
+        });
+      }
+
+      const entryModeEl = document.querySelector("#entry-mode");
+      if (entryModeEl) {
+        entryModeEl.addEventListener("click", (e) => {
+          const btn = e.target.closest("button");
+          if (!btn || !btn.dataset.entry) return;
+          entryMode = btn.dataset.entry;
+          entryModeEl.querySelectorAll("button").forEach((b) => {
+            const isActive = b === btn;
+            b.classList.toggle("active", isActive);
+            b.setAttribute("aria-pressed", String(isActive));
+          });
+          if (shown.data) {
+            if (engineMode !== "rules") {
+              renderChampionRuleSummary(shown.flags, shown.sellFlags, shown.data, engineMode);
+            } else if (typeof window.renderHeroMetricsGrid === "function") {
+              const ruleEl = document.querySelector("#rule");
+              window.renderHeroMetricsGrid(ruleEl, shown.data, shown.flags, shown.sellFlags, { mode: "rules", dirMode: signalFilter, entryMode });
+            }
+            renderAside(shown.market, shown.data);
           }
         });
       }

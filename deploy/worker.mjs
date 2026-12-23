@@ -569,6 +569,46 @@ async function loadMarket(db, env, url, market) {
     if (values.some((value) => value !== null && value !== undefined)) doc[column] = values;
   }
 
+  // 统一超短线区间收盘命中（主口径，Open[T] 入场 → Close[T..T+2] / Close[T..T+4]）
+  const nRows = rows.length;
+  const hit13Col = new Array(nRows).fill(null);
+  const hit35Col = new Array(nRows).fill(null);
+  const hit15Col = new Array(nRows).fill(null);
+  const sellHit13Col = new Array(nRows).fill(null);
+  const sellHit35Col = new Array(nRows).fill(null);
+  const sellHit15Col = new Array(nRows).fill(null);
+  for (let i = 0; i <= nRows - 5; i += 1) {
+    const r0 = rows[i];
+    if (r0.outcome === null || r0.outcome === undefined) continue;
+    const b0Raw = r0.base_close != null ? r0.base_close : (r0.entry != null ? r0.entry : r0.open);
+    if (b0Raw === null || b0Raw === undefined) continue;
+    const b0 = Number(b0Raw);
+    if (!Number.isFinite(b0) || b0 <= 0) continue;
+    const winC = [];
+    let okW = true;
+    for (let off = 0; off < 5; off += 1) {
+      const rw = rows[i + off];
+      if (rw.close === null || rw.close === undefined || !Number(rw.is_closed)) {
+        okW = false;
+        break;
+      }
+      winC.push(Number(rw.close));
+    }
+    if (!okW) continue;
+    hit13Col[i] = Math.max(winC[0], winC[1], winC[2]) > b0 ? 1 : 0;
+    hit35Col[i] = Math.max(winC[2], winC[3], winC[4]) > b0 ? 1 : 0;
+    hit15Col[i] = Math.max(...winC) > b0 ? 1 : 0;
+    sellHit13Col[i] = Math.min(winC[0], winC[1], winC[2]) < b0 ? 1 : 0;
+    sellHit35Col[i] = Math.min(winC[2], winC[3], winC[4]) < b0 ? 1 : 0;
+    sellHit15Col[i] = Math.min(...winC) < b0 ? 1 : 0;
+  }
+  doc.hit_1_3 = hit13Col;
+  doc.hit_3_5 = hit35Col;
+  doc.hit_1_5 = hit15Col;
+  doc.sell_hit_1_3 = sellHit13Col;
+  doc.sell_hit_3_5 = sellHit35Col;
+  doc.sell_hit_1_5 = sellHit15Col;
+
   const contexts = meta.contexts || [];
   doc.components = {};
   for (let position = 0; position < contexts.length; position += 1) {

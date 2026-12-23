@@ -6406,9 +6406,12 @@
           data.time.forEach((time, idx) => {
             const close = data.close[idx];
             if (close == null) return;
-            const open = data.open && data.open[idx] != null ? data.open[idx] : close;
-            const high = data.high && data.high[idx] != null ? data.high[idx] : Math.max(open, close);
-            const low = data.low && data.low[idx] != null ? data.low[idx] : Math.min(open, close);
+            const rawOpen = data.open && data.open[idx] != null ? data.open[idx] : close;
+            const rawHigh = data.high && data.high[idx] != null ? data.high[idx] : Math.max(rawOpen, close);
+            const rawLow = data.low && data.low[idx] != null ? data.low[idx] : Math.min(rawOpen, close);
+            const high = Math.max(rawHigh, close);
+            const low = Math.min(rawLow, close);
+            const open = rawHigh >= rawLow ? Math.min(Math.max(rawOpen, low), high) : rawOpen;
             ohlc.push({ time, open, high, low, close });
           });
           candles.setData(ohlc);

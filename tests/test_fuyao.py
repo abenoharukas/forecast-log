@@ -150,3 +150,102 @@ def test_fuyao_news_flash_normalizes_items(tmp_path: Path) -> None:
     assert docs[0]["title"] == "央行开展逆回购操作"
     assert docs[0]["domain"] == "news.10jqka.com.cn"
     assert docs[0]["published_at"] == "2026-12-14T05:00:00+00:00"
+
+
+def test_resolve_fuyao_spec_covers_all_ashare_assets() -> None:
+    assert fuyao.resolve_fuyao_spec("300475.SZ") == ("stock", "300475.SZ")
+    assert fuyao.resolve_fuyao_spec("002475.SZ") == ("stock", "002475.SZ")
+    assert fuyao.resolve_fuyao_spec("600900.SS") == ("stock", "600900.SH")
+    assert fuyao.resolve_fuyao_spec("688041.SS") == ("stock", "688041.SH")
+    assert fuyao.resolve_fuyao_spec("159732.SZ") == ("etf", "159732.SZ")
+    assert fuyao.resolve_fuyao_spec("510300.SS") == ("etf", "510300.SH")
+    assert fuyao.resolve_fuyao_spec("000001.SS") == ("index", "000001.SH")
+    assert fuyao.resolve_fuyao_spec("399001.SZ") == ("index", "399001.SZ")
+    assert fuyao.resolve_fuyao_spec("0100.HK") is None
+    assert fuyao.resolve_fuyao_spec("^NDX") is None
+
+
+def test_fuyao_stock_forward_adjust_and_ex_dividend_resync(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text("FUYAO_API_KEY=test-key\n", encoding="utf-8")
+    calls: list[dict] = []
+
+    def fake_get(path: str, params: dict, api_key: str, timeout: float = 20.0) -> dict:
+        calls.append({"path": path, "params": params})
+        assert path == "/api/a-share/prices/historical"
+        assert params["thscode"] == "300475.SZ"
+        assert params["adjust"] == "forward"
+        if len(calls) == 1:
+            return {
+                "code": 0,
+                "data": {
+                    "item": [
+                        {
+                            "date_ms": _ms(date(2026, 12, 22)),
+                            "open_price": 93.81,
+                            "high_price": 93.98,
+                            "low_price": 89.31,
+                            "close_price": 89.43,
+                            "volume": 25531360,
+                        },
+                        {
+                            "date_ms": _ms(date(2026, 12, 23)),
+                            "open_price": 89.0,
+                            "high_price": 90.63,
+                            "low_price": 88.3,
+                            "close_price": 88.31,
+                            "volume": 8937625,
+                        },
+                    ]
+                },
+            }
+        # Second call: full forward-adjusted resync from 2020-01-02
+        return {
+            "code": 0,
+            "data": {
+                "item": [
+                    {
+                        "date_ms": _ms(date(2020, 1, 2)),
+                        "open_price": 6.82,
+                        "high_price": 6.95,
+                        "low_price": 6.72,
+                        "close_price": 6.93,
+                        "volume": 3843905,
+                    },
+                    {
+                        "date_ms": _ms(date(2026, 12, 22)),
+                        "open_price": 93.81,
+                        "high_price": 93.98,
+                        "low_price": 89.31,
+                        "close_price": 89.43,
+                        "volume": 25531360,
+                    },
+                    {
+                        "date_ms": _ms(date(2026, 12, 23)),
+                        "open_price": 89.0,
+                        "high_price": 90.63,
+                        "low_price": 88.3,
+                        "close_price": 88.31,
+                        "volume": 8937625,
+                    },
+                ]
+            },
+        }
+
+    existing = Series(
+        symbol="300475.SZ",
+        timezone="Asia/Shanghai",
+        fetched_at="2026-12-22T23:24:55-05:00",
+        bars=(
+            Bar(date=date(2020, 1, 2), open=7.59, high=7.72, low=7.50, close=7.71, volume=3843905, is_closed=True),
+            Bar(date=date(2026, 12, 22), open=94.51, high=94.68, low=90.01, close=90.13, volume=25531360, is_closed=True),
+        ),
+    )
+    with patch.object(fuyao, "_get_json", side_effect=fake_get):
+        res = fuyao.fetch_incremental("300475.SZ", existing, root=tmp_path)
+
+    assert len(calls) == 2  # triggered full forward-adjusted resync on 0.70 ex-dividend shift
+    assert res.bars[0].close == 6.93
+    assert res.bars[-2].close == 89.43
+    assert res.bars[-1].open == 89.0
+    assert res.bars[-1].high == 90.63
+    assert res.bars[-1].volume == 8937625

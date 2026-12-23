@@ -501,7 +501,7 @@ def _migrate_to_four_tables(conn: sqlite3.Connection) -> None:
 # ------------------------------------------------------------------ 股价序列（bars）
 
 
-def upsert_series(root: Path, series: Series) -> None:
+def upsert_series(root: Path, series: Series, *, replace_all: bool = False) -> None:
     from forecast_log.bars import is_session_closed, validate_bars
 
     validate_bars(series.bars)
@@ -521,14 +521,26 @@ def upsert_series(root: Path, series: Series) -> None:
                 (series.symbol,),
             ).fetchall()
         }
-        # 已有历史数据时：插入新日期 + 覆盖尾部最近 5 个交易日 + 强制重刷所有之前未收盘（is_closed=0）的日期
-        tail_cutoff = (
-            series.bars[max(0, len(series.bars) - 5)].date.isoformat()
-            if series.bars
-            else max_date
-        )
+        # 已有历史数据时：插入新日期 + 覆盖尾部最近 5 个交易日 + 强制重刷所有之前未收盘（is_closed=0）的日期；
+        # 若检测到前复权除权导致尾部边界已收盘价整体平移（>0.2%）或显式 replace_all=True，则全量覆盖写回。
+        tail_idx = max(0, len(series.bars) - 5)
+        tail_cutoff = series.bars[tail_idx].date.isoformat() if series.bars else max_date
+        full_rewrite = replace_all or max_date is None
+        if not full_rewrite and series.bars and tail_cutoff is not None:
+            boundary_bar = series.bars[tail_idx]
+            if boundary_bar.is_closed and boundary_bar.close > 0:
+                old_row = conn.execute(
+                    "SELECT close FROM bars WHERE symbol = ? AND date = ? AND is_closed = 1",
+                    (series.symbol, tail_cutoff),
+                ).fetchone()
+                if old_row is not None and float(old_row["close"]) > 0:
+                    old_close = float(old_row["close"])
+                    if abs(boundary_bar.close - old_close) / old_close > 0.002:
+                        full_rewrite = True
         bars_to_write = (
-            [
+            list(series.bars)
+            if full_rewrite
+            else [
                 b
                 for b in series.bars
                 if b.date.isoformat() >= max_date
@@ -536,8 +548,6 @@ def upsert_series(root: Path, series: Series) -> None:
                 or b.date.isoformat() in unclosed_dates
                 or not b.is_closed
             ]
-            if max_date is not None
-            else list(series.bars)
         )
         rows = [
             (

@@ -106,12 +106,12 @@ def has_series(root: Path, symbol: str) -> bool:
     return has_series_in_db(root, symbol)
 
 
-def save_series(root: Path, series: Series) -> None:
+def save_series(root: Path, series: Series, *, replace_all: bool = False) -> None:
     """唯一存储：SQLite 的 bars 表。"""
     validate_bars(series.bars)
     from forecast_log.db import upsert_series
 
-    upsert_series(root, series)
+    upsert_series(root, series, replace_all=replace_all)
 
 
 def load_series(root: Path, symbol: str) -> Series:

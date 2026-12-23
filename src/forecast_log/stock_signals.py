@@ -1215,10 +1215,10 @@ def ensure_stock_bars(
         return {"fetched": False, "updated": updated, "errors": errors}
 
     def _pull(item: tuple[str, Series | None]) -> tuple[str, Series]:
+        from forecast_log.fuyao import fetch_market_incremental
+
         sym, existing = item
-        if existing is None or not existing.bars:
-            return sym, yahoo.fetch_daily(sym, timeout=timeout, start=start_floor)
-        return sym, yahoo.fetch_incremental(sym, existing, timeout=timeout)
+        return sym, fetch_market_incremental(sym, existing, root=root, timeout=timeout, start=start_floor)
 
     with ThreadPoolExecutor(max_workers=min(6, len(to_fetch))) as pool:
         futs = {pool.submit(_pull, item): item[0] for item in to_fetch}

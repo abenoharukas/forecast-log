@@ -1560,10 +1560,14 @@ async function checkNeedsRefresh(db, now = new Date()) {
 const FUYAO_BASE_URL = "https://fuyao.aicubes.cn";
 const FUYAO_SSEC_VOLUME_SCALE = 100000;
 const FUYAO_MAX_HISTORY_YEARS = 5;
+const FUYAO_MAX_STOCK_HISTORY_YEARS = 10;
 const FUYAO_RETRYABLE_HTTP = new Set([429, 500, 502, 503, 504]);
 const FUYAO_RETRYABLE_CODES = new Set([4001, 5001, 5002, 5003]);
 const FUYAO_SYMBOL_MAP = {
   "000001.SS": ["index", "000001.SH"],
+  "000300.SS": ["index", "000300.SH"],
+  "399001.SZ": ["index", "399001.SZ"],
+  "399006.SZ": ["index", "399006.SZ"],
   "510300.SS": ["etf", "510300.SH"],
   "510050.SS": ["etf", "510050.SH"],
   "510500.SS": ["etf", "510500.SH"],
@@ -1573,7 +1577,29 @@ const FUYAO_SYMBOL_MAP = {
   "515880.SS": ["etf", "515880.SH"],
   "512170.SS": ["etf", "512170.SH"],
   "159915.SZ": ["etf", "159915.SZ"],
+  "159732.SZ": ["etf", "159732.SZ"],
 };
+
+function resolveFuyaoSpec(symbol) {
+  if (FUYAO_SYMBOL_MAP[symbol]) return FUYAO_SYMBOL_MAP[symbol];
+  const m = /^(\d{6})\.(SS|SZ)$/.exec(String(symbol || ""));
+  if (!m) return null;
+  const [, code, suffix] = m;
+  if (suffix === "SS") {
+    if (code.startsWith("51") || code.startsWith("56") || code.startsWith("58")) {
+      return ["etf", `${code}.SH`];
+    }
+    if (code.startsWith("000")) return ["index", `${code}.SH`];
+    if (code.startsWith("60") || code.startsWith("688") || code.startsWith("689")) {
+      return ["stock", `${code}.SH`];
+    }
+  } else if (suffix === "SZ") {
+    if (code.startsWith("15") || code.startsWith("16")) return ["etf", `${code}.SZ`];
+    if (code.startsWith("399")) return ["index", `${code}.SZ`];
+    if (code.startsWith("00") || code.startsWith("30")) return ["stock", `${code}.SZ`];
+  }
+  return null;
+}
 
 async function fetchEastMoneyRzrqBars() {
   const qs = new URLSearchParams({
@@ -1656,26 +1682,36 @@ async function fetchFuyaoJson(path, params, apiKey) {
 }
 
 async function fetchFuyaoBars(symbol, startUnix, apiKey) {
-  const spec = FUYAO_SYMBOL_MAP[symbol];
+  const spec = resolveFuyaoSpec(symbol);
   if (!spec) throw new Error(`Unsupported Fuyao symbol: ${symbol}`);
   const [kind, thscode] = spec;
   const now = new Date();
   const todaySh = beijingDateStr(now);
   const [yr, mo, dy] = todaySh.split("-").map(Number);
-  const floorDate = new Date(Date.UTC(yr - FUYAO_MAX_HISTORY_YEARS, mo - 1, dy + 2));
+  const maxYears = kind === "stock" ? FUYAO_MAX_STOCK_HISTORY_YEARS : FUYAO_MAX_HISTORY_YEARS;
+  const floorDate = new Date(Date.UTC(yr - maxYears, mo - 1, dy + 2));
   const floorMs = floorDate.getTime() - 8 * 3600 * 1000;
   const rawStartMs = startUnix * 1000;
-  const endMs = now.getTime() + 86400 * 1000;
+  // 个股历史接口若传入未来时间戳会报 code=5003，统一截断至当前时刻
+  const endMs = now.getTime();
   const startMs = Math.min(Math.max(rawStartMs, floorMs), endMs);
 
-  const endpoint = kind === "index"
-    ? "/api/a-share-index/prices/historical"
-    : "/api/fund/market/historical";
-  const payload = await fetchFuyaoJson(
-    endpoint,
-    { thscode, interval: "1d", start: String(Math.floor(startMs)), end: String(Math.floor(endMs)) },
-    apiKey,
-  );
+  let endpoint;
+  const params = {
+    thscode,
+    interval: "1d",
+    start: String(Math.floor(startMs)),
+    end: String(Math.floor(endMs)),
+  };
+  if (kind === "stock") {
+    endpoint = "/api/a-share/prices/historical";
+    params.adjust = "forward";
+  } else if (kind === "index") {
+    endpoint = "/api/a-share-index/prices/historical";
+  } else {
+    endpoint = "/api/fund/market/historical";
+  }
+  const payload = await fetchFuyaoJson(endpoint, params, apiKey);
   const items = payload?.data?.item || [];
   const fmt = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Shanghai",
@@ -1698,7 +1734,7 @@ async function fetchFuyaoBars(symbol, startUnix, apiKey) {
     let volume = null;
     if (item?.volume != null && Number(item.volume) >= 0) {
       const v = Number(item.volume);
-      volume = kind === "index" ? Math.max(0, Math.round(v / FUYAO_SSEC_VOLUME_SCALE)) : Math.round(v);
+      volume = symbol === "000001.SS" ? Math.max(0, Math.round(v / FUYAO_SSEC_VOLUME_SCALE)) : Math.round(v);
     }
     byDate.set(day, {
       date: day,
@@ -1713,6 +1749,40 @@ async function fetchFuyaoBars(symbol, startUnix, apiKey) {
   const bars = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
   if (!bars.length) throw new Error(`Fuyao returned no bars for ${symbol} (${thscode})`);
   return bars;
+}
+
+async function fetchBarsPreferFuyao(symbol, startUnix, nowSec, fuyaoKey, opts = {}) {
+  const spec = fuyaoKey ? resolveFuyaoSpec(symbol) : null;
+  if (spec) {
+    try {
+      let bars = await fetchFuyaoBars(symbol, startUnix, fuyaoKey);
+      const existing = opts.existing || null;
+      if (spec[0] === "stock" && existing && existing.length) {
+        const byDate = new Map(bars.map((b) => [b.date, b]));
+        let shifted = false;
+        for (const oldBar of existing) {
+          if (Number(oldBar.is_closed) === 0) continue;
+          const fresh = byDate.get(oldBar.date);
+          if (fresh && Number(fresh.is_closed) !== 0 && Number(oldBar.close) > 0) {
+            if (Math.abs(fresh.close - Number(oldBar.close)) / Number(oldBar.close) > 0.002) {
+              shifted = true;
+              break;
+            }
+          }
+        }
+        if (shifted) {
+          const fullStart = opts.fullStartUnix ?? Math.floor(Date.parse("2020-01-01T00:00:00Z") / 1000);
+          if (fullStart < startUnix) {
+            bars = await fetchFuyaoBars(symbol, fullStart, fuyaoKey);
+          }
+        }
+      }
+      return bars;
+    } catch {
+      // Fallback to Yahoo if Fuyao is temporarily unavailable
+    }
+  }
+  return fetchYahooBars(symbol, startUnix, nowSec);
 }
 
 async function fetchYahooBars(symbol, startUnix, endUnix) {
@@ -1883,6 +1953,7 @@ async function loadChangjiangForecast(db, env, url, force = false) {
       const nowSec = Math.floor(Date.now() / 1000) + 172800;
       const defaultStartSec = Math.floor(Date.parse("2020-01-01T00:00:00Z") / 1000);
       const chunkSize = db.dialect === "postgres" ? 50 : 10;
+      const fuyaoKey = resolveFuyaoApiKey(env);
       await mapConcurrent(CHANGJIANG_CN_SYMBOLS, 5, async (sym) => {
         try {
           const existing = bySym.get(sym) || [];
@@ -1892,7 +1963,10 @@ async function loadChangjiangForecast(db, env, url, force = false) {
             const anchor = unclosed ? unclosed.date : existing[existing.length - 1].date;
             startUnix = Math.floor(Date.parse(`${anchor}T00:00:00Z`) / 1000) - 86400 * 6;
           }
-          const bars = await fetchYahooBars(sym, startUnix, nowSec);
+          const bars = await fetchBarsPreferFuyao(sym, startUnix, nowSec, fuyaoKey, {
+            existing,
+            fullStartUnix: defaultStartSec,
+          });
           if (!bars.length) return;
           const fetchedAt = new Date().toISOString();
           for (let offset = 0; offset < bars.length; offset += chunkSize) {
@@ -1970,6 +2044,7 @@ async function loadAshareStockForecast(db, env, url, slug, force = false) {
       const nowSec = Math.floor(Date.now() / 1000) + 172800;
       const defaultStartSec = Math.floor(Date.parse("2020-01-01T00:00:00Z") / 1000);
       const chunkSize = db.dialect === "postgres" ? 50 : 10;
+      const fuyaoKey = resolveFuyaoApiKey(env);
       const fetchSyms = force ? allSyms : cfg.cn_symbols;
       await mapConcurrent(fetchSyms, 5, async (sym) => {
         try {
@@ -1980,7 +2055,10 @@ async function loadAshareStockForecast(db, env, url, slug, force = false) {
             const anchor = unclosed ? unclosed.date : existing[existing.length - 1].date;
             startUnix = Math.floor(Date.parse(`${anchor}T00:00:00Z`) / 1000) - 86400 * 6;
           }
-          const bars = await fetchYahooBars(sym, startUnix, nowSec);
+          const bars = await fetchBarsPreferFuyao(sym, startUnix, nowSec, fuyaoKey, {
+            existing,
+            fullStartUnix: defaultStartSec,
+          });
           if (!bars.length) return;
           const fetchedAt = new Date().toISOString();
           for (let offset = 0; offset < bars.length; offset += chunkSize) {
@@ -2087,14 +2165,20 @@ async function refreshFromYahoo(db, env, url, force = false) {
         let bars = null;
         if (symbol === "CN_RZRQ.EM") {
           bars = await fetchEastMoneyRzrqBars();
-        } else if (fuyaoKey && FUYAO_SYMBOL_MAP[symbol]) {
-          try {
-            bars = await fetchFuyaoBars(symbol, startUnix, fuyaoKey);
-          } catch {
-            bars = null;
+        } else {
+          const spec = fuyaoKey ? resolveFuyaoSpec(symbol) : null;
+          let existingClosed = null;
+          if (spec && spec[0] === "stock" && maxDate) {
+            existingClosed = await db.all(
+              "SELECT date, close, is_closed FROM bars WHERE symbol = ? AND is_closed = 1 ORDER BY date DESC LIMIT 4",
+              [symbol],
+            );
           }
+          bars = await fetchBarsPreferFuyao(symbol, startUnix, nowSec, fuyaoKey, {
+            existing: existingClosed,
+            fullStartUnix: Math.floor(Date.parse("2020-01-01T00:00:00Z") / 1000),
+          });
         }
-        if (!bars) bars = await fetchYahooBars(symbol, startUnix, nowSec);
         if (!bars.length) return;
         const fetchedAt = new Date().toISOString();
         for (let offset = 0; offset < bars.length; offset += chunkSize) {

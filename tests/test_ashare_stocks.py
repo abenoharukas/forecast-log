@@ -73,7 +73,7 @@ def _seed_stock_universe(
             save_series(root, Series(symbol=sym, timezone="Asia/Shanghai", bars=tuple(bars), fetched_at="2026-12-21T15:10:00+08:00"))
 
 
-@pytest.mark.parametrize("slug", ["xiangnong", "haiguang", "changxin", "jushi"])
+@pytest.mark.parametrize("slug", ["xiangnong", "haiguang", "changxin", "jushi", "lixun", "pengding"])
 def test_ashare_stocks_strict_preopen_zero_lookahead(tmp_path: Path, slug: str) -> None:
     bar_count = 95 if slug == "changxin" else 200
     probe_i = 58 if slug == "changxin" else 135
@@ -140,7 +140,7 @@ def test_changxin_ipo_lockup_gate_and_real_db_honest_hits_and_misses() -> None:
     assert not (REPO_ROOT / "web" / "stock_desk.js").exists()
 
     all_slug_codes = tuple((slug, cfg["code"]) for slug, cfg in STOCK_CONFIGS.items())
-    assert len(all_slug_codes) == 15
+    assert len(all_slug_codes) == 17
     points_text = (REPO_ROOT / "web" / "points.html").read_text(encoding="utf-8")
     header_html = points_text.split("</header>")[0]
     for slug, code in all_slug_codes:

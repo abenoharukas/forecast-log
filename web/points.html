@@ -16,18 +16,111 @@
   <script src="/theme.js?v=20261201a" defer></script>
   <script src="/ctxbar.js?v=20261222c" defer></script>
   <style>
+    @property --fade-start {
+      syntax: "<length>";
+      inherits: false;
+      initial-value: 0px;
+    }
+    @property --fade-end {
+      syntax: "<length>";
+      inherits: false;
+      initial-value: 0px;
+    }
     * { box-sizing: border-box; }
     html, body { height: 100%; }
     body { margin: 0; color: var(--ink); background: var(--paper); font-family: "Newsreader", Palatino, serif; overflow: hidden; }
-    main { height: 100%; display: flex; flex-direction: column; padding: 14px 20px 12px; position: relative; }
-    header { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; min-block-size: 57px; }
-    .header-top { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; width: 100%; }
-    #build { flex-basis: 100%; }
-    h1 { margin: 0; font-weight: 500; font-size: clamp(1.3rem, 1rem + 1vw, 1.72rem); letter-spacing: -0.03em; text-wrap: balance; }
+    main { height: 100%; display: flex; flex-direction: column; padding: 8px 16px 8px; position: relative; }
+    header { display: flex; flex-direction: column; gap: 5px; flex: none; }
+    .header-meta-bar {
+      display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+      min-inline-size: 0;
+    }
+    .header-meta-left {
+      display: flex; align-items: baseline; gap: 10px; flex: 1 1 auto; min-inline-size: 0;
+    }
+    h1 {
+      margin: 0; font-weight: 600; font-size: clamp(1.05rem, 0.92rem + 0.55vw, 1.32rem);
+      letter-spacing: -0.025em; white-space: nowrap; flex: none; line-height: 1.2;
+    }
+    #question {
+      flex: 1 1 auto; min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      font-size: 10.5px; opacity: 0.85;
+    }
+    #build { flex: none; white-space: nowrap; font-size: 11px; }
+    .header-dock {
+      display: flex; align-items: center; gap: 8px; width: 100%; min-inline-size: 0;
+    }
+    .market-slider-shell {
+      flex: 1 1 0; min-inline-size: 0;
+      display: flex; align-items: center; gap: 2px;
+      padding: 2px 3px;
+      background: var(--tray-bg);
+      border: 1px solid #cbd2dc;
+      border-radius: 8px;
+      box-shadow: var(--tray-shadow);
+    }
+    .slider-nav-btn {
+      flex: none; inline-size: 24px; block-size: 24px;
+      display: inline-grid; place-items: center; padding: 0;
+      border: 1px solid transparent; border-radius: 5px;
+      background: transparent; color: var(--muted); cursor: pointer;
+      transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    }
+    .slider-nav-btn:hover {
+      background: var(--sheet); color: var(--ink); border-color: var(--rule);
+    }
+    .slider-nav-btn:active { transform: scale(0.95); }
+    .market-tabs.market-tabs-scroller {
+      flex: 1 1 auto; min-inline-size: 0;
+      display: flex; flex-wrap: nowrap; align-items: center; gap: 4px;
+      overflow-x: auto; overflow-y: hidden;
+      scroll-behavior: smooth;
+      scroll-snap-type: x proximity;
+      scroll-padding-inline: 28px;
+      scrollbar-width: none;
+      background: transparent; border: 0; box-shadow: none; padding: 1px 2px; border-radius: 0;
+      --fade-size: 26px;
+      mask:
+        linear-gradient(black, black) no-clip subtract,
+        linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+        linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+      animation: tabs-reveal-start linear both, tabs-hide-end linear both;
+      animation-timeline: scroll(self inline);
+      animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+    }
+    .market-tabs.market-tabs-scroller::-webkit-scrollbar { display: none; }
+    .market-tabs.market-tabs-scroller.more-start { --fade-start: var(--fade-size); }
+    .market-tabs.market-tabs-scroller.more-end { --fade-end: var(--fade-size); }
+    @keyframes tabs-reveal-start { to { --fade-start: var(--fade-size); } }
+    @keyframes tabs-hide-end { from { --fade-end: var(--fade-size); } }
+    .market-tabs.market-tabs-scroller .market-tab {
+      flex: none; white-space: nowrap; scroll-snap-align: center;
+      padding: 3px 10px; font-size: 11px; min-block-size: 24px;
+    }
+    .header-dock .header-actions {
+      flex: none; margin-left: 0; gap: 5px; flex-wrap: nowrap;
+    }
+    .header-dock .ctxbar-btn,
+    .header-dock .news-freshness-btn {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 3px 9px; min-block-size: 28px; font-size: 11px; white-space: nowrap;
+    }
+    .header-dock .back-index-action { border-style: dashed; }
+    .header-dock .back-index-action[hidden] { display: none; }
+    .ui-ico {
+      display: inline-block; inline-size: 12px; block-size: 12px;
+      flex: none; vertical-align: -0.15em;
+    }
+    .ui-ico.sm { inline-size: 11px; block-size: 11px; }
+    .ui-ico.up { color: var(--green-text); }
+    .ui-ico.down { color: var(--red); }
+    .ui-ico.base { color: #64748b; }
+    .ui-ico.warn { color: var(--amber-text); }
+    .ui-ico.muted { color: var(--muted); }
     .sub { color: var(--muted); font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11.5px; }
     .sub a { color: var(--blue); text-decoration: none; }
     .sub a:hover { text-decoration: underline; }
-    .board { flex: 1; min-height: 0; margin-top: 10px; display: flex; gap: 12px; position: relative; }
+    .board { flex: 1; min-height: 0; margin-top: 6px; display: flex; gap: 10px; position: relative; }
     .pane {
       flex: 1; min-width: 0; min-height: 0;
       background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px;
@@ -35,7 +128,7 @@
       display: flex; flex-direction: column; position: relative; overflow: hidden;
     }
     .pane-head {
-      display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 8px;
+      display: flex; flex-direction: column; gap: 5px; padding: 7px 12px 6px;
       background: var(--panel-head-bg);
       border-bottom: 1px solid var(--rule); font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px;
       container: pane-head / inline-size;
@@ -108,6 +201,10 @@
       inline-size: 100%;
       cursor: pointer; padding: 0; border-bottom: none;
     }
+    .pane-head #rule.pane-row-metrics,
+    .pane-head #rule.pane-row-metrics:hover {
+      text-decoration: none;
+    }
     @container pane-head (inline-size < 740px) {
       .pane-row-metrics {
         grid-template-columns: 1fr;
@@ -120,12 +217,13 @@
       grid-template-rows: subgrid;
       gap: 4px;
       min-inline-size: 0;
-      padding: 9px 12px;
-      border-radius: 7px;
+      padding: 8px 11px;
+      border-radius: 8px;
       border: 1px solid var(--rule);
       background: var(--sheet);
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "IBM Plex Mono", sans-serif;
       font-variant-numeric: tabular-nums;
+      text-decoration: none;
       transition: border-color 0.12s ease, box-shadow 0.12s ease;
     }
     .pane-row-metrics:hover .hero-card {
@@ -153,7 +251,8 @@
       overflow: hidden; text-overflow: ellipsis;
     }
     .hero-tag {
-      font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+      display: inline-flex; align-items: center; gap: 3px;
+      font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
       white-space: nowrap; flex: none;
       border: 1px solid var(--rule); background: var(--paper); color: var(--muted);
     }
@@ -172,26 +271,68 @@
       border-color: color-mix(in oklab, var(--red) 45%, var(--rule));
       background: color-mix(in oklab, var(--red) 12%, var(--sheet));
     }
+    .hero-card-body {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 10px;
+      min-inline-size: 0;
+    }
+    .hero-card-metrics {
+      display: flex; flex-direction: column; gap: 4px;
+      min-inline-size: 0;
+    }
     .hero-card-main {
-      display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px;
-      line-height: 1.25; min-inline-size: 0;
+      display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px;
+      line-height: 1.2; min-inline-size: 0;
     }
     .hero-big {
-      font-size: 19px; font-weight: 700; color: var(--ink); letter-spacing: -0.02em;
+      font-size: 19px; font-weight: 700; color: var(--ink); letter-spacing: -0.025em;
     }
     .hero-big.pos { color: var(--green-text); }
     .hero-big.neg { color: var(--red); }
     .hero-big.warn { color: var(--amber-text); }
     .hero-delta {
-      font-size: 13px; font-weight: 600; color: var(--muted);
+      display: inline-flex; align-items: center; gap: 3px;
+      font-size: 12px; font-weight: 600; color: var(--muted);
     }
     .hero-delta.pos { color: var(--green-text); }
     .hero-delta.neg { color: var(--red); }
+    .hero-legend {
+      display: flex; flex-direction: column; gap: 1.5px;
+      font-size: 10.5px; line-height: 1.32; color: var(--muted);
+    }
+    .hero-legend-item {
+      display: flex; align-items: center; gap: 4px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .hero-legend-item strong { color: var(--ink); font-weight: 600; }
+    .hero-legend-item strong.pos { color: var(--green-text); }
+    .hero-legend-item strong.neg { color: var(--red); }
+    .hero-pie-wrap {
+      display: flex; flex-direction: column; align-items: center; gap: 2px;
+      flex: none;
+    }
+    .hero-pie {
+      display: block; inline-size: 56px; block-size: 56px;
+      filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.08));
+    }
+    .hero-pie-cap {
+      display: inline-flex; align-items: center; gap: 2px;
+      font-size: 10px; font-weight: 600; color: var(--muted); line-height: 1;
+      white-space: nowrap;
+    }
+    .hero-pie-cap.pos { color: var(--green-text); }
+    .hero-pie-cap.neg { color: var(--red); }
     .hero-card-sub {
-      display: flex; flex-direction: column; gap: 2px;
-      font-size: 11.5px; line-height: 1.42; color: var(--muted);
+      display: flex; flex-direction: column; gap: 1.5px;
+      padding-top: 4px;
+      border-top: 1px solid color-mix(in oklab, var(--rule) 65%, transparent);
+      font-size: 11px; line-height: 1.38; color: var(--muted);
       min-inline-size: 0;
     }
+    .hero-card-sub strong.neg { color: var(--red); }
+    .hero-card-sub strong.pos { color: var(--green-text); }
     .hero-card-sub strong { color: var(--ink); font-weight: 600; }
     .metric-chip {
       display: inline-flex; align-items: baseline; gap: 4px; flex: none;
@@ -760,37 +901,61 @@
     .stk-audit-wrap > .stk-tbl { margin-top: 0; min-width: max-content; }
     .stk-audit-row { cursor: pointer; }
     .stk-audit-row:hover { background: var(--panel); }
-    .market-tabs[data-tab-mode="stock"] { flex-wrap: wrap; max-width: 100%; }
-    .market-tabs[data-tab-mode="stock"] .market-tab { padding: 3px 9px; font-size: 11px; min-block-size: 25px; }
+    .market-tabs[data-tab-mode="stock"] { flex-wrap: nowrap; max-width: 100%; }
+    .market-tabs[data-tab-mode="stock"] .market-tab { padding: 3px 10px; font-size: 11px; min-block-size: 24px; }
     .market-tab.back-index-tab { opacity: 0.85; border-style: dashed; }
     @media (max-width: 900px) {
       body { overflow: auto; } main { height: auto; }
-      .board { flex-direction: column; } .pane { min-height: 340px; } aside { width: auto; height: 520px; }
+      .header-meta-bar { flex-wrap: wrap; }
+      .header-dock { flex-wrap: wrap; }
+      .board { flex-direction: column; } .pane { min-height: 380px; } aside { width: auto; height: 520px; }
     }
   </style>
 </head>
 <body>
   <main>
     <header>
-      <div class="header-top">
-        <h1 id="page-title">S&P 500 (SPY) — 5-day risk-on signals</h1>
-        <div class="market-tabs" id="market-tabs" role="tablist" aria-label="Select stock market index">
-          <button type="button" class="market-tab active" role="tab" data-market="spy" aria-selected="true">S&P 500 (SPY)</button>
-          <button type="button" class="market-tab" role="tab" data-market="qqq" aria-selected="false">QQQ (ETF)</button>
-          <button type="button" class="market-tab" role="tab" data-market="ssec" aria-selected="false">A股 · 上证综指 (000001.SS)</button>
+      <div class="header-meta-bar">
+        <div class="header-meta-left">
+          <h1 id="page-title">S&P 500 (SPY) — 5-day risk-on signals</h1>
+          <span class="sub" id="question">—</span>
+        </div>
+        <span class="sub" id="build"><a href="/sim">Policy sim ↗</a> · <a href="/vxn">VXN ↗</a> · <a href="/agent">Scoreboard ↗</a></span>
+        <span id="status-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></span>
+      </div>
+      <div class="header-dock">
+        <div class="market-slider-shell" aria-label="股票与指数快速切换条">
+          <button type="button" class="slider-nav-btn" id="tabs-prev" aria-label="向左滑动标的列表" title="向左滑动">
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <div class="market-tabs market-tabs-scroller" id="market-tabs" role="tablist" aria-label="Select stock market index">
+            <button type="button" class="market-tab active" role="tab" data-market="spy" aria-selected="true">S&P 500 (SPY)</button>
+            <button type="button" class="market-tab" role="tab" data-market="qqq" aria-selected="false">QQQ (ETF)</button>
+            <button type="button" class="market-tab" role="tab" data-market="ssec" aria-selected="false">A股 · 上证综指 (000001.SS)</button>
+          </div>
+          <button type="button" class="slider-nav-btn" id="tabs-next" aria-label="向右滑动标的列表" title="向右滑动">
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+          </button>
         </div>
         <div class="header-actions">
-          <button type="button" class="ctxbar-btn" id="refresh-btn" title="拉取最新行情（含北京时间当日 A 股）并重算信号">↻ 刷新行情</button>
-          <button type="button" class="ctxbar-btn" id="refresh-news-btn" title="立即获取最新财经新闻、宏观日历与跨资产参考资料">↻ 获取新闻</button>
+          <button type="button" class="ctxbar-btn" id="refresh-btn" title="拉取最新行情（含北京时间当日 A 股）并重算信号">
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            <span>刷新行情</span>
+          </button>
+          <button type="button" class="ctxbar-btn" id="refresh-news-btn" title="立即获取最新财经新闻、宏观日历与跨资产参考资料">
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M10 6h8"/><path d="M10 10h8"/><path d="M10 14h4"/></svg>
+            <span>获取新闻</span>
+          </button>
           <button type="button" class="news-freshness-btn" id="news-freshness-btn" title="点击打开新闻与 5 日参考资料面板">
             <span class="news-dot" id="news-dot" aria-hidden="true"></span>
             <span id="news-badge-text">新闻同步中…</span>
           </button>
+          <button type="button" class="ctxbar-btn back-index-action" id="back-index-btn" title="返回指数看板 (/qqq)" hidden>
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            <span>指数</span>
+          </button>
         </div>
-        <span class="sub" id="question">—</span>
-        <span id="status-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></span>
       </div>
-      <span class="sub" id="build">r5 · reads D1 · <a href="/sim">Policy sim →</a> · <a href="/vxn">VXN →</a> · <a href="/agent">Agent scoreboard →</a></span>
     </header>
 
     <section class="ctxbar collapsed" id="ctxbar" aria-label="Context factors">
@@ -863,10 +1028,10 @@
               <button class="toggle" id="ctx-toggle" type="button" aria-controls="ctxbar" aria-expanded="false" title="Configure model context factors">factors &#9662;</button>
               <button class="toggle" id="toggle-panel" type="button" aria-controls="side-panel" aria-expanded="true" title="Collapse the side panel">panel &#8250;</button>
             </div>
-            <span class="sub" id="marker-legend"></span>
           </div>
           <div class="pane-row pane-row-util">
             <span class="sub" id="readout">悬停 K 线查看 OHLC 与 1~5d 结算</span>
+            <span class="sub" id="marker-legend"></span>
           </div>
         </div>
         <div class="chart-stage" id="chart-stage">
@@ -1136,8 +1301,34 @@
           file: "/api/dongshan",
           title: "东山精密 (002384.SZ) — 5日盘前涨跌预测与板块同业看板",
           docTitle: "东山精密 (002384.SZ) — 5日范围预测与板块同业看板",
-          paneName: "盘前纳指QQQ映射 + 通信宽基 + 果链FPC/PCB同业收敛 → 东山精密 第1~3天 / 3~5天 / 1~5天范围预测",
+          paneName: "盘前苹果AAPL映射 + 消费电子果链同业收敛 → 东山精密 第1~3天 / 3~5天 / 1~5天范围预测",
           panelTitle: "东山精密 (002384.SZ) — 盘前 9 开关与范围命中统计",
+          markerOnEntryAt: false,
+          isStock: true,
+          marketType: "cn",
+        },
+        lixun: {
+          key: "lixun",
+          tabLabel: "立讯精密 (002475)",
+          path: "/lixun",
+          file: "/api/lixun",
+          title: "立讯精密 (002475.SZ) — 5日盘前涨跌预测与板块同业看板",
+          docTitle: "立讯精密 (002475.SZ) — 5日范围预测与板块同业看板",
+          paneName: "盘前苹果AAPL映射 + 消费电子果链整机/零组件同业收敛 → 立讯精密 第1~3天 / 3~5天 / 1~5天范围预测",
+          panelTitle: "立讯精密 (002475.SZ) — 盘前 9 开关与范围命中统计",
+          markerOnEntryAt: false,
+          isStock: true,
+          marketType: "cn",
+        },
+        pengding: {
+          key: "pengding",
+          tabLabel: "鹏鼎控股 (002938)",
+          path: "/pengding",
+          file: "/api/pengding",
+          title: "鹏鼎控股 (002938.SZ) — 5日盘前涨跌预测与板块同业看板",
+          docTitle: "鹏鼎控股 (002938.SZ) — 5日范围预测与板块同业看板",
+          paneName: "盘前苹果AAPL映射 + 消费电子果链FPC/SLP软硬板同业收敛 → 鹏鼎控股 第1~3天 / 3~5天 / 1~5天范围预测",
+          panelTitle: "鹏鼎控股 (002938.SZ) — 盘前 9 开关与范围命中统计",
           markerOnEntryAt: false,
           isStock: true,
           marketType: "cn",
@@ -1200,7 +1391,7 @@
       const STOCK_TAB_KEYS = [
         "minimax", "changjiang", "xiangnong", "haiguang", "changxin", "jushi",
         "shuguang", "hudian", "tongfu", "baiwei", "zhaoshang", "zhaoyi",
-        "dongshan", "shenghong", "jiuan", "jingce", "changdian",
+        "dongshan", "lixun", "pengding", "shenghong", "jiuan", "jingce", "changdian",
       ];
       const UNIFIED_LEGEND_HTML =
         '<span class="leg-grp"><span>买</span>' +
@@ -1216,6 +1407,22 @@
         '<b style="color:#d500f9">▼待结</b></span>';
       const INDEX_LEGEND_HTML = UNIFIED_LEGEND_HTML;
       const STOCK_LEGEND_HTML = UNIFIED_LEGEND_HTML;
+
+      let tabsEdgeObserver = null;
+      function bindTabsOverflowHints(tabsBox) {
+        if (!tabsBox || CSS.supports("animation-timeline", "scroll()")) return;
+        if (tabsEdgeObserver) { tabsEdgeObserver.disconnect(); tabsEdgeObserver = null; }
+        const first = tabsBox.firstElementChild;
+        const last = tabsBox.lastElementChild;
+        if (!first || !last) return;
+        tabsEdgeObserver = new IntersectionObserver((entries) => {
+          for (const { target, intersectionRatio } of entries) {
+            tabsBox.classList.toggle(target === first ? "more-start" : "more-end", intersectionRatio < 1);
+          }
+        }, { root: tabsBox, threshold: 1, rootMargin: "1px" });
+        tabsEdgeObserver.observe(first);
+        tabsEdgeObserver.observe(last);
+      }
 
       function syncMarketTabsForMode(cfg) {
         const tabsBox = document.querySelector("#market-tabs");
@@ -1236,21 +1443,20 @@
             btn.textContent = m.tabLabel;
             tabsBox.appendChild(btn);
           });
-          if (cfg.isStock) {
-            const backBtn = document.createElement("button");
-            backBtn.type = "button";
-            backBtn.className = "market-tab back-index-tab";
-            backBtn.dataset.market = "qqq";
-            backBtn.setAttribute("aria-selected", "false");
-            backBtn.title = "返回指数看板 (/qqq)";
-            backBtn.textContent = "← 指数看板";
-            tabsBox.appendChild(backBtn);
-          }
+          bindTabsOverflowHints(tabsBox);
         } else {
           tabsBox.querySelectorAll(".market-tab").forEach((btn) => {
             const isCurrent = btn.dataset.market === cfg.key && !btn.classList.contains("back-index-tab");
             btn.classList.toggle("active", isCurrent);
             btn.setAttribute("aria-selected", String(isCurrent));
+          });
+        }
+        const backBtn = document.querySelector("#back-index-btn");
+        if (backBtn) backBtn.hidden = !cfg.isStock;
+        const activeBtn = tabsBox.querySelector(".market-tab.active");
+        if (activeBtn) {
+          requestAnimationFrame(() => {
+            activeBtn.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
           });
         }
         const legEl = document.querySelector("#marker-legend");
@@ -3040,7 +3246,22 @@
         const b2sRets = [];
         const b2sHoldLens = [];
 
-        // 卖法三（见红即卖）：买点进 → 未来 1~5 个交易日里，首次收盘真赚钱(>买入价×1.002覆盖费)当天尾盘全卖；若 5 天都不赚钱，第 5 天收盘强平割肉（不重仓叠加）
+        // 卖法二（不限期见红即卖）：买点全仓进 → 不看卖点、不设5天限制，只要之后某天收盘扣除0.2%费率真赚钱就尾盘全卖；若一直未翻红则持续套牢持仓至区间末按收盘折算
+        let urEq = 1;
+        let urHold = false;
+        let urEntry = null;
+        let urCurHoldDays = 0;
+        let urDaysHeld = 0;
+        let urTotalDays = 0;
+        let urHasOpen = false;
+        let urOpenRet = null;
+        let urOpenDays = 0;
+        let urClosedWins = 0;
+        const urRets = [];
+        const urWinRets = [];
+        const urHoldLens = [];
+
+        // 卖法三（5天内见红即卖）：买点进 → 未来 1~5 个交易日里，首次收盘真赚钱(>买入价×1.002覆盖费)当天尾盘全卖；若 5 天都不赚钱，第 5 天收盘强平割肉（不重仓叠加）
         let tpNextFreeIdx = -1;
         let tpEq = 1;
         const tpRets = [];
@@ -3086,6 +3307,30 @@
               b2sHold = false;
               b2sEntry = null;
               b2sCurHoldDays = 0;
+            }
+
+            // 卖法二：不限期见红即卖（买点进 → 次日起首次收盘扣费真翻红就尾盘全卖，不割肉）
+            urTotalDays += 1;
+            if (urHold) {
+              urDaysHeld += 1;
+              urCurHoldDays += 1;
+              if (cPx != null) {
+                const r = (cPx / urEntry - 1) * 100 - fee;
+                if (r > 0) {
+                  urEq *= Math.max(0.05, 1 + r / 100);
+                  urRets.push(r);
+                  urWinRets.push(r);
+                  urHoldLens.push(Math.max(1, urCurHoldDays));
+                  urClosedWins += 1;
+                  urHold = false;
+                  urEntry = null;
+                  urCurHoldDays = 0;
+                }
+              }
+            } else if (isB) {
+              urHold = true;
+              urEntry = refPx;
+              urCurHoldDays = 0;
             }
           }
 
@@ -3207,6 +3452,16 @@
           b2sHoldLens.push(Math.max(1, b2sCurHoldDays));
           b2sTrades += 1;
           if (r > 0) b2sWins += 1;
+        }
+
+        if (urHold && urEntry != null && lastClose != null) {
+          urHasOpen = true;
+          const r = (lastClose / urEntry - 1) * 100 - fee;
+          urOpenRet = r;
+          urOpenDays = Math.max(1, urCurHoldDays);
+          urEq *= Math.max(0.05, 1 + r / 100);
+          urRets.push(r);
+          urHoldLens.push(urOpenDays);
         }
 
         const meanArr = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
@@ -3416,6 +3671,45 @@
           perTradeYuan: tpNetEv != null ? 1000 * tpNetEv : null,
         };
 
+        const urTrades = urRets.length;
+        const urEndWan = urTrades > 0 ? 10 * urEq : null;
+        const urProfitWan = urEndWan != null ? urEndWan - 10 : null;
+        const urStratCum = urTrades > 0 ? (urEq - 1) * 100 : null;
+        const urNetEv = meanArr(urRets);
+        const urAvgWin = meanArr(urWinRets);
+        const urAvgHold = urHoldLens.length ? meanArr(urHoldLens) : null;
+        const urMaxHold = urHoldLens.length ? Math.max(...urHoldLens) : null;
+        const urTimeInMarketPct = urTotalDays > 0 ? (urDaysHeld / urTotalDays) * 100 : 0;
+        let urVerdict;
+        if (urTrades === 0) {
+          urVerdict = { tone: "muted", shortLabel: "区间无买点" };
+        } else if (urProfitWan > 0 && (bhEndWan == null || urEndWan >= bhEndWan)) {
+          urVerdict = { tone: "pos", shortLabel: "✓ 跑赢死拿" };
+        } else if (urProfitWan > 0) {
+          urVerdict = { tone: "warn", shortLabel: "◐ 赚钱但输死拿" };
+        } else if (bhEndWan != null && urEndWan > bhEndWan) {
+          urVerdict = { tone: "warn", shortLabel: "◐ 少亏跑赢死拿" };
+        } else {
+          urVerdict = { tone: "neg", shortLabel: "✗ 亏钱且输死拿" };
+        }
+        const unlimitedRedExit = {
+          trades: urTrades,
+          closedWins: urClosedWins,
+          winRate: urTrades > 0 ? urClosedWins / urTrades : null,
+          netEv: urNetEv,
+          avgWin: urAvgWin,
+          avgHoldDays: urAvgHold,
+          maxHoldDays: urMaxHold,
+          hasOpen: urHasOpen,
+          openRet: urOpenRet,
+          openDays: urOpenDays,
+          endWan: urEndWan,
+          profitWan: urProfitWan,
+          stratCum: urStratCum,
+          timeInMarketPct: urTimeInMarketPct,
+          verdict: urVerdict,
+        };
+
         return {
           feePct: fee,
           entryMode: eMode,
@@ -3434,6 +3728,7 @@
           bhEndWan,
           bhCagrPct,
           buyToSell,
+          unlimitedRedExit,
           firstRedExit,
           range: rangeByEntry,
           buy: summarizeTrades(buyIndep, randBuyNet),
@@ -3463,7 +3758,14 @@
         const focusRs = effectiveDir === "buy" ? evAll.range.buy : effectiveDir === "sell" ? evAll.range.sell : evAll.range.total;
         const fmtR = (v) => (v == null ? "—" : (v * 100).toFixed(1) + "%");
         const fmtWan = (v) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(1) + "万");
-        const fmtSignedWan = (v) => (v == null || !Number.isFinite(v) ? "—" : (v >= 0 ? "净赚 +" : "净亏 −") + Math.abs(v).toFixed(1) + "万");
+        const fmtSignedWan = (v) => {
+          if (v == null || !Number.isFinite(v)) return "—";
+          const sign = v >= 0 ? "+" : "−";
+          const absWan = Math.abs(v);
+          const absPct = absWan * 10;
+          const pctStr = absPct < 10 ? absPct.toFixed(1) : Math.round(absPct).toString();
+          return (v >= 0 ? "净赚 +" : "净亏 −") + absWan.toFixed(1) + "万 (" + sign + pctStr + "%)";
+        };
         const fmtYuan = (v) => {
           if (v == null || !Number.isFinite(v)) return "—";
           const a = Math.abs(Math.round(v));
@@ -3473,7 +3775,103 @@
         const entryTag = eMode === "close" ? "尾盘买" : "开盘买";
         const dirTitle = effectiveDir === "buy" ? entryTag + "做多(拿5天)" : effectiveDir === "sell" ? entryTag + "卖点避险(假设做空5天)" : entryTag + "波段(拿5天)";
 
-        const makeCard = ({ title, tagText, tagTone, bigText, bigTone, deltaText, deltaTone, subLines, cardCls }) => {
+        const fmtPctShort = (pct) => {
+          if (pct == null || !Number.isFinite(pct)) return "—";
+          const sign = pct >= 0 ? "+" : "−";
+          const a = Math.abs(pct);
+          if (a >= 1000) return sign + (a / 100).toFixed(0) + "x";
+          return sign + (a < 10 ? a.toFixed(1) : Math.round(a).toString()) + "%";
+        };
+
+        const makeUiIcon = (kind, extraCls = "") => {
+          const ns = "http://www.w3.org/2000/svg";
+          const svg = document.createElementNS(ns, "svg");
+          svg.setAttribute("viewBox", "0 0 24 24");
+          svg.setAttribute("fill", "none");
+          svg.setAttribute("stroke", "currentColor");
+          svg.setAttribute("stroke-width", "2.2");
+          svg.setAttribute("stroke-linecap", "round");
+          svg.setAttribute("stroke-linejoin", "round");
+          svg.setAttribute("aria-hidden", "true");
+          svg.setAttribute("class", "ui-ico" + (extraCls ? " " + extraCls : ""));
+          const paths = {
+            "trend-up": ["M3 17l6-6 4 4 8-8", "M14 7h7v7"],
+            "trend-down": ["M3 7l6 6 4-4 8 8", "M14 17h7v-7"],
+            "arrow-up": ["M12 19V5", "M5 12l7-7 7 7"],
+            "arrow-down": ["M12 5v14", "M19 12l-7 7-7-7"],
+            "shield": ["M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"],
+            "flag": ["M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z", "M4 22v-7"],
+            "alert": ["M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z", "M12 9v4", "M12 17h.01"],
+            "check": ["M20 6L9 17l-5-5"],
+          }[kind] || [];
+          paths.forEach((d) => {
+            const p = document.createElementNS(ns, "path");
+            p.setAttribute("d", d);
+            svg.appendChild(p);
+          });
+          return svg;
+        };
+
+        const createPieSvg = (share, isGain, ariaLabel) => {
+          const ns = "http://www.w3.org/2000/svg";
+          const svg = document.createElementNS(ns, "svg");
+          svg.setAttribute("viewBox", "0 0 64 64");
+          svg.setAttribute("class", "hero-pie");
+          svg.setAttribute("role", "img");
+          svg.setAttribute("aria-label", ariaLabel);
+          const titleEl = document.createElementNS(ns, "title");
+          titleEl.textContent = ariaLabel;
+          svg.appendChild(titleEl);
+
+          const baseColor = "#dbe4f0";
+          const accentColor = isGain ? "#16a34a" : "#e5484d";
+          const f = Math.max(0, Math.min(1, share));
+
+          // 底圆：本金（盈利时）或剩余本金（亏损时）
+          const baseC = document.createElementNS(ns, "circle");
+          baseC.setAttribute("cx", "32");
+          baseC.setAttribute("cy", "32");
+          baseC.setAttribute("r", "29");
+          baseC.setAttribute("fill", f >= 0.999 ? accentColor : baseColor);
+          svg.appendChild(baseC);
+
+          // 扇形：亏损占比（红）或盈利占比（绿），从 12 点顺时针扫出
+          if (f > 0.002 && f < 0.999) {
+            const rad = f * 2 * Math.PI;
+            const x1 = 32 + 29 * Math.sin(rad);
+            const y1 = 32 - 29 * Math.cos(rad);
+            const largeArc = f > 0.5 ? 1 : 0;
+            const sector = document.createElementNS(ns, "path");
+            sector.setAttribute(
+              "d",
+              "M 32 32 L 32 3 A 29 29 0 " + largeArc + " 1 " + x1.toFixed(2) + " " + y1.toFixed(2) + " Z"
+            );
+            sector.setAttribute("fill", accentColor);
+            svg.appendChild(sector);
+
+            // 白色分割线，让扇形边缘利落清晰（极细扇角收窄描边避免遮挡填充色）
+            const divider = document.createElementNS(ns, "path");
+            divider.setAttribute("d", "M 32 3 L 32 32 L " + x1.toFixed(2) + " " + y1.toFixed(2));
+            divider.setAttribute("fill", "none");
+            divider.setAttribute("stroke", "#ffffff");
+            divider.setAttribute("stroke-width", f < 0.08 || f > 0.92 ? "0.8" : "1.4");
+            divider.setAttribute("stroke-linejoin", "round");
+            svg.appendChild(divider);
+          }
+
+          // 极细外轮廓，避免浅灰扇区与白底融合
+          const rim = document.createElementNS(ns, "circle");
+          rim.setAttribute("cx", "32");
+          rim.setAttribute("cy", "32");
+          rim.setAttribute("r", "29");
+          rim.setAttribute("fill", "none");
+          rim.setAttribute("stroke", "rgba(15, 23, 42, 0.10)");
+          rim.setAttribute("stroke-width", "1");
+          svg.appendChild(rim);
+          return svg;
+        };
+
+        const makeCard = ({ title, tagText, tagTone, bigText, bigTone, deltaText, deltaTone, subLines, cardCls, endWan, bhEndWan }) => {
           const card = document.createElement("div");
           card.className = "hero-card" + (cardCls ? " " + cardCls : "");
 
@@ -3486,11 +3884,20 @@
           if (tagText) {
             const tg = document.createElement("span");
             tg.className = "hero-tag" + (tagTone ? " " + tagTone : "");
-            tg.textContent = tagText;
+            const cleanTag = tagText.replace(/^[✓✗◐⚠]\s*/, "");
+            if (tagTone === "pos") tg.appendChild(makeUiIcon("trend-up", "sm"));
+            else if (tagTone === "neg") tg.appendChild(makeUiIcon("trend-down", "sm"));
+            else if (tagTone === "warn") tg.appendChild(makeUiIcon("alert", "sm"));
+            tg.appendChild(document.createTextNode(cleanTag));
             head.appendChild(tg);
           }
           card.appendChild(head);
 
+          const body = document.createElement("div");
+          body.className = "hero-card-body";
+
+          const metrics = document.createElement("div");
+          metrics.className = "hero-card-metrics";
           const main = document.createElement("div");
           main.className = "hero-card-main";
           const bEl = document.createElement("span");
@@ -3500,10 +3907,88 @@
           if (deltaText) {
             const dEl = document.createElement("span");
             dEl.className = "hero-delta" + (deltaTone ? " " + deltaTone : "");
-            dEl.textContent = deltaText;
+            if (deltaTone === "pos") dEl.appendChild(makeUiIcon("trend-up", "sm"));
+            else if (deltaTone === "neg") dEl.appendChild(makeUiIcon("trend-down", "sm"));
+            dEl.appendChild(document.createTextNode(deltaText));
             main.appendChild(dEl);
           }
-          card.appendChild(main);
+          metrics.appendChild(main);
+
+          const hasEnd = endWan != null && Number.isFinite(endWan) && endWan >= 0;
+          const hasBh = bhEndWan != null && Number.isFinite(bhEndWan) && bhEndWan >= 0;
+          const legend = document.createElement("div");
+          legend.className = "hero-legend";
+
+          const addLegendItem = (iconKind, iconCls, label, strongText, strongCls) => {
+            const row = document.createElement("div");
+            row.className = "hero-legend-item";
+            row.appendChild(makeUiIcon(iconKind, "sm " + iconCls));
+            row.appendChild(document.createTextNode(label));
+            const st = document.createElement("strong");
+            if (strongCls) st.className = strongCls;
+            st.textContent = strongText;
+            row.appendChild(st);
+            legend.appendChild(row);
+          };
+
+          if (hasEnd) {
+            const retPct = (endWan / 10 - 1) * 100;
+            const isGain = retPct >= 0;
+            if (isGain) {
+              const profitWan = Math.max(0, endWan - 10);
+              const gainShare = endWan > 0 ? profitWan / endWan : 0;
+              const gainPct = Math.round(gainShare * 100);
+              const basePct = 100 - gainPct;
+              addLegendItem("arrow-up", "up", "盈利占比 ", gainPct + "% (+" + profitWan.toFixed(1) + "万)", "pos");
+              addLegendItem("shield", "base", "原始本金 ", basePct + "% (10.0万)", "");
+              if (hasBh) {
+                const bhRetPct = (bhEndWan / 10 - 1) * 100;
+                addLegendItem("flag", bhRetPct >= 0 ? "up" : "down", "同期死拿 ", fmtWan(bhEndWan) + " (" + fmtPctShort(bhRetPct) + ")", bhRetPct >= 0 ? "pos" : "neg");
+              }
+              metrics.appendChild(legend);
+              body.appendChild(metrics);
+
+              const pieWrap = document.createElement("div");
+              pieWrap.className = "hero-pie-wrap";
+              const aria = "盈利饼图：期末 " + fmtWan(endWan) + "，盈利占 " + gainPct + "%，本金占 " + basePct + "%";
+              pieWrap.appendChild(createPieSvg(gainShare, true, aria));
+              const cap = document.createElement("span");
+              cap.className = "hero-pie-cap pos";
+              cap.appendChild(makeUiIcon("arrow-up", "sm"));
+              cap.appendChild(document.createTextNode("盈利 " + fmtPctShort(retPct)));
+              pieWrap.appendChild(cap);
+              body.appendChild(pieWrap);
+            } else {
+              const lossWan = Math.max(0, 10 - endWan);
+              const lossShare = Math.max(0, Math.min(1, lossWan / 10));
+              const lossPct = Math.round(lossShare * 100);
+              const remainPct = 100 - lossPct;
+              addLegendItem("arrow-down", "down", "亏损占比 ", lossPct + "% (−" + lossWan.toFixed(1) + "万)", "neg");
+              addLegendItem("shield", "base", "剩余本金 ", remainPct + "% (" + endWan.toFixed(1) + "万)", "");
+              if (hasBh) {
+                const bhRetPct = (bhEndWan / 10 - 1) * 100;
+                addLegendItem("flag", bhRetPct >= 0 ? "up" : "down", "同期死拿 ", fmtWan(bhEndWan) + " (" + fmtPctShort(bhRetPct) + ")", bhRetPct >= 0 ? "pos" : "neg");
+              }
+              metrics.appendChild(legend);
+              body.appendChild(metrics);
+
+              const pieWrap = document.createElement("div");
+              pieWrap.className = "hero-pie-wrap";
+              const aria = "亏损饼图：本金 10 万，亏损占 " + lossPct + "%，剩余本金占 " + remainPct + "%";
+              pieWrap.appendChild(createPieSvg(lossShare, false, aria));
+              const cap = document.createElement("span");
+              cap.className = "hero-pie-cap neg";
+              cap.appendChild(makeUiIcon("arrow-down", "sm"));
+              cap.appendChild(document.createTextNode("总亏 " + fmtPctShort(retPct)));
+              pieWrap.appendChild(cap);
+              body.appendChild(pieWrap);
+            }
+          } else {
+            addLegendItem("shield", "muted", "本区间暂无买卖成交", "", "");
+            metrics.appendChild(legend);
+            body.appendChild(metrics);
+          }
+          card.appendChild(body);
 
           const sub = document.createElement("div");
           sub.className = "hero-card-sub";
@@ -3514,7 +3999,9 @@
                 line.appendChild(document.createTextNode(p));
               } else {
                 const st = document.createElement("strong");
-                st.textContent = p.b;
+                if (p.cls) st.className = p.cls;
+                if (p.icon) st.appendChild(makeUiIcon(p.icon, "sm " + (p.iconCls || "")));
+                st.appendChild(document.createTextNode(p.b));
                 line.appendChild(st);
               }
             });
@@ -3588,6 +4075,8 @@
             deltaText: b2s.profitWan != null ? fmtSignedWan(b2s.profitWan) : "",
             deltaTone: b2sProfTone,
             cardCls: b2sCardCls,
+            endWan: b2s.endWan,
+            bhEndWan: evAll.bhEndWan,
             subLines: [b2sLine1, b2sLine2],
           }));
         } else {
@@ -3600,6 +4089,8 @@
             deltaText: focusEv.profitWan != null ? fmtSignedWan(focusEv.profitWan) : "",
             deltaTone: profTone,
             cardCls: evCls,
+            endWan: focusEv.endWan,
+            bhEndWan: evAll.bhEndWan,
             subLines: [
               [
                 evAll.isShortWindow ? "区间 " : "年化 ",
@@ -3612,32 +4103,82 @@
           }));
         }
 
-        // 卡片 2：固定 5 天短线波段（只看买点，固定拿满 5 天收盘平仓）
-        ruleEl.appendChild(makeCard({
-          title: "固定拿 5 天波段（" + entryTag + "单次期望）",
-          tagText: alphaTag,
-          tagTone: alphaTone,
-          bigText: fmtSignedPct(focusEv.netEv),
-          bigTone: focusEv.netEv == null ? "" : (focusEv.netEv >= 0 ? "pos" : "neg"),
-          deltaText: focusEv.endWan != null ? ("10万→" + fmtWan(focusEv.endWan)) : (focusEv.perTradeYuan != null ? fmtYuan(focusEv.perTradeYuan) : ""),
-          deltaTone: profTone,
-          cardCls: evCls,
-          subLines: [
-            [
-              "第 5 天真赚钱概率 ", { b: fmtR(focusEv.c5WinRate) },
-              " · 盈亏比 ", { b: focusEv.profitFactor != null ? focusEv.profitFactor.toFixed(2) + " 倍" : "—" },
-              " · 共 ", { b: focusEv.nIndep + " 次" },
+        // 卡片 2：不限期见红即卖（买点进 → 只要哪天收盘扣费真翻红就卖，不割肉、不设5天限制；Sell 单独视图下回退 5 天基准）
+        const ur = evAll.unlimitedRedExit;
+        if (dirMode !== "sell" && ur) {
+          const urTone = ur.verdict.tone === "pos" ? "pos" : ur.verdict.tone === "neg" ? "neg" : ur.verdict.tone === "warn" ? "warn" : "";
+          const urCardCls = ur.verdict.tone === "pos" ? "ev-pos" : ur.verdict.tone === "neg" ? "ev-neg" : ur.verdict.tone === "warn" ? "ev-warn" : "";
+          const urProfTone = ur.profitWan == null ? "" : (ur.profitWan >= 0 ? "pos" : "neg");
+          const urLine1 = ur.trades > 0
+            ? [
+                "已止盈 ", { b: ur.closedWins + "/" + ur.trades + " 笔" },
+                ur.avgWin != null ? (" (均赚 " + fmtSignedPct(ur.avgWin) + ")") : "",
+                ur.avgHoldDays != null ? " · 均持 " : "",
+                ur.avgHoldDays != null ? { b: ur.avgHoldDays.toFixed(1) + " 天" } : "",
+              ].filter((x) => x !== "")
+            : ["当前视野内无买点信号（可点 1Y / 5Y / All 查看更长区间）"];
+          const urLine2 = ur.trades > 0
+            ? (ur.hasOpen
+              ? [
+                  ur.maxHoldDays > 5 ? "最长套 " : "最长持 ", { b: ur.maxHoldDays + " 天" },
+                  " · ", {
+                    b: " " + (ur.openRet >= 0 ? "持仓中 " : "套牢中 ") + fmtSignedPct(ur.openRet),
+                    cls: ur.openRet >= 0 ? "pos" : "neg",
+                    icon: ur.openRet >= 0 ? "trend-up" : "alert",
+                    iconCls: ur.openRet >= 0 ? "up" : "down",
+                  },
+                  " (" + ur.openDays + "天)",
+                  " · 持股 ", { b: ur.timeInMarketPct.toFixed(0) + "%" },
+                ]
+              : [
+                  ur.maxHoldDays > 5 ? "最长套 " : "最长持 ", { b: ur.maxHoldDays + " 天" },
+                  " · 持股 ", { b: ur.timeInMarketPct.toFixed(0) + "%" },
+                  evAll.bhEndWan != null ? " · 死拿 " : "",
+                  evAll.bhEndWan != null ? { b: fmtWan(evAll.bhEndWan) } : "",
+                ].filter((x) => x !== ""))
+            : ["买点全仓进 → 不设时间上限，收盘扣费真翻红即全仓卖出"];
+          ruleEl.appendChild(makeCard({
+            title: "不限期见红即卖（不割肉·死扛解套）",
+            tagText: ur.verdict.shortLabel,
+            tagTone: urTone,
+            bigText: ur.endWan != null ? "变 " + fmtWan(ur.endWan) : "区间无成交",
+            bigTone: urProfTone,
+            deltaText: ur.profitWan != null ? fmtSignedWan(ur.profitWan) : "",
+            deltaTone: urProfTone,
+            cardCls: urCardCls,
+            endWan: ur.endWan,
+            bhEndWan: evAll.bhEndWan,
+            subLines: [urLine1, urLine2],
+          }));
+        } else {
+          ruleEl.appendChild(makeCard({
+            title: "固定拿 5 天波段（" + entryTag + "单次期望）",
+            tagText: alphaTag,
+            tagTone: alphaTone,
+            bigText: fmtSignedPct(focusEv.netEv),
+            bigTone: focusEv.netEv == null ? "" : (focusEv.netEv >= 0 ? "pos" : "neg"),
+            deltaText: focusEv.endWan != null ? ("10万→" + fmtWan(focusEv.endWan)) : (focusEv.perTradeYuan != null ? fmtYuan(focusEv.perTradeYuan) : ""),
+            deltaTone: profTone,
+            cardCls: evCls,
+            endWan: focusEv.endWan,
+            bhEndWan: evAll.bhEndWan,
+            subLines: [
+              [
+                "第 5 天真赚钱概率 ", { b: fmtR(focusEv.c5WinRate) },
+                " · 盈亏比 ", { b: focusEv.profitFactor != null ? focusEv.profitFactor.toFixed(2) + " 倍" : "—" },
+                " · 共 ", { b: focusEv.nIndep + " 次" },
+              ],
+              [
+                focusEv.perTradeYuan != null ? fmtYuan(focusEv.perTradeYuan) : "扣0.2%费",
+                " · ", evAll.isShortWindow ? "区间 " : "年化 ",
+                { b: fmtSignedPct(evAll.isShortWindow ? focusEv.stratCum : focusEv.cagrPct, 1) },
+                "（仅 ", { b: focusEv.timeInMarketPct.toFixed(0) + "%" }, " 持股）",
+              ],
             ],
-            [
-              focusEv.perTradeYuan != null ? fmtYuan(focusEv.perTradeYuan) : "扣0.2%费",
-              " · ", evAll.isShortWindow ? "区间 " : "年化 ",
-              { b: fmtSignedPct(evAll.isShortWindow ? focusEv.stratCum : focusEv.cagrPct, 1) },
-              "（仅 ", { b: focusEv.timeInMarketPct.toFixed(0) + "%" }, " 持股）",
-            ],
-          ],
-        }));
+          }));
+        }
 
-        // 卡片 3：见红即卖（5 天内首次真翻红尾盘卖，5 天都不红则第 5 天收盘强平，真实落袋收益）
+        // 卡片 3：5 天内见红即卖（5 天内首次真翻红尾盘卖，5 天都不红则第 5 天收盘强平，真实落袋收益）
         const tp = evAll.firstRedExit;
         const tpAlphaTone = tp && tp.alphaEv != null ? (tp.alphaEv >= 0 ? "pos" : "neg") : "";
         const tpAlphaTag = tp && tp.alphaEv != null
@@ -3648,20 +4189,25 @@
           ? (tp.netEv > 0 && (tp.alphaEv == null || tp.alphaEv > 0) ? "ev-pos" : (tp.netEv <= 0 ? "ev-neg" : "ev-warn"))
           : "";
         ruleEl.appendChild(makeCard({
-          title: "见红即卖（5天内翻红就卖·不红第5天强平）",
+          title: "5天内见红即卖（不红第5天强平）",
           tagText: tpAlphaTag || lift15Tag,
           tagTone: tpAlphaTag ? tpAlphaTone : lift15Tone,
           bigText: tp && tp.endWan != null ? "变 " + fmtWan(tp.endWan) : "区间无成交",
           bigTone: tpProfTone,
-          deltaText: tp && tp.netEv != null ? (fmtSignedPct(tp.netEv) + "/次") : "",
-          deltaTone: tp && tp.netEv != null ? (tp.netEv >= 0 ? "pos" : "neg") : "",
+          deltaText: tp && tp.profitWan != null ? fmtSignedWan(tp.profitWan) : "",
+          deltaTone: tpProfTone,
           cardCls: tpCardCls,
+          endWan: tp ? tp.endWan : null,
+          bhEndWan: evAll.bhEndWan,
           subLines: [
             [
-              "见红止盈率 ", { b: fmtR(tp ? tp.winRate : null) },
+              tp && tp.netEv != null ? "每次均 " : "",
+              tp && tp.netEv != null ? { b: fmtSignedPct(tp.netEv) } : "",
+              tp && tp.netEv != null ? " · 止盈率 " : "见红止盈率 ",
+              { b: fmtR(tp ? tp.winRate : null) },
               " · 共 ", { b: (tp ? tp.trades : 0) + " 次" },
               tp && tp.avgHoldDays != null ? (" · 均持 " + tp.avgHoldDays.toFixed(1) + " 天") : "",
-            ],
+            ].filter((x) => x !== ""),
             [
               "止盈均赚 ", { b: fmtSignedPct(tp ? tp.avgWin : null) },
               " · 第5天强平均亏 ", { b: fmtSignedPct(tp ? tp.avgLoss : null) },
@@ -4104,8 +4650,15 @@
         const b2sRowVal = curEv.buyToSell && curEv.buyToSell.trades > 0
           ? ("10万→" + curEv.buyToSell.endWan.toFixed(1) + "万 (" + fmtSignedPct(curEv.buyToSell.netEv) + "/轮, " + curEv.buyToSell.trades + "轮)")
           : "区间无买卖";
+        const urRowVal = curEv.unlimitedRedExit && curEv.unlimitedRedExit.trades > 0
+          ? ("10万→" + curEv.unlimitedRedExit.endWan.toFixed(1) + "万 (止盈" + curEv.unlimitedRedExit.closedWins + "/" + curEv.unlimitedRedExit.trades + "笔)")
+          : "区间无买点";
+        const urRowMeta = curEv.unlimitedRedExit && curEv.unlimitedRedExit.trades > 0
+          ? ("均持 " + curEv.unlimitedRedExit.avgHoldDays.toFixed(1) + "d · 最长 " + curEv.unlimitedRedExit.maxHoldDays + "d" + (curEv.unlimitedRedExit.hasOpen ? " (套牢中 " + fmtSignedPct(curEv.unlimitedRedExit.openRet) + ")" : ""))
+          : "—";
         bRange.appendChild(wrapScrollTable(makeTable([
           ["按建议一买一卖 (不做空)", b2sRowVal, "胜率 " + fmtRate(curEv.buyToSell.winRate) + " · PF " + (curEv.buyToSell.profitFactor != null ? curEv.buyToSell.profitFactor.toFixed(2) : "—"), "死拿 " + (curEv.bhEndWan != null ? "10万→" + curEv.bhEndWan.toFixed(1) + "万" : "—")],
+          ["不限期见红即卖 (不割肉)", urRowVal, urRowMeta, "持股 " + (curEv.unlimitedRedExit ? curEv.unlimitedRedExit.timeInMarketPct.toFixed(0) + "%" : "—")],
           ["去重叠独立交易笔数", curEv.total.nIndep + " 笔", curEv.buy.nIndep + " 笔", curEv.sell.nIndep + " 笔"],
           ["5d 净期望 EV (扣0.2%费)", fmtSignedPct(curEv.total.netEv), fmtSignedPct(curEv.buy.netEv), fmtSignedPct(curEv.sell.netEv)],
           ["随机基准 / 择时超额", fmtSignedPct(curEv.total.randNetEv) + " / " + fmtSignedPct(curEv.total.alphaEv), fmtSignedPct(curEv.buy.randNetEv) + " / " + fmtSignedPct(curEv.buy.alphaEv), fmtSignedPct(curEv.sell.randNetEv) + " / " + fmtSignedPct(curEv.sell.alphaEv)],
@@ -5845,7 +6398,9 @@
           indexOf = {};
           data.time.forEach((day, idx) => { indexOf[day] = idx; });
 
-          document.querySelector("#question").textContent = data.question.text;
+          const qEl = document.querySelector("#question");
+          qEl.textContent = data.question.text;
+          qEl.title = data.question.text;
           candles.applyOptions(candleOptions(fcTheme.palette(), cfg.key));
           const ohlc = [];
           data.time.forEach((time, idx) => {
@@ -6097,11 +6652,36 @@
       const newsFreshnessBtn = document.querySelector("#news-freshness-btn");
       if (newsFreshnessBtn) newsFreshnessBtn.addEventListener("click", () => openNewsTabPanel());
 
-      document.querySelector("#market-tabs").addEventListener("click", (e) => {
+      const marketTabsScroller = document.querySelector("#market-tabs");
+      marketTabsScroller.addEventListener("click", (e) => {
         const btn = e.target.closest(".market-tab");
         if (!btn || btn.dataset.market === activeMarket) return;
         loadMarket(btn.dataset.market, { pushHistory: true });
       });
+      marketTabsScroller.addEventListener("wheel", (e) => {
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault();
+          marketTabsScroller.scrollLeft += e.deltaY;
+        }
+      }, { passive: false });
+      const tabsPrevBtn = document.querySelector("#tabs-prev");
+      const tabsNextBtn = document.querySelector("#tabs-next");
+      if (tabsPrevBtn) {
+        tabsPrevBtn.addEventListener("click", () => {
+          marketTabsScroller.scrollBy({ left: -Math.max(220, marketTabsScroller.clientWidth * 0.65), behavior: "smooth" });
+        });
+      }
+      if (tabsNextBtn) {
+        tabsNextBtn.addEventListener("click", () => {
+          marketTabsScroller.scrollBy({ left: Math.max(220, marketTabsScroller.clientWidth * 0.65), behavior: "smooth" });
+        });
+      }
+      const backIndexBtn = document.querySelector("#back-index-btn");
+      if (backIndexBtn) {
+        backIndexBtn.addEventListener("click", () => {
+          loadMarket("qqq", { pushHistory: true });
+        });
+      }
 
       const toggleEventsBtn = document.querySelector("#toggle-events");
       if (toggleEventsBtn) {
@@ -6178,6 +6758,16 @@
         "/002384": "dongshan",
         "/002384.sz": "dongshan",
         "/dsbj": "dongshan",
+        "/lixun": "lixun",
+        "/002475": "lixun",
+        "/002475.sz": "lixun",
+        "/luxshare": "lixun",
+        "/lxjm": "lixun",
+        "/pengding": "pengding",
+        "/002938": "pengding",
+        "/002938.sz": "pengding",
+        "/avary": "pengding",
+        "/pdkg": "pengding",
         "/shenghong": "shenghong",
         "/300476": "shenghong",
         "/300476.sz": "shenghong",

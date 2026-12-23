@@ -48,6 +48,8 @@ STOCK_INSTRUMENTS = {
     "zhaoshang": "601872.SS",
     "zhaoyi": "603986.SS",
     "dongshan": "002384.SZ",
+    "lixun": "002475.SZ",
+    "pengding": "002938.SZ",
     "shenghong": "300476.SZ",
     "jiuan": "002432.SZ",
     "jingce": "300567.SZ",

@@ -109,7 +109,9 @@ STOCK_ARCHETYPE: dict[str, str] = {
     "jingce": "tech_high_beta",
     "hudian": "tech_high_beta",
     "shenghong": "tech_high_beta",
-    "dongshan": "tech_high_beta",
+    "dongshan": "apple_consumer_electronics",
+    "lixun": "apple_consumer_electronics",
+    "pengding": "apple_consumer_electronics",
     "minimax": "hk_ai_tech",
     "changjiang": "dividend_bond_proxy",
     "zhaoshang": "shipping_tanker_dividend",
@@ -124,6 +126,7 @@ ARCHETYPE_ORDER: tuple[str, ...] = (
     "shipping_tanker_dividend",
     "fiberglass_new_materials",
     "cash_defensive_medical",
+    "apple_consumer_electronics",
 )
 
 ARCHETYPE_META: dict[str, dict[str, Any]] = {
@@ -149,8 +152,6 @@ ARCHETYPE_META: dict[str, dict[str, Any]] = {
             {"slug": "_peer_002185", "symbol": "002185.SZ", "bench": "512480.SS", "broad": "000001.SS", "us_lead": "SOXX", "peers": ("002156.SZ", "600584.SS", "688525.SS")},
             {"slug": "_peer_001309", "symbol": "001309.SZ", "bench": "512480.SS", "broad": "000001.SS", "us_lead": "MU", "peers": ("300475.SZ", "688525.SS", "603986.SS")},
             {"slug": "_peer_300223", "symbol": "300223.SZ", "bench": "512480.SS", "broad": "000001.SS", "us_lead": "MU", "peers": ("603986.SS", "688008.SS", "688525.SS")},
-            {"slug": "_peer_002938", "symbol": "002938.SZ", "bench": "515880.SS", "broad": "000001.SS", "us_lead": "QQQ", "peers": ("002384.SZ", "002475.SZ", "002463.SZ")},
-            {"slug": "_peer_002475", "symbol": "002475.SZ", "bench": "515880.SS", "broad": "000001.SS", "us_lead": "QQQ", "peers": ("002384.SZ", "002938.SZ", "002463.SZ")},
             {"slug": "_peer_603228", "symbol": "603228.SS", "bench": "515880.SS", "broad": "000001.SS", "us_lead": "SOXX", "peers": ("300476.SZ", "002463.SZ", "002916.SZ")},
             {"slug": "_peer_688361", "symbol": "688361.SS", "bench": "512480.SS", "broad": "000001.SS", "us_lead": "SOXX", "peers": ("300567.SZ", "300604.SZ", "002371.SZ")},
             {"slug": "_peer_300604", "symbol": "300604.SZ", "bench": "512480.SS", "broad": "000001.SS", "us_lead": "SOXX", "peers": ("300567.SZ", "688361.SS", "002371.SZ")},
@@ -242,6 +243,24 @@ ARCHETYPE_META: dict[str, dict[str, Any]] = {
         "extra_panel_specs": [
             {"slug": "_peer_002223", "symbol": "002223.SZ", "bench": "512170.SS", "broad": "000001.SS", "us_lead": "TLT", "peers": ("002432.SZ", "300760.SZ")},
             {"slug": "_peer_300760", "symbol": "300760.SZ", "bench": "512170.SS", "broad": "000001.SS", "us_lead": "TLT", "peers": ("002432.SZ", "002223.SZ")},
+        ],
+    },
+    "apple_consumer_electronics": {
+        "label": "原型 G · 消费电子果链精密制造族（东山精密 / 立讯精密 / 鹏鼎控股）",
+        "short_label": "果链消费电子族",
+        "curated_features": [
+            "us_comp", "tnx_d5_z", "tnx_d20_z", "dxy_r20_z", "hyg_tlt_r20_z",
+            "cny_r20_z", "qqq_spy_r20_z", "us_lead_r3_z", "us_lead_r20_z", "us_short_z20",
+            "bench_r5_z", "bench_r20_z", "div_vs_semi_r5_z", "div_vs_semi_r20_z",
+            "broad_r5_z", "broad_r20_z", "broad_vol20_z", "huijin_z20",
+            "peer_r5_z", "peer_lag_5d_z", "alpha_sec_20d_z",
+            "self_s5", "self_s20", "self_r60_z", "rsi_centered",
+            "vol_z20", "clv_wick", "vwap5_z", "tom_flag",
+        ],
+        "extra_panel_specs": [
+            {"slug": "_peer_002241", "symbol": "002241.SZ", "bench": "515880.SS", "broad": "000001.SS", "us_lead": "AAPL", "peers": ("002475.SZ", "002938.SZ", "002384.SZ", "300433.SZ")},
+            {"slug": "_peer_300433", "symbol": "300433.SZ", "bench": "515880.SS", "broad": "000001.SS", "us_lead": "AAPL", "peers": ("002475.SZ", "002938.SZ", "002384.SZ", "002241.SZ")},
+            {"slug": "_peer_002600", "symbol": "002600.SZ", "bench": "515880.SS", "broad": "000001.SS", "us_lead": "AAPL", "peers": ("002475.SZ", "002938.SZ", "002384.SZ", "002241.SZ")},
         ],
     },
 }

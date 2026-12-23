@@ -96,6 +96,7 @@ ARCHETYPE_ORDER: tuple[str, ...] = (
     "shipping_tanker_dividend",
     "fiberglass_new_materials",
     "cash_defensive_medical",
+    "apple_consumer_electronics",
 )
 
 

@@ -61,6 +61,7 @@ ARCHETYPE_ORDER: tuple[str, ...] = (
     "shipping_tanker_dividend",
     "fiberglass_new_materials",
     "cash_defensive_medical",
+    "apple_consumer_electronics",
 )
 
 # Sector-specific loss profiles (grounded in economic horizon & volatility structure)
@@ -110,6 +111,14 @@ ARCHETYPE_LOSS_PROFILE: dict[str, dict[str, Any]] = {
         "w_r5": 0.40, "w_r10": 0.35, "w_r20": 0.25,
         "w_rank": 0.40, "rank_horizon": 5, "rank_thr": 0.012,
         "w_swing": 0.50, "w_pnl": 0.65, "turn_pen": 0.16,
+        "use_20d_embargo": True,
+        "allowed_thresholds": [("q85_88", 0.85, 0.88), ("q85_93", 0.85, 0.93), ("q78_95", 0.78, 0.95)],
+    },
+    "apple_consumer_electronics": {
+        "style": "apple_chain_swing_trend",
+        "w_r5": 0.40, "w_r10": 0.35, "w_r20": 0.25,
+        "w_rank": 0.40, "rank_horizon": 5, "rank_thr": 0.015,
+        "w_swing": 0.45, "w_pnl": 0.75, "turn_pen": 0.16,
         "use_20d_embargo": True,
         "allowed_thresholds": [("q85_88", 0.85, 0.88), ("q85_93", 0.85, 0.93), ("q78_95", 0.78, 0.95)],
     },
@@ -1110,6 +1119,7 @@ def run_v21_training(
     out_report_path: Path,
     *,
     device_str: str = "auto",
+    only_archetypes: list[str] | None = None,
 ) -> None:
     import torch
 
@@ -1123,8 +1133,9 @@ def run_v21_training(
     v1_doc = json.loads(v1_path.read_text(encoding="utf-8")) if (v1_path and v1_path.is_file()) else None
     v20_doc = json.loads(v20_path.read_text(encoding="utf-8")) if (v20_path and v20_path.is_file()) else None
 
+    target_archs = [a for a in ARCHETYPE_ORDER if not only_archetypes or a in only_archetypes]
     models_out, reports_out = {}, {}
-    for arch_name in ARCHETYPE_ORDER:
+    for arch_name in target_archs:
         v1_a = (v1_doc.get("archetypes") or {}).get(arch_name) if v1_doc else None
         v20_a = (v20_doc.get("archetypes") or {}).get(arch_name) if v20_doc else None
         m_obj, r_obj = train_and_select_champion(
@@ -1167,14 +1178,17 @@ def main() -> None:
     parser.add_argument("--out-model", type=Path, default=ROOT / "artifacts" / "ml_champion" / "sector_archetypes_v21_champion.json")
     parser.add_argument("--out-report", type=Path, default=ROOT / "artifacts" / "ml_champion" / "sector_archetypes_v21_report.json")
     parser.add_argument("--device", type=str, default="auto")
+    parser.add_argument("--only", type=str, default="", help="Comma-separated archetype names to train")
     args, _ = parser.parse_known_args()
 
+    only_list = [s.strip() for s in args.only.split(",") if s.strip()] or None
     if args.export_dataset is not None:
         export_v21_dataset(args.export_dataset)
     if args.train_dataset is not None:
         run_v21_training(
             args.train_dataset, args.v1_model, args.v20_model,
             args.out_model, args.out_report, device_str=args.device,
+            only_archetypes=only_list,
         )
 
 

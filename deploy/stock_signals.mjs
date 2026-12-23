@@ -7,6 +7,7 @@
 
 import { SECTOR_ARCHETYPES_MODEL } from "./sector_archetypes_weights.mjs";
 import { GLOBAL_CRASH_RISK_MODEL } from "./global_crash_risk_weights.mjs";
+import { GLOBAL_TAIL_ALPHA_V4_MODEL } from "./global_tail_alpha_v4_weights.mjs";
 
 export const HORIZON = 5;
 export const HOLDOUT_DEFAULT = "2020-01-01";
@@ -1123,6 +1124,109 @@ function evalArchetypeScores(archObj, x32, dateIso) {
   const buySc = alpha * linB + (1 - alpha) * (mb - lcb * sb);
   const sellSc = alpha * linS + (1 - alpha) * (ms - lcb * ss);
   return [buySc, sellSc];
+}
+
+function safeCorrTail(xs, ys) {
+  const n = xs.length;
+  if (n < 4) return 0;
+  let sx = 0;
+  let sy = 0;
+  for (let k = 0; k < n; k += 1) {
+    sx += xs[k];
+    sy += ys[k];
+  }
+  const mx = sx / n;
+  const my = sy / n;
+  let vx = 0;
+  let vy = 0;
+  let cov = 0;
+  for (let k = 0; k < n; k += 1) {
+    const dx = xs[k] - mx;
+    const dy = ys[k] - my;
+    vx += dx * dx;
+    vy += dy * dy;
+    cov += dx * dy;
+  }
+  if (vx <= 1e-12 || vy <= 1e-12) return 0;
+  return clipVal(cov / Math.sqrt(vx * vy), -1, 1);
+}
+
+function tsRankScaledTail(arr) {
+  const n = arr.length;
+  if (n < 3) return 0;
+  const cur = arr[n - 1];
+  let less = 0;
+  let eq = 0;
+  for (let k = 0; k < n; k += 1) {
+    if (arr[k] < cur) less += 1;
+    else if (arr[k] === cur) eq += 1;
+  }
+  const rk = (less + 0.5 * Math.max(eq - 1, 0)) / Math.max(n - 1, 1);
+  return clipVal(2 * rk - 1, -1, 1);
+}
+
+function limitPctAshare(sym) {
+  if (!sym.endsWith(".SS") && !sym.endsWith(".SZ")) return null;
+  if (sym.startsWith("000001")) return null;
+  const code = sym.split(".")[0];
+  if (code.startsWith("300") || code.startsWith("301") || code.startsWith("688") || code.startsWith("689")) {
+    return 0.195;
+  }
+  return 0.095;
+}
+
+function evalGlobalTailAlpha(tailBundle, x12, dateIso) {
+  if (!tailBundle || !tailBundle.folds) return 0;
+  const folds = tailBundle.folds;
+  const liveAfter = String(tailBundle.live_after || "2026-12-21");
+  const yr = dateIso.slice(0, 4);
+  let fobj;
+  if (dateIso > liveAfter && folds.live) fobj = folds.live;
+  else if (folds[yr]) fobj = folds[yr];
+  else if (yr < "2022" && folds["2022"]) fobj = folds["2022"];
+  else fobj = folds["2026"] || folds.live || Object.values(folds)[0];
+  if (!fobj) return 0;
+
+  const mu = fobj.scaler_mean;
+  const sd = fobj.scaler_std;
+  const d = mu.length;
+  const xc = new Array(d);
+  for (let k = 0; k < d; k += 1) xc[k] = clipVal((x12[k] - mu[k]) / sd[k], -4, 4);
+  const nets = fobj.nets || [];
+  if (!nets.length) return 0;
+  let accTotal = 0;
+  for (let ni = 0; ni < nets.length; ni += 1) {
+    const nt = nets[ni];
+    const { W1, b1, W2, b2, W3, b3 } = nt;
+    const h1Len = b1.length;
+    const h1 = new Array(h1Len);
+    for (let j = 0; j < h1Len; j += 1) {
+      let acc = b1[j];
+      for (let k = 0; k < d; k += 1) acc += xc[k] * W1[k][j];
+      h1[j] = acc / (1 + Math.exp(-clipVal(acc, -20, 20)));
+    }
+    const h2Len = b2.length;
+    const h2 = new Array(h2Len);
+    for (let j = 0; j < h2Len; j += 1) {
+      let acc = b2[j];
+      for (let k = 0; k < h1Len; k += 1) acc += h1[k] * W2[k][j];
+      h2[j] = acc / (1 + Math.exp(-clipVal(acc, -20, 20)));
+    }
+    let o0 = b3[0];
+    let o1 = b3[1];
+    let o2 = b3[2];
+    for (let k = 0; k < h2Len; k += 1) {
+      const hk = h2[k];
+      const row = W3[k];
+      o0 += hk * row[0];
+      o1 += hk * row[1];
+      o2 += hk * row[2];
+    }
+    const wp = 1 / (1 + Math.exp(-clipVal(o2, -12, 12)));
+    accTotal += 0.4 * o0 + 0.5 * o1 + 0.03 * (wp - 0.5);
+  }
+  const raw = accTotal / nets.length;
+  return clipVal((raw - Number(fobj.score_mu)) / Math.max(Number(fobj.score_sd), 1e-6), -4, 4);
 }
 
 function evalGlobalCrashRisk(crashBundle, x38, dateIso) {
@@ -2404,6 +2508,8 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
   const benchVz = rollZList(benchV.map((v) => (Number.isFinite(v) && v > 0 ? Math.log(v) : NaN)), 20, 8);
 
   const [tltCAl] = alignClosedRows(dates, ords, rowsBySym["TLT"] || [], true);
+  const [benchCIncl] = alignClosedRows(dates, ords, rowsBySym[cfg.bench_symbol] || [], false);
+  const [broadCIncl] = alignClosedRows(dates, ords, rowsBySym[cfg.broad_symbol] || [], false);
   const [usoCAl] = alignClosedRows(dates, ords, rowsBySym["USO"] || [], true);
   const [cnyCAl] = alignClosedRows(dates, ords, rowsBySym["CNY=X"] || [], true);
   const [divCAl] = alignClosedRows(dates, ords, rowsBySym["510880.SS"] || [], true);
@@ -2740,6 +2846,52 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
   const crashDampZ = crashBundle && Number.isFinite(Number(crashBundle.damp_z)) ? Number(crashBundle.damp_z) : 0.8;
   const riskVolTarget = crashBundle && Number.isFinite(Number(crashBundle.vol_target)) ? Number(crashBundle.vol_target) : 0.35;
 
+  const tailBundle = GLOBAL_TAIL_ALPHA_V4_MODEL || null;
+  const tailAlphaBuy = tailBundle && Number.isFinite(Number(tailBundle.alpha_buy)) ? Number(tailBundle.alpha_buy) : 0.0;
+  const tailHfBuyFlags = new Array(n).fill(0);
+  const tailHfSellFlags = new Array(n).fill(0);
+  const tailLfBuyFlags = new Array(n).fill(0);
+  const tailLfSellFlags = new Array(n).fill(0);
+  const tailMicroZCol = new Array(n).fill(null);
+  const tailLimUpCol = new Array(n).fill(0);
+  const tailDynWeightCol = new Array(n).fill(0);
+  let tailInPos = false;
+  const tailHistSorted = [];
+
+  const logRet1Arr = new Array(n).fill(0);
+  const logvTailArr = volumes.map((v) => (v && v > 0 ? Math.log(Number(v) + 1) : NaN));
+  const dlogvTailArr = new Array(n).fill(0);
+  const limPctTarget = limitPctAshare(targetSym);
+  for (let k = 1; k < n; k += 1) {
+    if (closes[k - 1] > 0 && closes[k] > 0) {
+      const r1K = closes[k] / closes[k - 1] - 1;
+      logRet1Arr[k] = Math.log(closes[k] / closes[k - 1]);
+      if (limPctTarget !== null) {
+        const hk = highs[k] > 0 ? highs[k] : closes[k];
+        const lk = lows[k] > 0 ? lows[k] : closes[k];
+        const isOw = hk <= lk * 1.0005;
+        if (r1K >= limPctTarget || (isOw && r1K > 0.04)) tailLimUpCol[k] = 1;
+      }
+    }
+    if (Number.isFinite(logvTailArr[k]) && Number.isFinite(logvTailArr[k - 1])) {
+      dlogvTailArr[k] = logvTailArr[k] - logvTailArr[k - 1];
+    }
+  }
+  const amihudTailArr = new Array(n).fill(0);
+  for (let k = 20; k < n; k += 1) {
+    let vpSum = 0;
+    let vpCnt = 0;
+    for (let j = k - 20; j < k; j += 1) {
+      if (volumes[j] && volumes[j] > 0) {
+        vpSum += Number(volumes[j]);
+        vpCnt += 1;
+      }
+    }
+    const mvK = vpCnt > 0 ? vpSum / vpCnt : 0;
+    const vratK = mvK > 0 && volumes[k] && volumes[k] > 0 ? Number(volumes[k]) / mvK : 1;
+    amihudTailArr[k] = Math.abs(logRet1Arr[k]) / Math.max(vratK, 0.25);
+  }
+
   const compHistSorted = [];
   const priorHistSorted = [];
   const sellHistSorted = [];
@@ -2940,6 +3092,92 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       insortNum(priorHistSorted, sc);
       insortNum(sellHistSorted, scSell);
 
+      let tailScI = sc;
+      if (tailBundle && !isHk && i >= 25 && closes[i] > 0 && closes[i - 1] > 0) {
+        const cI = closes[i];
+        const oI = opens[i] > 0 ? opens[i] : cI;
+        const hI = highs[i] > 0 ? highs[i] : cI;
+        const lI = lows[i] > 0 ? lows[i] : cI;
+        const sig20T = Math.max(stdPopRange(logRet1Arr, i - 20, i), 0.008);
+        const tIntra = clipVal(Math.log(cI / oI) / sig20T, -3.5, 3.5);
+        const rngT = Math.max(hI - lI, 1e-6 * cI);
+        const tClv = clipVal(((cI - lI) - (hI - cI)) / rngT, -1, 1);
+        const lwickT = Math.max(0, Math.min(oI, cI) - lI) / rngT;
+        const uwickT = Math.max(0, hI - Math.max(oI, cI)) / rngT;
+        const tWick = clipVal(lwickT - uwickT, -1, 1);
+        let vwNum = 0;
+        let vwDen = 0;
+        for (let j = i - 4; j <= i; j += 1) {
+          if (closes[j] > 0 && volumes[j] && volumes[j] > 0) {
+            const hj = highs[j] > 0 ? highs[j] : closes[j];
+            const lj = lows[j] > 0 ? lows[j] : closes[j];
+            vwNum += ((hj + lj + 2 * closes[j]) / 4) * Number(volumes[j]);
+            vwDen += Number(volumes[j]);
+          }
+        }
+        const tVwap = vwDen > 0 && vwNum > 0 ? clipVal(Math.log(cI / (vwNum / vwDen)) / (Math.sqrt(3) * sig20T), -3.5, 3.5) : 0;
+        let vp20S = 0, vp20C = 0, vi5S = 0, vi5C = 0, vi20S = 0, vi20C = 0;
+        for (let j = i - 20; j < i; j += 1) {
+          if (volumes[j] && volumes[j] > 0) { vp20S += Number(volumes[j]); vp20C += 1; }
+        }
+        for (let j = i - 4; j <= i; j += 1) {
+          if (volumes[j] && volumes[j] > 0) { vi5S += Number(volumes[j]); vi5C += 1; }
+        }
+        for (let j = i - 19; j <= i; j += 1) {
+          if (volumes[j] && volumes[j] > 0) { vi20S += Number(volumes[j]); vi20C += 1; }
+        }
+        const tVrat = vp20C > 0 && volumes[i] && volumes[i] > 0 ? clipVal(Math.log(Number(volumes[i]) / (vp20S / vp20C)) / 0.65, -3.5, 3.5) : 0;
+        const tPmo = vi5C > 0 && vi20C > 0 ? clipVal(Math.log((vi5S / vi5C) / Math.max(vi20S / vi20C, 1e-6)) / 0.45, -3.5, 3.5) : 0;
+        let lvAllFin = true;
+        const c10T = [];
+        const lv10T = [];
+        const r10T = [];
+        const dlv10T = [];
+        for (let j = i - 9; j <= i; j += 1) {
+          if (!Number.isFinite(logvTailArr[j])) lvAllFin = false;
+          c10T.push(closes[j]);
+          lv10T.push(logvTailArr[j]);
+          r10T.push(logRet1Arr[j]);
+          dlv10T.push(dlogvTailArr[j]);
+        }
+        const tPv10 = lvAllFin ? safeCorrTail(c10T, lv10T) : 0;
+        const tRv10 = lvAllFin ? safeCorrTail(r10T, dlv10T) : 0;
+        let amSum = 0;
+        for (let j = i - 20; j < i; j += 1) amSum += amihudTailArr[j];
+        const amM = amSum / 20;
+        const amS = Math.max(stdPopRange(amihudTailArr, i - 20, i), 0.005);
+        const tAmi = clipVal((amihudTailArr[i] - amM) / amS, -3.5, 3.5);
+        let tTsv20 = 0;
+        if (volumes[i] && volumes[i] > 0) {
+          const v20T = [];
+          for (let j = i - 19; j <= i; j += 1) v20T.push(Number(volumes[j] || 0));
+          tTsv20 = tsRankScaledTail(v20T);
+        }
+        const bd1T = Number.isFinite(broadCIncl[i]) && Number.isFinite(broadCIncl[i - 1]) && broadCIncl[i] > 0 && broadCIncl[i - 1] > 0
+          ? Math.log(broadCIncl[i] / broadCIncl[i - 1]) : NaN;
+        const br1T = Number.isFinite(benchCIncl[i]) && Number.isFinite(benchCIncl[i - 1]) && benchCIncl[i] > 0 && benchCIncl[i - 1] > 0
+          ? Math.log(benchCIncl[i] / benchCIncl[i - 1]) : NaN;
+        const tBrd1 = Number.isFinite(bd1T) ? clipVal(bd1T / 0.015, -3.5, 3.5) : 0;
+        const tAb1 = Number.isFinite(br1T) ? clipVal((logRet1Arr[i] - br1T) / sig20T, -3.5, 3.5) : 0;
+        const x12T = [tIntra, tClv, tWick, tVwap, tVrat, tPmo, tPv10, tRv10, tAmi, tTsv20, tBrd1, tAb1];
+        const tzI = evalGlobalTailAlpha(tailBundle, x12T, dates[i]);
+        tailMicroZCol[i] = rnd(tzI, 3);
+        const loP = Math.max(0, i - 250);
+        const preWin = [];
+        for (let j = loP; j <= i; j += 1) {
+          if (Number.isFinite(priorScore[j])) preWin.push(priorScore[j]);
+        }
+        if (preWin.length >= 20) {
+          const mbP = meanArr(preWin);
+          const sbP = Math.max(stdPop(preWin), 1e-4);
+          const preBzI = clipVal((sc - mbP) / sbP, -4, 4);
+          tailScI = (1 - tailAlphaBuy) * preBzI + tailAlphaBuy * tzI;
+        } else {
+          tailScI = tzI;
+        }
+      }
+      insortNum(tailHistSorted, tailScI);
+
       const hiK = i - HORIZON;
       while (calPtr <= hiK) {
         if (Number.isFinite(priorScore[calPtr]) && outcomeCol[calPtr] !== null && hit15Col[calPtr] !== null) {
@@ -2996,6 +3234,21 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
         if (!mlVetoNow && sc >= qLfBuy) lfBuyFlags[i] = 1;
         if (!hfBuyFlags[i] && scSell >= qHfSell) hfSellFlags[i] = 1;
         if (!lfBuyFlags[i] && scSell >= qLfSell) lfSellFlags[i] = 1;
+
+        if (tailBundle && !isHk) {
+          const qHfBuyT = quantileSorted(tailHistSorted, hfBq);
+          const qLfBuyT = quantileSorted(tailHistSorted, lfBq);
+          const tailVetoNow = Boolean(mlVetoNow || tailLimUpCol[i] === 1);
+          if (!tailVetoNow && tailScI >= qHfBuyT) tailHfBuyFlags[i] = 1;
+          if (!tailVetoNow && tailScI >= qLfBuyT) tailLfBuyFlags[i] = 1;
+          if (!tailHfBuyFlags[i] && scSell >= qHfSell) tailHfSellFlags[i] = 1;
+          if (!tailLfBuyFlags[i] && scSell >= qLfSell) tailLfSellFlags[i] = 1;
+        } else {
+          tailHfBuyFlags[i] = hfBuyFlags[i];
+          tailLfBuyFlags[i] = lfBuyFlags[i];
+          tailHfSellFlags[i] = hfSellFlags[i];
+          tailLfSellFlags[i] = lfSellFlags[i];
+        }
       }
 
       if (!inPosRisk && hfBuyFlags[i] === 1) inPosRisk = true;
@@ -3006,6 +3259,16 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
         dynWeightCol[i] = rnd(vtW, 3);
       } else {
         dynWeightCol[i] = 0;
+      }
+
+      if (!tailInPos && tailHfBuyFlags[i] === 1) tailInPos = true;
+      else if (tailInPos && tailHfSellFlags[i] === 1) tailInPos = false;
+      if (tailInPos) {
+        let vtWt = Math.min(1, Math.max(0.35, riskVolTarget / Math.max(vol20AnnI, 0.08)));
+        if (crashRiskZCol[i] !== null && cRiskZ >= crashDampZ) vtWt = Math.min(vtWt, 0.25);
+        tailDynWeightCol[i] = rnd(vtWt, 3);
+      } else {
+        tailDynWeightCol[i] = 0;
       }
     }
   }
@@ -3042,6 +3305,10 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
     hfSellFlags[lastI] = 0;
     lfBuyFlags[lastI] = 0;
     lfSellFlags[lastI] = 0;
+    tailHfBuyFlags[lastI] = 0;
+    tailHfSellFlags[lastI] = 0;
+    tailLfBuyFlags[lastI] = 0;
+    tailLfSellFlags[lastI] = 0;
     pUp5d[lastI] = null;
     pTp5d[lastI] = null;
     pSniperBuy[lastI] = null;
@@ -3616,6 +3883,22 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       sell_flag: hfSellFlags,
       sniper_buy_flag: lfBuyFlags,
       sniper_sell_flag: lfSellFlags,
+      tail_model_version: tailBundle && !isHk ? tailBundle.model_version : null,
+      tail_buy_flag: tailHfBuyFlags,
+      tail_sell_flag: tailHfSellFlags,
+      tail_sniper_buy_flag: tailLfBuyFlags,
+      tail_sniper_sell_flag: tailLfSellFlags,
+      tail_micro_z: tailMicroZCol,
+      tail_limit_up_skip: tailLimUpCol,
+      tail_dyn_weight: tailDynWeightCol,
+      tail_latest: {
+        signal: tailHfBuyFlags[lastI] ? "BUY" : tailHfSellFlags[lastI] ? "SELL" : "HOLD",
+        sniper_signal: tailLfBuyFlags[lastI] ? "BUY" : tailLfSellFlags[lastI] ? "SELL" : "HOLD",
+        tail_micro_z: tailMicroZCol[lastI],
+        limit_up_skip: tailLimUpCol[lastI],
+        dyn_weight: tailDynWeightCol[lastI],
+        model_version: tailBundle && !isHk ? tailBundle.model_version : null,
+      },
       crash_risk_z: crashRiskZCol,
       crash_veto_flag: crashVetoCol,
       vol20_ann: vol20AnnCol,

@@ -3819,9 +3819,30 @@
       function formatHumanModelTag(data, mode) {
         if (mode === "rules") return "自定义规则模式";
         if (data && data.archetype_model && data.archetype_model.short_label) {
-          return data.archetype_model.short_label + (mode === "low" ? " · 低频精选" : " · 板块分模");
+          const isTailV4 = entryMode === "close" && data.champion && data.champion.tail_model_version;
+          const tailTag = isTailV4 ? " · V4尾盘多因子" : " · 盘前板块分模";
+          return data.archetype_model.short_label + (mode === "low" ? (isTailV4 ? " · V4尾盘低频" : " · 低频精选") : tailTag);
         }
         return mode === "low" ? "V4 低频狙击模型" : "V6.2 指数高频模型";
+      }
+
+      function resolveChampionFlags(data, mode = engineMode, eMode = entryMode) {
+        const ch = (data && data.champion) || {};
+        const useTail = eMode === "close" && Array.isArray(ch.tail_buy_flag);
+        const hfB = useTail ? ch.tail_buy_flag : (ch.buy_flag || []);
+        const hfS = useTail ? (ch.tail_sell_flag || ch.sell_flag || []) : (ch.sell_flag || []);
+        const lfB = useTail ? (ch.tail_sniper_buy_flag || hfB) : (ch.sniper_buy_flag || hfB);
+        const lfS = useTail ? (ch.tail_sniper_sell_flag || ch.sniper_sell_flag || []) : (ch.sniper_sell_flag || []);
+        const isLow = mode === "low";
+        return {
+          flags: isLow ? lfB : hfB,
+          sellFlags: isLow ? lfS : hfS,
+          hfBuy: hfB,
+          hfSell: hfS,
+          lfBuy: lfB,
+          lfSell: lfS,
+          useTail,
+        };
       }
 
       function renderHeroMetricsGrid(ruleEl, data, flags, sellFlags, opts = {}) {
@@ -4405,19 +4426,15 @@
 
       function renderFreqModeComparison(aside, data) {
         if (!data || !data.champion || !Array.isArray(data.champion.buy_flag)) return;
-        const ch = data.champion;
-        const hf = computeOosModeStats(data, ch.buy_flag, ch.sell_flag || []);
-        const lf = computeOosModeStats(data, ch.sniper_buy_flag || [], ch.sniper_sell_flag || []);
+        const resolved = resolveChampionFlags(data, engineMode, entryMode);
+        const hf = computeOosModeStats(data, resolved.hfBuy, resolved.hfSell);
+        const lf = computeOosModeStats(data, resolved.lfBuy, resolved.lfSell);
         const activeFlags = engineMode === "rules"
           ? (latestRuleFlags.flags.length ? latestRuleFlags.flags : (data.flag || []))
-          : engineMode === "low"
-            ? (ch.sniper_buy_flag || [])
-            : (ch.buy_flag || []);
+          : resolved.flags;
         const activeSellFlags = engineMode === "rules"
           ? (latestRuleFlags.sellFlags.length ? latestRuleFlags.sellFlags : (data.sell_flag || []))
-          : engineMode === "low"
-            ? (ch.sniper_sell_flag || [])
-            : (ch.sell_flag || []);
+          : resolved.sellFlags;
         const activeEv = computeExpectedValueSummary(data, activeFlags, activeSellFlags);
         const isLongOnlyIdx = Boolean(data && data.symbol === "000001.SS");
         const effIdxDir = (isLongOnlyIdx && signalFilter === "both") ? "buy" : signalFilter;
@@ -4606,21 +4623,17 @@
       function renderStockAside(aside, marketKey, data) {
         const cfg = MARKETS[marketKey];
         const isCn = Boolean(cfg && cfg.marketType === "cn");
-        const ch = data.champion || {};
+        const resolved = resolveChampionFlags(data, engineMode, entryMode);
         const activeBuyFlags = engineMode === "rules"
           ? (latestRuleFlags.flags.length ? latestRuleFlags.flags : (data.flag || []))
-          : engineMode === "low"
-            ? (ch.sniper_buy_flag || ch.buy_flag || [])
-            : (ch.buy_flag || data.flag || []);
+          : (resolved.flags.length ? resolved.flags : (data.flag || []));
         const activeSellFlags = engineMode === "rules"
           ? (latestRuleFlags.sellFlags.length ? latestRuleFlags.sellFlags : (data.sell_flag || []))
-          : engineMode === "low"
-            ? (ch.sniper_sell_flag || [])
-            : (ch.sell_flag || data.sell_flag || []);
+          : (resolved.sellFlags.length ? resolved.sellFlags : (data.sell_flag || []));
 
         const curStats = computeStockRangeTally(data, activeBuyFlags, activeSellFlags);
-        const hfStats = computeStockRangeTally(data, ch.buy_flag || [], ch.sell_flag || []);
-        const lfStats = computeStockRangeTally(data, ch.sniper_buy_flag || [], ch.sniper_sell_flag || []);
+        const hfStats = computeStockRangeTally(data, resolved.hfBuy, resolved.hfSell);
+        const lfStats = computeStockRangeTally(data, resolved.lfBuy, resolved.lfSell);
 
         const focusBucket = signalFilter === "buy" ? curStats.buy : signalFilter === "sell" ? curStats.sell : curStats.total;
         const dirLabel = signalFilter === "buy" ? "仅看涨 (BUY)" : signalFilter === "sell" ? "仅看跌 (SELL)" : "买+卖合计";
@@ -4637,8 +4650,8 @@
         // 1) 赚钱期望 (EV) 与范围命中率总览
         const fmtLiftPp = (v) => (v == null ? "—" : (v >= 0 ? "+" : "−") + Math.abs(v * 100).toFixed(1) + "pp");
         const curEv = computeExpectedValueSummary(data, activeBuyFlags, activeSellFlags);
-        const hfEv = computeExpectedValueSummary(data, ch.buy_flag || [], ch.sell_flag || []);
-        const lfEv = computeExpectedValueSummary(data, ch.sniper_buy_flag || [], ch.sniper_sell_flag || []);
+        const hfEv = computeExpectedValueSummary(data, resolved.hfBuy, resolved.hfSell);
+        const lfEv = computeExpectedValueSummary(data, resolved.lfBuy, resolved.lfSell);
         // 个股不做空：Buy+Sell 下右侧核心 KPI 也默认聚焦做多买点，并跟随当前图表视野范围实时重算
         const focusEv = signalFilter === "sell" ? curEv.sell : curEv.buy;
         const focusBucketLong = signalFilter === "sell" ? curStats.sell : curStats.buy;
@@ -6327,16 +6340,10 @@
           updateLiveCall(latestRuleFlags.flags, latestRuleFlags.sellFlags, data, marketKey);
           return;
         }
-        const isLow = engineMode === "low";
-        const flags = isLow
-          ? (data.champion.sniper_buy_flag || data.champion.buy_flag)
-          : data.champion.buy_flag;
-        const sellFlags = isLow
-          ? (data.champion.sniper_sell_flag || [])
-          : (data.champion.sell_flag || []);
-        applyMarkers(flags, sellFlags, data, marketKey);
-        updateLiveCall(flags, sellFlags, data, marketKey);
-        renderChampionRuleSummary(flags, sellFlags, data, engineMode);
+        const resolved = resolveChampionFlags(data, engineMode, entryMode);
+        applyMarkers(resolved.flags, resolved.sellFlags, data, marketKey);
+        updateLiveCall(resolved.flags, resolved.sellFlags, data, marketKey);
+        renderChampionRuleSummary(resolved.flags, resolved.sellFlags, data, engineMode);
       }
 
       function beijingDateOf(isoTimestamp) {
@@ -6701,12 +6708,14 @@
             b.setAttribute("aria-pressed", String(isActive));
           });
           if (shown.data) {
-            applyMarkers(shown.flags, shown.sellFlags, shown.data, shown.market);
             if (engineMode !== "rules") {
-              renderChampionRuleSummary(shown.flags, shown.sellFlags, shown.data, engineMode);
-            } else if (typeof window.renderHeroMetricsGrid === "function") {
-              const ruleEl = document.querySelector("#rule");
-              window.renderHeroMetricsGrid(ruleEl, shown.data, shown.flags, shown.sellFlags, { mode: "rules", dirMode: signalFilter, entryMode });
+              applyActiveEngine(shown.data, shown.market);
+            } else {
+              applyMarkers(shown.flags, shown.sellFlags, shown.data, shown.market);
+              if (typeof window.renderHeroMetricsGrid === "function") {
+                const ruleEl = document.querySelector("#rule");
+                window.renderHeroMetricsGrid(ruleEl, shown.data, shown.flags, shown.sellFlags, { mode: "rules", dirMode: signalFilter, entryMode });
+              }
             }
             renderAside(shown.market, shown.data);
           }

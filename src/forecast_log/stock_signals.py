@@ -1049,6 +1049,7 @@ SECTOR_ARCHETYPE_EXTRA_SYMBOLS: tuple[str, ...] = (
 
 _ARCHETYPE_MODEL_CACHE: dict[str, Any] | None = None
 _CRASH_RISK_MODEL_CACHE: dict[str, Any] | None = None
+_TAIL_ALPHA_MODEL_CACHE: dict[str, Any] | None = None
 
 
 def _load_sector_archetypes_model() -> dict[str, Any] | None:
@@ -1077,6 +1078,124 @@ def _load_global_crash_risk_model() -> dict[str, Any] | None:
         return _CRASH_RISK_MODEL_CACHE
     except Exception:
         return None
+
+
+def _load_global_tail_alpha_model() -> dict[str, Any] | None:
+    global _TAIL_ALPHA_MODEL_CACHE
+    if _TAIL_ALPHA_MODEL_CACHE is not None:
+        return _TAIL_ALPHA_MODEL_CACHE
+    model_path = Path(__file__).resolve().parent / "models" / "global_tail_alpha_v4.json"
+    if not model_path.is_file():
+        return None
+    try:
+        _TAIL_ALPHA_MODEL_CACHE = json.loads(model_path.read_text(encoding="utf-8"))
+        return _TAIL_ALPHA_MODEL_CACHE
+    except Exception:
+        return None
+
+
+def _safe_corr_tail(xs: list[float], ys: list[float]) -> float:
+    n = len(xs)
+    if n < 4:
+        return 0.0
+    mx = sum(xs) / n
+    my = sum(ys) / n
+    vx = 0.0
+    vy = 0.0
+    cov = 0.0
+    for k in range(n):
+        dx = xs[k] - mx
+        dy = ys[k] - my
+        vx += dx * dx
+        vy += dy * dy
+        cov += dx * dy
+    if vx <= 1e-12 or vy <= 1e-12:
+        return 0.0
+    return _clip_val(cov / math.sqrt(vx * vy), -1.0, 1.0)
+
+
+def _ts_rank_scaled_tail(arr: list[float]) -> float:
+    n = len(arr)
+    if n < 3:
+        return 0.0
+    cur = arr[-1]
+    less = 0
+    eq = 0
+    for v in arr:
+        if v < cur:
+            less += 1
+        elif v == cur:
+            eq += 1
+    rk = (less + 0.5 * max(eq - 1, 0)) / max(n - 1, 1)
+    return _clip_val(2.0 * rk - 1.0, -1.0, 1.0)
+
+
+def _limit_pct_ashare(sym: str) -> float | None:
+    if not (sym.endswith(".SS") or sym.endswith(".SZ")):
+        return None
+    if sym.startswith("000001"):
+        return None
+    code = sym.split(".")[0]
+    if code.startswith(("300", "301", "688", "689")):
+        return 0.195
+    return 0.095
+
+
+def _eval_global_tail_alpha(tail_bundle: dict[str, Any], x12: list[float], date_iso: str) -> float:
+    """Strictly Day-T 14:45 causal evaluation of GPU GlobalTailAlphaNet V4 (1:1 identical to JS)."""
+    folds = tail_bundle.get("folds") or {}
+    if not folds:
+        return 0.0
+    live_after = str(tail_bundle.get("live_after") or "2026-12-21")
+    yr = date_iso[:4]
+    if date_iso > live_after and "live" in folds:
+        fobj = folds["live"]
+    elif yr in folds:
+        fobj = folds[yr]
+    elif yr < "2022" and "2022" in folds:
+        fobj = folds["2022"]
+    else:
+        fobj = folds.get("2026") or folds.get("live") or next(iter(folds.values()))
+
+    mu = fobj["scaler_mean"]
+    sd = fobj["scaler_std"]
+    d = len(mu)
+    xc = [_clip_val((x12[k] - mu[k]) / sd[k], -4.0, 4.0) for k in range(d)]
+    nets = fobj.get("nets") or []
+    if not nets:
+        return 0.0
+    acc_total = 0.0
+    for nt in nets:
+        W1, b1 = nt["W1"], nt["b1"]
+        W2, b2 = nt["W2"], nt["b2"]
+        W3, b3 = nt["W3"], nt["b3"]
+        h1_len = len(b1)
+        h1 = [0.0] * h1_len
+        for j in range(h1_len):
+            acc = b1[j]
+            for k in range(d):
+                acc += xc[k] * W1[k][j]
+            h1[j] = acc / (1.0 + math.exp(-_clip_val(acc, -20.0, 20.0)))
+        h2_len = len(b2)
+        h2 = [0.0] * h2_len
+        for j in range(h2_len):
+            acc = b2[j]
+            for k in range(h1_len):
+                acc += h1[k] * W2[k][j]
+            h2[j] = acc / (1.0 + math.exp(-_clip_val(acc, -20.0, 20.0)))
+        o0 = b3[0]
+        o1 = b3[1]
+        o2 = b3[2]
+        for k in range(h2_len):
+            hk = h2[k]
+            row = W3[k]
+            o0 += hk * row[0]
+            o1 += hk * row[1]
+            o2 += hk * row[2]
+        wp = 1.0 / (1.0 + math.exp(-_clip_val(o2, -12.0, 12.0)))
+        acc_total += 0.40 * o0 + 0.50 * o1 + 0.03 * (wp - 0.5)
+    raw = acc_total / len(nets)
+    return _clip_val((raw - float(fobj["score_mu"])) / max(float(fobj["score_sd"]), 1e-6), -4.0, 4.0)
 
 
 def _eval_global_crash_risk(crash_bundle: dict[str, Any], x38: list[float], date_iso: str) -> float:
@@ -2266,6 +2385,8 @@ def compute_stock_signals_from_rows(
     feed_gaps: dict[str, int | None] = {}
     bench_c, bench_v, _, bench_gap = _align_closed_rows(dates, ords, rows_by_sym.get(cfg["bench_symbol"]) or [], strict_before=True)
     broad_c, broad_v, _, broad_gap = _align_closed_rows(dates, ords, rows_by_sym.get(cfg["broad_symbol"]) or [], strict_before=True)
+    bench_c_incl, _, _, _ = _align_closed_rows(dates, ords, rows_by_sym.get(cfg["bench_symbol"]) or [], strict_before=False)
+    broad_c_incl, _, _, _ = _align_closed_rows(dates, ords, rows_by_sym.get(cfg["broad_symbol"]) or [], strict_before=False)
     us_lead_c, _, _, us_lead_gap = _align_closed_rows(dates, ords, rows_by_sym.get(cfg["us_lead_symbol"]) or [], strict_before=True)
     feed_gaps[cfg["bench_symbol"]] = bench_gap
     feed_gaps[cfg["broad_symbol"]] = broad_gap
@@ -2616,6 +2737,42 @@ def compute_stock_signals_from_rows(
     crash_damp_z = float(crash_bundle.get("damp_z", 0.8)) if crash_bundle else 0.8
     risk_vol_target = float(crash_bundle.get("vol_target", 0.35)) if crash_bundle else 0.35
 
+    # 14:45 Tail-Close Multi-Factor V4 (strictly <= T Day-T microstructure + A-share limit-up skip)
+    tail_bundle = _load_global_tail_alpha_model()
+    tail_alpha_buy = float(tail_bundle.get("alpha_buy", 0.40)) if tail_bundle else 0.0
+    tail_hf_buy_flags = [0] * n
+    tail_hf_sell_flags = [0] * n
+    tail_lf_buy_flags = [0] * n
+    tail_lf_sell_flags = [0] * n
+    tail_micro_z_col: list[float | None] = [None] * n
+    tail_lim_up_col = [0] * n
+    tail_dyn_weight_col = [0.0] * n
+    tail_in_pos = False
+    tail_hist_sorted: list[float] = []
+
+    log_ret1_arr = [0.0] * n
+    logv_tail_arr = [math.log(float(v) + 1.0) if (v and v > 0) else float("nan") for v in volumes]
+    dlogv_tail_arr = [0.0] * n
+    lim_pct_target = _limit_pct_ashare(target_sym)
+    for k in range(1, n):
+        if closes[k - 1] > 0 and closes[k] > 0:
+            r1_k = closes[k] / closes[k - 1] - 1.0
+            log_ret1_arr[k] = math.log(closes[k] / closes[k - 1])
+            if lim_pct_target is not None:
+                hk = highs[k] if highs[k] > 0 else closes[k]
+                lk = lows[k] if lows[k] > 0 else closes[k]
+                is_ow = hk <= lk * 1.0005
+                if r1_k >= lim_pct_target or (is_ow and r1_k > 0.04):
+                    tail_lim_up_col[k] = 1
+        if math.isfinite(logv_tail_arr[k]) and math.isfinite(logv_tail_arr[k - 1]):
+            dlogv_tail_arr[k] = logv_tail_arr[k] - logv_tail_arr[k - 1]
+    amihud_tail_arr = [0.0] * n
+    for k in range(20, n):
+        vp_k = [float(volumes[j]) for j in range(k - 20, k) if volumes[j] and volumes[j] > 0]
+        mv_k = sum(vp_k) / len(vp_k) if vp_k else 0.0
+        vrat_k = (float(volumes[k]) / mv_k) if (mv_k > 0 and volumes[k] and volumes[k] > 0) else 1.0
+        amihud_tail_arr[k] = abs(log_ret1_arr[k]) / max(vrat_k, 0.25)
+
     comp_hist_sorted: list[float] = []
     prior_hist_sorted: list[float] = []
     sell_hist_sorted: list[float] = []
@@ -2795,6 +2952,64 @@ def compute_stock_signals_from_rows(
             insort(prior_hist_sorted, sc)
             insort(sell_hist_sorted, sc_sell)
 
+            # 14:45 Tail-Close Multi-Factor V4 score (strictly <= T, zero > T peeking)
+            tail_sc_i = sc
+            if tail_bundle is not None and (not is_hk) and i >= 25 and closes[i] > 0 and closes[i - 1] > 0:
+                c_i = closes[i]
+                o_i = opens[i] if opens[i] > 0 else c_i
+                h_i = highs[i] if highs[i] > 0 else c_i
+                l_i = lows[i] if lows[i] > 0 else c_i
+                sig20_t = max(_std_pop(log_ret1_arr[i - 20 : i]), 0.008)
+                t_intra = _clip_val(math.log(c_i / o_i) / sig20_t, -3.5, 3.5)
+                rng_t = max(h_i - l_i, 1e-6 * c_i)
+                t_clv = _clip_val(((c_i - l_i) - (h_i - c_i)) / rng_t, -1.0, 1.0)
+                lwick_t = max(0.0, min(o_i, c_i) - l_i) / rng_t
+                uwick_t = max(0.0, h_i - max(o_i, c_i)) / rng_t
+                t_wick = _clip_val(lwick_t - uwick_t, -1.0, 1.0)
+                vw_num = 0.0
+                vw_den = 0.0
+                for j in range(i - 4, i + 1):
+                    if closes[j] > 0 and volumes[j] and volumes[j] > 0:
+                        hj = highs[j] if highs[j] > 0 else closes[j]
+                        lj = lows[j] if lows[j] > 0 else closes[j]
+                        vw_num += ((hj + lj + 2.0 * closes[j]) / 4.0) * float(volumes[j])
+                        vw_den += float(volumes[j])
+                t_vwap = _clip_val(math.log(c_i / (vw_num / vw_den)) / (math.sqrt(3.0) * sig20_t), -3.5, 3.5) if (vw_den > 0 and vw_num > 0) else 0.0
+                vp20_t = [float(volumes[j]) for j in range(i - 20, i) if volumes[j] and volumes[j] > 0]
+                vi5_t = [float(volumes[j]) for j in range(i - 4, i + 1) if volumes[j] and volumes[j] > 0]
+                vi20_t = [float(volumes[j]) for j in range(i - 19, i + 1) if volumes[j] and volumes[j] > 0]
+                t_vrat = _clip_val(math.log(float(volumes[i]) / (sum(vp20_t) / len(vp20_t))) / 0.65, -3.5, 3.5) if (vp20_t and volumes[i] and volumes[i] > 0) else 0.0
+                t_pmo = _clip_val(math.log((sum(vi5_t) / len(vi5_t)) / max(sum(vi20_t) / len(vi20_t), 1e-6)) / 0.45, -3.5, 3.5) if (vi5_t and vi20_t) else 0.0
+                lv10_t = [logv_tail_arr[j] for j in range(i - 9, i + 1)]
+                if all(math.isfinite(x) for x in lv10_t):
+                    t_pv10 = _safe_corr_tail(closes[i - 9 : i + 1], lv10_t)
+                    t_rv10 = _safe_corr_tail(log_ret1_arr[i - 9 : i + 1], dlogv_tail_arr[i - 9 : i + 1])
+                else:
+                    t_pv10, t_rv10 = 0.0, 0.0
+                am_p = amihud_tail_arr[i - 20 : i]
+                am_m = sum(am_p) / len(am_p)
+                am_s = max(_std_pop(am_p), 0.005)
+                t_ami = _clip_val((amihud_tail_arr[i] - am_m) / am_s, -3.5, 3.5)
+                t_tsv20 = _ts_rank_scaled_tail([float(volumes[j] or 0.0) for j in range(i - 19, i + 1)]) if (volumes[i] and volumes[i] > 0) else 0.0
+                bd1_t = math.log(broad_c_incl[i] / broad_c_incl[i - 1]) if (math.isfinite(broad_c_incl[i]) and math.isfinite(broad_c_incl[i - 1]) and broad_c_incl[i] > 0 and broad_c_incl[i - 1] > 0) else float("nan")
+                br1_t = math.log(bench_c_incl[i] / bench_c_incl[i - 1]) if (math.isfinite(bench_c_incl[i]) and math.isfinite(bench_c_incl[i - 1]) and bench_c_incl[i] > 0 and bench_c_incl[i - 1] > 0) else float("nan")
+                t_brd1 = _clip_val(bd1_t / 0.015, -3.5, 3.5) if math.isfinite(bd1_t) else 0.0
+                t_ab1 = _clip_val((log_ret1_arr[i] - br1_t) / sig20_t, -3.5, 3.5) if math.isfinite(br1_t) else 0.0
+                x12_t = [t_intra, t_clv, t_wick, t_vwap, t_vrat, t_pmo, t_pv10, t_rv10, t_ami, t_tsv20, t_brd1, t_ab1]
+                tz_i = _eval_global_tail_alpha(tail_bundle, x12_t, dates[i])
+                tail_micro_z_col[i] = round(tz_i, 3)
+                # Causal rolling z-score of pre-open prior_score over trailing 250 bars
+                lo_p = max(0, i - 250)
+                pre_win = [prior_score[j] for j in range(lo_p, i + 1) if math.isfinite(prior_score[j])]
+                if len(pre_win) >= 20:
+                    mb_p = sum(pre_win) / len(pre_win)
+                    sb_p = max(_std_pop(pre_win), 1e-4)
+                    pre_bz_i = _clip_val((sc - mb_p) / sb_p, -4.0, 4.0)
+                    tail_sc_i = (1.0 - tail_alpha_buy) * pre_bz_i + tail_alpha_buy * tz_i
+                else:
+                    tail_sc_i = tz_i
+            insort(tail_hist_sorted, tail_sc_i)
+
             # Purged & embargoed calibration strictly using k <= i - 5 resolved windows
             hi_k = i - HORIZON
             cal_c: list[float] = []
@@ -2852,6 +3067,25 @@ def compute_stock_signals_from_rows(
                 if not lf_buy_flags[i] and sc_sell >= q_lf_sell:
                     lf_sell_flags[i] = 1
 
+                # 14:45 Tail-Close V4 signals (asymmetric: fused buy + limit-up skip, preserved medium-term sell)
+                if tail_bundle is not None and not is_hk:
+                    q_hf_buy_t = _quantile_sorted(tail_hist_sorted, hf_bq)
+                    q_lf_buy_t = _quantile_sorted(tail_hist_sorted, lf_bq)
+                    tail_veto_now = bool(ml_veto_now or tail_lim_up_col[i] == 1)
+                    if not tail_veto_now and tail_sc_i >= q_hf_buy_t:
+                        tail_hf_buy_flags[i] = 1
+                    if not tail_veto_now and tail_sc_i >= q_lf_buy_t:
+                        tail_lf_buy_flags[i] = 1
+                    if not tail_hf_buy_flags[i] and sc_sell >= q_hf_sell:
+                        tail_hf_sell_flags[i] = 1
+                    if not tail_lf_buy_flags[i] and sc_sell >= q_lf_sell:
+                        tail_lf_sell_flags[i] = 1
+                else:
+                    tail_hf_buy_flags[i] = hf_buy_flags[i]
+                    tail_lf_buy_flags[i] = lf_buy_flags[i]
+                    tail_hf_sell_flags[i] = hf_sell_flags[i]
+                    tail_lf_sell_flags[i] = lf_sell_flags[i]
+
             if not in_pos_risk and hf_buy_flags[i] == 1:
                 in_pos_risk = True
             elif in_pos_risk and hf_sell_flags[i] == 1:
@@ -2863,6 +3097,18 @@ def compute_stock_signals_from_rows(
                 dyn_weight_col[i] = round(vt_w, 3)
             else:
                 dyn_weight_col[i] = 0.0
+
+            if not tail_in_pos and tail_hf_buy_flags[i] == 1:
+                tail_in_pos = True
+            elif tail_in_pos and tail_hf_sell_flags[i] == 1:
+                tail_in_pos = False
+            if tail_in_pos:
+                vt_wt = min(1.0, max(0.35, risk_vol_target / max(vol20_ann_i, 0.08)))
+                if crash_risk_z_col[i] is not None and c_risk_z >= crash_damp_z:
+                    vt_wt = min(vt_wt, 0.25)
+                tail_dyn_weight_col[i] = round(vt_wt, 3)
+            else:
+                tail_dyn_weight_col[i] = 0.0
 
     last_i = n - 1
     last_closed_ord = int(closed_rows[-1]["ord"])
@@ -2891,6 +3137,10 @@ def compute_stock_signals_from_rows(
         hf_sell_flags[last_i] = 0
         lf_buy_flags[last_i] = 0
         lf_sell_flags[last_i] = 0
+        tail_hf_buy_flags[last_i] = 0
+        tail_hf_sell_flags[last_i] = 0
+        tail_lf_buy_flags[last_i] = 0
+        tail_lf_sell_flags[last_i] = 0
         p_up_5d[last_i] = None
         p_tp_5d[last_i] = None
         p_sniper_buy[last_i] = None
@@ -3311,6 +3561,8 @@ def compute_stock_signals_from_rows(
 
     hf_sig_now = "BUY" if hf_buy_flags[last_i] else ("SELL" if hf_sell_flags[last_i] else "HOLD")
     lf_sig_now = "BUY" if lf_buy_flags[last_i] else ("SELL" if lf_sell_flags[last_i] else "HOLD")
+    tail_hf_sig_now = "BUY" if tail_hf_buy_flags[last_i] else ("SELL" if tail_hf_sell_flags[last_i] else "HOLD")
+    tail_lf_sig_now = "BUY" if tail_lf_buy_flags[last_i] else ("SELL" if tail_lf_sell_flags[last_i] else "HOLD")
 
     return {
         "ok": True,
@@ -3445,6 +3697,22 @@ def compute_stock_signals_from_rows(
             "sell_flag": hf_sell_flags,
             "sniper_buy_flag": lf_buy_flags,
             "sniper_sell_flag": lf_sell_flags,
+            "tail_model_version": (tail_bundle.get("model_version") if (tail_bundle and not is_hk) else None),
+            "tail_buy_flag": tail_hf_buy_flags,
+            "tail_sell_flag": tail_hf_sell_flags,
+            "tail_sniper_buy_flag": tail_lf_buy_flags,
+            "tail_sniper_sell_flag": tail_lf_sell_flags,
+            "tail_micro_z": tail_micro_z_col,
+            "tail_limit_up_skip": tail_lim_up_col,
+            "tail_dyn_weight": tail_dyn_weight_col,
+            "tail_latest": {
+                "signal": tail_hf_sig_now,
+                "sniper_signal": tail_lf_sig_now,
+                "tail_micro_z": tail_micro_z_col[last_i],
+                "limit_up_skip": tail_lim_up_col[last_i],
+                "dyn_weight": tail_dyn_weight_col[last_i],
+                "model_version": (tail_bundle.get("model_version") if (tail_bundle and not is_hk) else None),
+            },
             "crash_risk_z": crash_risk_z_col,
             "crash_veto_flag": crash_veto_col,
             "vol20_ann": vol20_ann_col,

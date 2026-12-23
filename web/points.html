@@ -3246,6 +3246,17 @@
         const b2sRets = [];
         const b2sHoldLens = [];
 
+        // AI 风控动态控仓（波动率目标 35% + GlobalCrashRiskNet 风险减仓至 25%）
+        const crashZArr = (data.champion && Array.isArray(data.champion.crash_risk_z)) ? data.champion.crash_risk_z : null;
+        const vol20Arr = (data.champion && Array.isArray(data.champion.vol20_ann)) ? data.champion.vol20_ann : null;
+        let rcEq = 1;
+        let rcPeak = 1;
+        let rcMaxDd = 0;
+        let rcCurW = 0;
+        let rcPrevPx = null;
+        let rcLatestW = 0;
+        let rcLatestZ = null;
+
         // 卖法二（不限期见红即卖）：买点全仓进 → 不看卖点、不设5天限制，只要之后某天收盘扣除0.2%费率真赚钱就尾盘全卖；若一直未翻红则持续套牢持仓至区间末按收盘折算
         let urEq = 1;
         let urHold = false;
@@ -3308,6 +3319,29 @@
               b2sEntry = null;
               b2sCurHoldDays = 0;
             }
+
+            // AI 风控动态控仓净值曲线（严格按当日收盘调仓并扣单边费率）
+            if (rcPrevPx != null && rcPrevPx > 0 && rcCurW > 0) {
+              rcEq *= Math.max(0.05, 1 + rcCurW * (refPx / rcPrevPx - 1));
+            }
+            const czI = (crashZArr && crashZArr[i] != null && Number.isFinite(Number(crashZArr[i]))) ? Number(crashZArr[i]) : null;
+            const v20I = (vol20Arr && vol20Arr[i] != null && Number.isFinite(Number(vol20Arr[i]))) ? Number(vol20Arr[i]) : 0.28;
+            let tgtW = 0;
+            if (b2sHold) {
+              tgtW = Math.min(1, Math.max(0.35, 0.35 / Math.max(v20I, 0.08)));
+              if (czI != null && czI >= 0.8) tgtW = Math.min(tgtW, 0.25);
+            }
+            const dwRc = Math.abs(tgtW - rcCurW);
+            if (dwRc > 0.02) {
+              rcEq *= (1 - dwRc * (fee / 100) * 0.5);
+              rcCurW = tgtW;
+            }
+            if (rcEq > rcPeak) rcPeak = rcEq;
+            const ddNow = rcPeak > 0 ? (rcEq / rcPeak - 1) : 0;
+            if (ddNow < rcMaxDd) rcMaxDd = ddNow;
+            rcPrevPx = refPx;
+            rcLatestW = rcCurW;
+            rcLatestZ = czI;
 
             // 卖法二：不限期见红即卖（买点进 → 次日起首次收盘扣费真翻红就尾盘全卖，不割肉）
             urTotalDays += 1;
@@ -3517,6 +3551,10 @@
           cagrPct: b2sCagrPct,
           timeInMarketPct: b2sTotalDays > 0 ? (b2sDaysHeld / b2sTotalDays) * 100 : 0,
           verdict: b2sVerdict,
+          riskCtrlEndWan: b2sTrades > 0 ? 10 * rcEq : null,
+          riskCtrlMaxDdPct: b2sTrades > 0 ? rcMaxDd * 100 : null,
+          riskCtrlLatestW: rcLatestW,
+          riskCtrlLatestZ: rcLatestZ,
         };
 
         const mkRangeBucket = (h13c, h15c, cnt, b13, b15) => {
@@ -4063,6 +4101,8 @@
           const b2sLine2 = [
             "胜率 ", { b: fmtR(b2s.winRate) },
             " · 盈亏比 ", { b: b2s.profitFactor != null ? b2s.profitFactor.toFixed(2) + " 倍" : "—" },
+            b2s.riskCtrlEndWan != null ? " · 风控控仓 " : "",
+            b2s.riskCtrlEndWan != null ? { b: fmtWan(b2s.riskCtrlEndWan) + " (回撤 " + b2s.riskCtrlMaxDdPct.toFixed(0) + "%)" } : "",
             evAll.bhEndWan != null ? " · 死拿 " : "",
             evAll.bhEndWan != null ? { b: fmtWan(evAll.bhEndWan) } : "",
           ].filter((x) => x !== "");

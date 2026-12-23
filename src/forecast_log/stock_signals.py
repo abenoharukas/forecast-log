@@ -1048,6 +1048,7 @@ SECTOR_ARCHETYPE_EXTRA_SYMBOLS: tuple[str, ...] = (
 )
 
 _ARCHETYPE_MODEL_CACHE: dict[str, Any] | None = None
+_CRASH_RISK_MODEL_CACHE: dict[str, Any] | None = None
 
 
 def _load_sector_archetypes_model() -> dict[str, Any] | None:
@@ -1062,6 +1063,83 @@ def _load_sector_archetypes_model() -> dict[str, Any] | None:
         return _ARCHETYPE_MODEL_CACHE
     except Exception:
         return None
+
+
+def _load_global_crash_risk_model() -> dict[str, Any] | None:
+    global _CRASH_RISK_MODEL_CACHE
+    if _CRASH_RISK_MODEL_CACHE is not None:
+        return _CRASH_RISK_MODEL_CACHE
+    model_path = Path(__file__).resolve().parent / "models" / "global_crash_risk.json"
+    if not model_path.is_file():
+        return None
+    try:
+        _CRASH_RISK_MODEL_CACHE = json.loads(model_path.read_text(encoding="utf-8"))
+        return _CRASH_RISK_MODEL_CACHE
+    except Exception:
+        return None
+
+
+def _eval_global_crash_risk(crash_bundle: dict[str, Any], x38: list[float], date_iso: str) -> float:
+    """Strictly causal OOS evaluation of GPU-trained pooled GlobalCrashRiskNet (1:1 identical to JS)."""
+    mobj = crash_bundle.get("stock_crash_model")
+    if not mobj:
+        return 0.0
+    folds = mobj.get("folds") or {}
+    if not folds:
+        return 0.0
+    yr = date_iso[:4]
+    if date_iso > "2026-12-21" and "live" in folds:
+        fobj = folds["live"]
+    elif yr in folds:
+        fobj = folds[yr]
+    elif yr < "2022" and "2022" in folds:
+        fobj = folds["2022"]
+    else:
+        fobj = folds.get("2026") or folds.get("live") or next(iter(folds.values()))
+
+    idxs = mobj["feature_indices"]
+    mu = fobj["scaler_mean"]
+    sd = fobj["scaler_std"]
+    d = len(idxs)
+    xs = [(x38[idxs[k]] - mu[k]) / sd[k] for k in range(d)]
+
+    lw = fobj["lin_w"]
+    lin_raw = float(fobj["lin_b"])
+    for k in range(d):
+        lin_raw += xs[k] * lw[k]
+    lz = (lin_raw - float(fobj["lin_mu"])) / float(fobj["lin_sd"])
+
+    nets = fobj.get("nets") or []
+    if not nets:
+        return lz
+    ps: list[float] = []
+    for nt in nets:
+        W1, b1 = nt["W1"], nt["b1"]
+        W2, b2 = nt["W2"], nt["b2"]
+        W3, b3 = nt["W3"], nt["b3"]
+        h1_len = len(b1)
+        h1 = [0.0] * h1_len
+        for j in range(h1_len):
+            acc = b1[j]
+            row = W1[j]
+            for k in range(d):
+                acc += xs[k] * row[k]
+            h1[j] = acc / (1.0 + math.exp(-_clip_val(acc, -20.0, 20.0)))
+        h2_len = len(b2)
+        h2 = [0.0] * h2_len
+        for j in range(h2_len):
+            acc = b2[j]
+            row = W2[j]
+            for k in range(h1_len):
+                acc += h1[k] * row[k]
+            h2[j] = acc / (1.0 + math.exp(-_clip_val(acc, -20.0, 20.0)))
+        acc_o = b3[0]
+        row_o = W3[0]
+        for k in range(h2_len):
+            acc_o += h2[k] * row_o[k]
+        p = 1.0 / (1.0 + math.exp(-_clip_val(acc_o, -15.0, 15.0)))
+        ps.append((p - float(nt["p_mu"])) / float(nt["p_sd"]))
+    return 0.45 * lz + 0.55 * _mean(ps)
 
 
 def _clip_val(v: float, lo: float, hi: float) -> float:
@@ -2513,10 +2591,30 @@ def compute_stock_signals_from_rows(
     lf_sell_flags = [0] * n
     lockup_flags = [False] * n
     arch_veto_col = [0] * n
+    crash_risk_z_col: list[float | None] = [None] * n
+    crash_veto_col = [0] * n
+    vol20_ann_col: list[float | None] = [None] * n
+    dyn_weight_col = [0.0] * n
+    in_pos_risk = False
+
+    # Strictly causal (<= T-1) daily return & true-range series for Regime/Vol + Crash-Risk features
+    ret1_raw_arr = [0.0] * n
+    tr_raw_arr = [0.0] * n
+    for k in range(1, n):
+        pc_k = closes[k - 1]
+        if pc_k > 0 and closes[k] > 0:
+            ret1_raw_arr[k] = closes[k] / pc_k - 1.0
+            hk = highs[k] if highs[k] > 0 else closes[k]
+            lk = lows[k] if lows[k] > 0 else closes[k]
+            tr_raw_arr[k] = max(hk - lk, abs(hk - pc_k), abs(lk - pc_k)) / pc_k
 
     arch_bundle = _load_sector_archetypes_model()
     arch_name = (arch_bundle.get("stock_archetype") or {}).get(slug) if arch_bundle else None
     arch_obj = (arch_bundle.get("archetypes") or {}).get(arch_name) if (arch_bundle and arch_name) else None
+    crash_bundle = _load_global_crash_risk_model()
+    crash_veto_z = float(crash_bundle.get("veto_z", 1.0)) if crash_bundle else 1.0
+    crash_damp_z = float(crash_bundle.get("damp_z", 0.8)) if crash_bundle else 0.8
+    risk_vol_target = float(crash_bundle.get("vol_target", 0.35)) if crash_bundle else 0.35
 
     comp_hist_sorted: list[float] = []
     prior_hist_sorted: list[float] = []
@@ -2664,6 +2762,34 @@ def compute_stock_signals_from_rows(
                 a_veto = True
             arch_veto_col[i] = 1 if a_veto else 0
 
+            # Strictly pre-open (< T) 6-D Regime/Vol features + GPU GlobalCrashRiskNet risk gate
+            c_risk_z = 0.0
+            vol20_ann_i = 0.25
+            if i >= 20:
+                vol20_ann_i = max(0.08, _std_pop(ret1_raw_arr[i - 20 : i]) * math.sqrt(252.0))
+                vol20_ann_col[i] = round(vol20_ann_i, 4)
+            if crash_bundle is not None and i >= 62 and closes[i - 1] > 0:
+                cp_r = closes[i - 1]
+                ma20_r = sum(closes[i - 20 : i]) / 20.0
+                ma20_5r = sum(closes[i - 25 : i - 5]) / 20.0
+                ma60_r = sum(closes[i - 60 : i]) / 60.0
+                hi60_r = max(closes[i - 60 : i])
+                sig20_r = max(_std_pop(ret1_raw_arr[i - 20 : i]), 0.008)
+                sig10_r = _std_pop(ret1_raw_arr[i - 10 : i])
+                sig60_r = max(_std_pop(ret1_raw_arr[i - 60 : i]), 0.006)
+                atr20_r = sum(tr_raw_arr[i - 20 : i]) / 20.0
+                f_ma20_d = _clip_val(((cp_r / ma20_r - 1.0) / (math.sqrt(20.0) * sig20_r)) if ma20_r > 0 else 0.0, -3.5, 3.5)
+                f_ma60_d = _clip_val(((cp_r / ma60_r - 1.0) / (math.sqrt(60.0) * sig20_r)) if ma60_r > 0 else 0.0, -3.5, 3.5)
+                f_ma20_s = _clip_val(((ma20_r / ma20_5r - 1.0) / (math.sqrt(5.0) * sig20_r)) if ma20_5r > 0 else 0.0, -3.5, 3.5)
+                f_dd60_r = _clip_val(((cp_r / hi60_r - 1.0) / (math.sqrt(20.0) * sig20_r)) if hi60_r > 0 else 0.0, -3.5, 0.5)
+                f_vrat_r = _clip_val((sig10_r / sig60_r - 1.0) / 0.50, -3.0, 3.5)
+                f_atr20_r = _clip_val((atr20_r - 0.025) / 0.015, -2.5, 3.5)
+                x38 = x32 + [f_ma20_d, f_ma60_d, f_ma20_s, f_dd60_r, f_vrat_r, f_atr20_r]
+                c_risk_z = _eval_global_crash_risk(crash_bundle, x38, dates[i])
+                crash_risk_z_col[i] = round(c_risk_z, 3)
+            crash_veto_now = bool((not is_short) and (not is_hk) and (crash_risk_z_col[i] is not None) and (c_risk_z >= crash_veto_z))
+            crash_veto_col[i] = 1 if crash_veto_now else 0
+
             prior_score[i] = sc
             sell_score_arr[i] = sc_sell
             insort(prior_hist_sorted, sc)
@@ -2716,7 +2842,7 @@ def compute_stock_signals_from_rows(
                 q_lf_buy = _quantile_sorted(prior_hist_sorted, lf_bq)
                 q_hf_sell = _quantile_sorted(sell_hist_sorted, hf_sq)
                 q_lf_sell = _quantile_sorted(sell_hist_sorted, lf_sq)
-                ml_veto_now = bool(tnx_veto_col[i] or lk_act or a_veto)
+                ml_veto_now = bool(tnx_veto_col[i] or lk_act or a_veto or crash_veto_now)
                 if not ml_veto_now and sc >= q_hf_buy:
                     hf_buy_flags[i] = 1
                 if not ml_veto_now and sc >= q_lf_buy:
@@ -2725,6 +2851,18 @@ def compute_stock_signals_from_rows(
                     hf_sell_flags[i] = 1
                 if not lf_buy_flags[i] and sc_sell >= q_lf_sell:
                     lf_sell_flags[i] = 1
+
+            if not in_pos_risk and hf_buy_flags[i] == 1:
+                in_pos_risk = True
+            elif in_pos_risk and hf_sell_flags[i] == 1:
+                in_pos_risk = False
+            if in_pos_risk:
+                vt_w = min(1.0, max(0.35, risk_vol_target / max(vol20_ann_i, 0.08)))
+                if crash_risk_z_col[i] is not None and c_risk_z >= crash_damp_z:
+                    vt_w = min(vt_w, 0.25)
+                dyn_weight_col[i] = round(vt_w, 3)
+            else:
+                dyn_weight_col[i] = 0.0
 
     last_i = n - 1
     last_closed_ord = int(closed_rows[-1]["ord"])
@@ -3307,6 +3445,10 @@ def compute_stock_signals_from_rows(
             "sell_flag": hf_sell_flags,
             "sniper_buy_flag": lf_buy_flags,
             "sniper_sell_flag": lf_sell_flags,
+            "crash_risk_z": crash_risk_z_col,
+            "crash_veto_flag": crash_veto_col,
+            "vol20_ann": vol20_ann_col,
+            "dyn_weight": dyn_weight_col,
             "oos_metrics": {
                 "holdout_from": holdout_from,
                 "hf_buy_signals": hf_hold["signals"],

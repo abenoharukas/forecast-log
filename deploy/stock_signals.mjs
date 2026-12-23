@@ -6,6 +6,7 @@
  */
 
 import { SECTOR_ARCHETYPES_MODEL } from "./sector_archetypes_weights.mjs";
+import { GLOBAL_CRASH_RISK_MODEL } from "./global_crash_risk_weights.mjs";
 
 export const HORIZON = 5;
 export const HOLDOUT_DEFAULT = "2020-01-01";
@@ -1122,6 +1123,59 @@ function evalArchetypeScores(archObj, x32, dateIso) {
   const buySc = alpha * linB + (1 - alpha) * (mb - lcb * sb);
   const sellSc = alpha * linS + (1 - alpha) * (ms - lcb * ss);
   return [buySc, sellSc];
+}
+
+function evalGlobalCrashRisk(crashBundle, x38, dateIso) {
+  const mobj = crashBundle && crashBundle.stock_crash_model ? crashBundle.stock_crash_model : null;
+  if (!mobj || !mobj.folds) return 0;
+  const folds = mobj.folds;
+  const yr = String(dateIso || "").slice(0, 4);
+  let fobj;
+  if (dateIso > "2026-12-21" && folds.live) fobj = folds.live;
+  else if (folds[yr]) fobj = folds[yr];
+  else if (yr < "2022" && folds["2022"]) fobj = folds["2022"];
+  else fobj = folds["2026"] || folds.live || Object.values(folds)[0];
+
+  const idxs = mobj.feature_indices;
+  const mu = fobj.scaler_mean;
+  const sd = fobj.scaler_std;
+  const d = idxs.length;
+  const xs = new Array(d);
+  for (let k = 0; k < d; k += 1) xs[k] = (x38[idxs[k]] - mu[k]) / sd[k];
+
+  const lw = fobj.lin_w;
+  let linRaw = Number(fobj.lin_b);
+  for (let k = 0; k < d; k += 1) linRaw += xs[k] * lw[k];
+  const lz = (linRaw - Number(fobj.lin_mu)) / Number(fobj.lin_sd);
+
+  const nets = fobj.nets || [];
+  if (!nets.length) return lz;
+  const ps = [];
+  for (const nt of nets) {
+    const { W1, b1, W2, b2, W3, b3 } = nt;
+    const h1Len = b1.length;
+    const h1 = new Array(h1Len);
+    for (let j = 0; j < h1Len; j += 1) {
+      let acc = b1[j];
+      const row = W1[j];
+      for (let k = 0; k < d; k += 1) acc += xs[k] * row[k];
+      h1[j] = acc / (1 + Math.exp(-clipVal(acc, -20, 20)));
+    }
+    const h2Len = b2.length;
+    const h2 = new Array(h2Len);
+    for (let j = 0; j < h2Len; j += 1) {
+      let acc = b2[j];
+      const row = W2[j];
+      for (let k = 0; k < h1Len; k += 1) acc += h1[k] * row[k];
+      h2[j] = acc / (1 + Math.exp(-clipVal(acc, -20, 20)));
+    }
+    let accO = b3[0];
+    const rowO = W3[0];
+    for (let k = 0; k < h2Len; k += 1) accO += h2[k] * rowO[k];
+    const p = 1 / (1 + Math.exp(-clipVal(accO, -15, 15)));
+    ps.push((p - Number(nt.p_mu)) / Number(nt.p_sd));
+  }
+  return 0.45 * lz + 0.55 * meanArr(ps);
 }
 
 export function requiredSymbolsForStock(slug) {
@@ -2603,10 +2657,31 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
   const lfSellFlags = new Array(n).fill(0);
   const lockupFlags = new Array(n).fill(false);
   const archVetoCol = new Array(n).fill(0);
+  const crashRiskZCol = new Array(n).fill(null);
+  const crashVetoCol = new Array(n).fill(0);
+  const vol20AnnCol = new Array(n).fill(null);
+  const dynWeightCol = new Array(n).fill(0);
+  let inPosRisk = false;
+
+  const ret1RawArr = new Array(n).fill(0);
+  const trRawArr = new Array(n).fill(0);
+  for (let k = 1; k < n; k += 1) {
+    const pcK = closes[k - 1];
+    if (pcK > 0 && closes[k] > 0) {
+      ret1RawArr[k] = closes[k] / pcK - 1;
+      const hk = highs[k] > 0 ? highs[k] : closes[k];
+      const lk = lows[k] > 0 ? lows[k] : closes[k];
+      trRawArr[k] = Math.max(hk - lk, Math.abs(hk - pcK), Math.abs(lk - pcK)) / pcK;
+    }
+  }
 
   const archBundle = SECTOR_ARCHETYPES_MODEL || null;
   const archName = archBundle && archBundle.stock_archetype ? archBundle.stock_archetype[slug] : null;
   const archObj = archBundle && archName && archBundle.archetypes ? archBundle.archetypes[archName] : null;
+  const crashBundle = GLOBAL_CRASH_RISK_MODEL || null;
+  const crashVetoZ = crashBundle && Number.isFinite(Number(crashBundle.veto_z)) ? Number(crashBundle.veto_z) : 1.0;
+  const crashDampZ = crashBundle && Number.isFinite(Number(crashBundle.damp_z)) ? Number(crashBundle.damp_z) : 0.8;
+  const riskVolTarget = crashBundle && Number.isFinite(Number(crashBundle.vol_target)) ? Number(crashBundle.vol_target) : 0.35;
 
   const compHistSorted = [];
   const priorHistSorted = [];
@@ -2756,6 +2831,46 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       else if (archName === "dividend_bond_proxy" && (fDvs5 <= -1.25 || fBrd20 >= 1.8)) aVeto = true;
       archVetoCol[i] = aVeto ? 1 : 0;
 
+      let cRiskZ = 0;
+      let vol20AnnI = 0.25;
+      if (i >= 20) {
+        vol20AnnI = Math.max(0.08, stdPop(ret1RawArr.slice(i - 20, i)) * Math.sqrt(252));
+        vol20AnnCol[i] = rnd(vol20AnnI, 4);
+      }
+      if (crashBundle && i >= 62 && closes[i - 1] > 0) {
+        const cpR = closes[i - 1];
+        let s20c = 0;
+        for (let k = i - 20; k < i; k += 1) s20c += closes[k];
+        const ma20R = s20c / 20;
+        let s20c5 = 0;
+        for (let k = i - 25; k < i - 5; k += 1) s20c5 += closes[k];
+        const ma205R = s20c5 / 20;
+        let s60c = 0;
+        let hi60R = 0;
+        for (let k = i - 60; k < i; k += 1) {
+          s60c += closes[k];
+          if (closes[k] > hi60R) hi60R = closes[k];
+        }
+        const ma60R = s60c / 60;
+        const sig20R = Math.max(stdPop(ret1RawArr.slice(i - 20, i)), 0.008);
+        const sig10R = stdPop(ret1RawArr.slice(i - 10, i));
+        const sig60R = Math.max(stdPop(ret1RawArr.slice(i - 60, i)), 0.006);
+        let sAtr = 0;
+        for (let k = i - 20; k < i; k += 1) sAtr += trRawArr[k];
+        const atr20R = sAtr / 20;
+        const fMa20D = clipVal(ma20R > 0 ? (cpR / ma20R - 1) / (Math.sqrt(20) * sig20R) : 0, -3.5, 3.5);
+        const fMa60D = clipVal(ma60R > 0 ? (cpR / ma60R - 1) / (Math.sqrt(60) * sig20R) : 0, -3.5, 3.5);
+        const fMa20S = clipVal(ma205R > 0 ? (ma20R / ma205R - 1) / (Math.sqrt(5) * sig20R) : 0, -3.5, 3.5);
+        const fDd60R = clipVal(hi60R > 0 ? (cpR / hi60R - 1) / (Math.sqrt(20) * sig20R) : 0, -3.5, 0.5);
+        const fVratR = clipVal((sig10R / sig60R - 1) / 0.5, -3.0, 3.5);
+        const fAtr20R = clipVal((atr20R - 0.025) / 0.015, -2.5, 3.5);
+        const x38 = [...x32, fMa20D, fMa60D, fMa20S, fDd60R, fVratR, fAtr20R];
+        cRiskZ = evalGlobalCrashRisk(crashBundle, x38, dates[i]);
+        crashRiskZCol[i] = rnd(cRiskZ, 3);
+      }
+      const crashVetoNow = Boolean(!isShort && !isHk && crashRiskZCol[i] !== null && cRiskZ >= crashVetoZ);
+      crashVetoCol[i] = crashVetoNow ? 1 : 0;
+
       priorScore[i] = sc;
       sellScoreArr[i] = scSell;
       insortNum(priorHistSorted, sc);
@@ -2819,11 +2934,21 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
         const qLfBuy = quantileSorted(priorHistSorted, lfBq);
         const qHfSell = quantileSorted(sellHistSorted, hfSq);
         const qLfSell = quantileSorted(sellHistSorted, lfSq);
-        const mlVetoNow = Boolean(tnxVetoCol[i] || lkAct || aVeto);
+        const mlVetoNow = Boolean(tnxVetoCol[i] || lkAct || aVeto || crashVetoNow);
         if (!mlVetoNow && sc >= qHfBuy) hfBuyFlags[i] = 1;
         if (!mlVetoNow && sc >= qLfBuy) lfBuyFlags[i] = 1;
         if (!hfBuyFlags[i] && scSell >= qHfSell) hfSellFlags[i] = 1;
         if (!lfBuyFlags[i] && scSell >= qLfSell) lfSellFlags[i] = 1;
+      }
+
+      if (!inPosRisk && hfBuyFlags[i] === 1) inPosRisk = true;
+      else if (inPosRisk && hfSellFlags[i] === 1) inPosRisk = false;
+      if (inPosRisk) {
+        let vtW = Math.min(1, Math.max(0.35, riskVolTarget / Math.max(vol20AnnI, 0.08)));
+        if (crashRiskZCol[i] !== null && cRiskZ >= crashDampZ) vtW = Math.min(vtW, 0.25);
+        dynWeightCol[i] = rnd(vtW, 3);
+      } else {
+        dynWeightCol[i] = 0;
       }
     }
   }
@@ -3434,6 +3559,10 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       sell_flag: hfSellFlags,
       sniper_buy_flag: lfBuyFlags,
       sniper_sell_flag: lfSellFlags,
+      crash_risk_z: crashRiskZCol,
+      crash_veto_flag: crashVetoCol,
+      vol20_ann: vol20AnnCol,
+      dyn_weight: dynWeightCol,
       oos_metrics: {
         holdout_from: holdoutFrom,
         hf_buy_signals: hfHold.signals,

@@ -71,6 +71,14 @@ def main() -> None:
     write("news-indicators.json", load_llm_indicators(ROOT))
     write("polymarket.json", load_cached_polymarket(ROOT))
 
+    # Precompute all 19 single-stock JSON snapshots so Cloudflare Workers Free plan
+    # serves them in <2ms CPU (well under the 10ms Free CPU budget) when DB is current.
+    from forecast_log.stock_signals import STOCK_REGISTRY, compute_stock_forecast
+
+    for slug in STOCK_REGISTRY.keys():
+        doc = compute_stock_forecast(ROOT, slug, auto_fetch=False)
+        write(f"stock-{slug}.json", doc)
+
 
 if __name__ == "__main__":
     main()

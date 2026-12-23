@@ -1929,7 +1929,37 @@ async function loadMinimaxForecast(db, env, url, force = false) {
   }
 }
 
+async function tryPrecomputedStockAsset(db, env, url, slug, symbol) {
+  try {
+    const req = new Request(new URL(`/_meta/stock-${slug}.json`, url.origin).toString());
+    const resp = await env.ASSETS.fetch(req);
+    if (!resp.ok) return null;
+    const raw = await resp.text();
+    const m = raw.match(/"last_session":"([^"]+)"/);
+    const snapLast = m ? m[1] : null;
+    if (!snapLast) return null;
+    const row = await db.first(
+      "SELECT MAX(date) AS max_date FROM bars WHERE symbol = ? AND is_closed = 1",
+      [symbol],
+    );
+    const dbLast = row && row.max_date ? String(row.max_date) : null;
+    if (!dbLast || dbLast <= snapLast) {
+      return new Response(raw, {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Stock-Source": "precomputed-meta" },
+      });
+    }
+  } catch {
+    // Fall back to live computation if static asset is unavailable
+  }
+  return null;
+}
+
 async function loadChangjiangForecast(db, env, url, force = false) {
+  if (!force) {
+    const fast = await tryPrecomputedStockAsset(db, env, url, "changjiang", "600900.SS");
+    if (fast) return fast;
+  }
   const eventsMeta = await assetJson(env, url, '/_meta/events.json');
   try {
     const allSyms = [...CHANGJIANG_CN_SYMBOLS, ...OPTIONAL_MACRO_SYMBOLS];
@@ -2019,6 +2049,11 @@ async function loadChangjiangForecast(db, env, url, force = false) {
 }
 
 async function loadAshareStockForecast(db, env, url, slug, force = false) {
+  const cfgFast = STOCK_CONFIGS[slug];
+  if (!force && cfgFast) {
+    const fast = await tryPrecomputedStockAsset(db, env, url, slug, cfgFast.symbol);
+    if (fast) return fast;
+  }
   const eventsMeta = await assetJson(env, url, '/_meta/events.json');
   try {
     const cfg = STOCK_CONFIGS[slug];

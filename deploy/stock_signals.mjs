@@ -1226,10 +1226,18 @@ function defaultRnd(value, digits) {
   return negative ? -out : out;
 }
 
+const _ORD_CACHE = new Map();
 /** Exact match to Python `date.fromisoformat(iso).toordinal()` */
 export function isoToOrdinal(iso) {
-  const [y, m, d] = String(iso).slice(0, 10).split("-").map(Number);
-  return Math.floor(Date.UTC(y, m - 1, d) / 86400000) + 719163;
+  const key = String(iso).slice(0, 10);
+  let v = _ORD_CACHE.get(key);
+  if (v !== undefined) return v;
+  const y = Number(key.slice(0, 4));
+  const m = Number(key.slice(5, 7));
+  const d = Number(key.slice(8, 10));
+  v = Math.floor(Date.UTC(y, m - 1, d) / 86400000) + 719163;
+  _ORD_CACHE.set(key, v);
+  return v;
 }
 
 function localTodayIso(tz) {
@@ -1317,20 +1325,54 @@ function fsum(values) {
   return hi;
 }
 
+function removeSortedNum(sortedArr, val) {
+  let lo = 0;
+  let hi = sortedArr.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (sortedArr[mid] < val) lo = mid + 1;
+    else if (sortedArr[mid] > val) hi = mid - 1;
+    else {
+      sortedArr.splice(mid, 1);
+      return;
+    }
+  }
+}
+
 function meanArr(vals) {
-  if (!vals.length) return NaN;
-  return fsum(vals) / vals.length;
+  const m = vals.length;
+  if (!m) return NaN;
+  let s = 0;
+  for (let i = 0; i < m; i += 1) s += vals[i];
+  return s / m;
 }
 
 function stdPop(vals) {
-  if (!vals.length) return 0;
-  const m = meanArr(vals);
-  let s = 0;
-  for (let i = 0; i < vals.length; i += 1) {
-    const d = vals[i] - m;
-    s += d * d;
+  const m = vals.length;
+  if (!m) return 0;
+  let s1 = 0;
+  for (let i = 0; i < m; i += 1) s1 += vals[i];
+  const mu = s1 / m;
+  let s2 = 0;
+  for (let i = 0; i < m; i += 1) {
+    const d = vals[i] - mu;
+    s2 += d * d;
   }
-  return Math.sqrt(s / vals.length);
+  return Math.sqrt(s2 / m);
+}
+
+function stdPopRange(arr, start, end) {
+  const m = end - start;
+  if (m <= 0) return 0;
+  let s1 = 0;
+  for (let i = start; i < end; i += 1) s1 += arr[i];
+  const mu = s1 / m;
+  let s2 = 0;
+  for (let i = start; i < end; i += 1) {
+    const d = arr[i] - mu;
+    s2 += d * d;
+  }
+  return Math.sqrt(s2 / m);
 }
 
 function quantileSorted(sortedVals, q) {
@@ -1377,17 +1419,29 @@ function expandingZList(arr, minPeriods = 40) {
 function rollZList(arr, windowSize, minPeriods) {
   const n = arr.length;
   const out = new Array(n).fill(NaN);
+  let cnt = 0;
+  let s1 = 0;
+  let s2 = 0;
   for (let i = 0; i < n; i += 1) {
     const v = arr[i];
-    if (!Number.isFinite(v)) continue;
-    const wf = [];
-    const start = Math.max(0, i - windowSize + 1);
-    for (let j = start; j <= i; j += 1) {
-      if (Number.isFinite(arr[j])) wf.push(arr[j]);
+    if (Number.isFinite(v)) {
+      cnt += 1;
+      s1 += v;
+      s2 += v * v;
     }
-    if (wf.length < minPeriods) continue;
-    const mu = meanArr(wf);
-    const sd = stdPop(wf);
+    const oldIdx = i - windowSize;
+    if (oldIdx >= 0) {
+      const ov = arr[oldIdx];
+      if (Number.isFinite(ov)) {
+        cnt -= 1;
+        s1 -= ov;
+        s2 -= ov * ov;
+      }
+    }
+    if (!Number.isFinite(v) || cnt < minPeriods) continue;
+    const mu = s1 / cnt;
+    const vr = Math.max(0, s2 / cnt - mu * mu);
+    const sd = Math.sqrt(vr);
     out[i] = sd < 1e-9 ? 0 : Math.max(-3.2, Math.min(3.2, (v - mu) / sd));
   }
   return out;
@@ -1860,14 +1914,17 @@ function buildUsMacroTable(rowsBySym) {
     if (Number.isFinite(hygC[i]) && Number.isFinite(tltC[i]) && tltC[i] > 0) hygTlt[i] = hygC[i] / tltC[i];
   }
   const vixOff = new Array(m).fill(NaN);
-  for (let i = 252; i < m; i += 1) {
-    const win = [];
-    for (let j = i - 251; j <= i; j += 1) {
-      if (Number.isFinite(vixC[j]) && vixC[j] > 0) win.push(vixC[j]);
-    }
-    if (win.length === 252 && Number.isFinite(vixC[i]) && vixC[i] > 0) {
-      const med = medianArr(win);
-      if (med > 0) vixOff[i] = Math.log(vixC[i] / med);
+  const vixSorted = [];
+  for (let i = 0; i < m; i += 1) {
+    const vc = vixC[i];
+    if (Number.isFinite(vc) && vc > 0) insortNum(vixSorted, vc);
+    if (i >= 252) {
+      const oldV = vixC[i - 252];
+      if (Number.isFinite(oldV) && oldV > 0) removeSortedNum(vixSorted, oldV);
+      if (vixSorted.length === 252 && Number.isFinite(vc) && vc > 0) {
+        const med = quantileSorted(vixSorted, 0.5);
+        if (med > 0) vixOff[i] = Math.log(vc / med);
+      }
     }
   }
 
@@ -2686,6 +2743,13 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
   const compHistSorted = [];
   const priorHistSorted = [];
   const sellHistSorted = [];
+  let calPtr = warmup;
+  let calCnt = 0;
+  let calSumC = 0;
+  let calSumC2 = 0;
+  let calSumY = 0;
+  let calSumCY = 0;
+  let calSumH15 = 0;
 
   for (let i = 0; i < n; i += 1) {
     const [lkAct] = lockupActiveAt(ords[i], cfg.lockups);
@@ -2834,7 +2898,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       let cRiskZ = 0;
       let vol20AnnI = 0.25;
       if (i >= 20) {
-        vol20AnnI = Math.max(0.08, stdPop(ret1RawArr.slice(i - 20, i)) * Math.sqrt(252));
+        vol20AnnI = Math.max(0.08, stdPopRange(ret1RawArr, i - 20, i) * Math.sqrt(252));
         vol20AnnCol[i] = rnd(vol20AnnI, 4);
       }
       if (crashBundle && i >= 62 && closes[i - 1] > 0) {
@@ -2852,9 +2916,9 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
           if (closes[k] > hi60R) hi60R = closes[k];
         }
         const ma60R = s60c / 60;
-        const sig20R = Math.max(stdPop(ret1RawArr.slice(i - 20, i)), 0.008);
-        const sig10R = stdPop(ret1RawArr.slice(i - 10, i));
-        const sig60R = Math.max(stdPop(ret1RawArr.slice(i - 60, i)), 0.006);
+        const sig20R = Math.max(stdPopRange(ret1RawArr, i - 20, i), 0.008);
+        const sig10R = stdPopRange(ret1RawArr, i - 10, i);
+        const sig60R = Math.max(stdPopRange(ret1RawArr, i - 60, i), 0.006);
         let sAtr = 0;
         for (let k = i - 20; k < i; k += 1) sAtr += trRawArr[k];
         const atr20R = sAtr / 20;
@@ -2877,37 +2941,30 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       insortNum(sellHistSorted, scSell);
 
       const hiK = i - HORIZON;
-      const calC = [];
-      const calY = [];
-      const calH15 = [];
-      if (hiK >= warmup) {
-        for (let k = warmup; k <= hiK; k += 1) {
-          if (Number.isFinite(priorScore[k]) && outcomeCol[k] !== null && hit15Col[k] !== null) {
-            calC.push(priorScore[k]);
-            calY.push(Number(outcomeCol[k]));
-            calH15.push(Number(hit15Col[k]));
-          }
+      while (calPtr <= hiK) {
+        if (Number.isFinite(priorScore[calPtr]) && outcomeCol[calPtr] !== null && hit15Col[calPtr] !== null) {
+          const pc = priorScore[calPtr];
+          const py = Number(outcomeCol[calPtr]);
+          calCnt += 1;
+          calSumC += pc;
+          calSumC2 += pc * pc;
+          calSumY += py;
+          calSumCY += pc * py;
+          calSumH15 += Number(hit15Col[calPtr]);
         }
+        calPtr += 1;
       }
-      const sumY = calY.reduce((a, b) => a + b, 0);
-      const sumH15 = calH15.reduce((a, b) => a + b, 0);
-      const pBase = calY.length ? (16 * 0.5 + sumY) / (16 + calY.length) : 0.5;
-      const h15Base = calH15.length ? (16 * 0.75 + sumH15) / (16 + calH15.length) : 0.75;
+      const pBase = calCnt ? (16 * 0.5 + calSumY) / (16 + calCnt) : 0.5;
+      const h15Base = calCnt ? (16 * 0.75 + calSumH15) / (16 + calCnt) : 0.75;
       const b0 = Math.log(Math.max(0.05, Math.min(0.95, pBase)) / Math.max(0.05, 1 - pBase));
       let b1 = 0.42;
-      if (calC.length >= minIcObs) {
-        const mc = meanArr(calC);
-        const my = meanArr(calY);
-        let varC = 0;
-        let covCy = 0;
-        for (let idx = 0; idx < calC.length; idx += 1) {
-          varC += (calC[idx] - mc) ** 2;
-          covCy += (calC[idx] - mc) * (calY[idx] - my);
-        }
-        varC /= calC.length;
-        covCy /= calC.length;
+      if (calCnt >= minIcObs) {
+        const mc = calSumC / calCnt;
+        const my = calSumY / calCnt;
+        const varC = Math.max(0, calSumC2 / calCnt - mc * mc);
+        const covCy = calSumCY / calCnt - mc * my;
         const b1Emp = Math.max(0.08, Math.min(1.2, (covCy / Math.max(varC, 0.08)) / Math.max(pBase * (1 - pBase), 0.18)));
-        b1 = (30 * 0.42 + calC.length * b1Emp) / (30 + calC.length);
+        b1 = (30 * 0.42 + calCnt * b1Emp) / (30 + calCnt);
       }
 
       const scCent = sc - (priorHistSorted.length ? quantileSorted(priorHistSorted, 0.5) : 0);

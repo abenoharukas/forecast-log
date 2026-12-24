@@ -14,6 +14,7 @@
   <link rel="preload" href="/fonts/ibm-plex-mono-500.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/theme.css?v=20261201a">
   <script src="/vendor/lightweight-charts.standalone.production.js" defer></script>
+  <script src="/i18n.js?v=20261224a"></script>
   <script src="/theme.js?v=20261201a" defer></script>
   <style>
     * { box-sizing: border-box; }
@@ -293,8 +294,59 @@
   </main>
   <script>
     document.addEventListener("DOMContentLoaded", () => {
+    const I18N = window.fcI18n;
+    const tr = I18N ? I18N.t : (zh) => zh;
+    if (I18N) {
+      I18N.applyLinks(document);
+      I18N.mountSwitcher("header", { compact: true });
+      document.title = tr("VXN 波动率预测看板", "VXN Volatility Forecast");
+      const navLinks = document.querySelectorAll("header a.link-button");
+      if (navLinks[0]) navLinks[0].textContent = tr("信号看板", "Signals");
+      if (navLinks[1]) navLinks[1].textContent = tr("政策推演", "Policy sim");
+      if (navLinks[2]) navLinks[2].textContent = tr("模型榜单", "Agent scoreboard");
+      const ladOpen = document.querySelector("#lad-open");
+      if (ladOpen) ladOpen.textContent = tr("误差账本", "Error ledger");
+      const ladClose = document.querySelector("#lad-close");
+      if (ladClose) ladClose.textContent = tr("关闭 ×", "close ×");
+      const allBtn = document.querySelector('#ranges button[data-span="0"]');
+      if (allBtn) allBtn.textContent = tr("全部", "All");
+      const hBtns = document.querySelectorAll("#horizons button[data-n]");
+      hBtns.forEach((b) => {
+        b.textContent = tr(`h = ${b.dataset.n} 预测 vs 实际`, `h = ${b.dataset.n} vs realised`);
+      });
+      const legPrev = document.querySelector("#leg-prev-label");
+      if (legPrev) legPrev.textContent = tr("前收", "prior close");
+      const legActual = document.querySelector("#leg-actual-label");
+      if (legActual) legActual.textContent = tr("实际", "realised");
+      const ladKind = document.querySelector("#lad-kind");
+      if (ladKind) ladKind.textContent = tr("h 期预测 vs 实际", "h-session forecast vs realised");
+      const ladNote = document.querySelector("#lad-note");
+      if (ladNote) ladNote.textContent = tr(" · 最新", " · latest");
+      const histTitle = document.querySelector("#lad-history-block .lad-title");
+      if (histTitle) histTitle.textContent = tr("各期预测误差 · 全历史", "Forecast error by horizon · full history");
+      const curTh = document.querySelectorAll("#ladder table")[0]?.querySelectorAll("thead th");
+      if (curTh && curTh.length === 5) {
+        curTh[0].textContent = tr("发起日", "Originated");
+        curTh[1].textContent = tr("结算日", "Resolves");
+        curTh[2].textContent = tr("预测", "Forecast");
+        curTh[3].textContent = tr("实际", "Realised");
+        curTh[4].textContent = tr("误差", "Error");
+      }
+      const histTh = document.querySelectorAll("#ladder table")[1]?.querySelectorAll("thead th");
+      if (histTh && histTh.length === 6) {
+        histTh[0].textContent = tr("期限", "Horizon");
+        histTh[1].textContent = "n";
+        histTh[2].textContent = tr("MAE (点)", "MAE (pts)");
+        histTh[3].textContent = "MAPE";
+        histTh[4].textContent = tr("区间覆盖率", "Band coverage");
+        histTh[5].textContent = tr("随机游走", "Random walk");
+      }
+    }
     // Bumped whenever the drawing code changes. If this is not what you expect, the page is stale.
-    const BUILD = "build r25 · forecast (dashed) vs realised (solid) · follows the OS colour scheme";
+    const BUILD = tr(
+      "build r25 · 预测(虚线) vs 实际(实线)",
+      "build r25 · forecast (dashed) vs realised (solid) · follows the OS colour scheme"
+    );
 
     const palette = fcTheme.palette();
     const chart = LightweightCharts.createChart(document.querySelector("#chart"), {

@@ -311,7 +311,7 @@ LEGACY = {
 }
 
 # 顶层静态资源：/theme.css → /web/theme.css
-ASSET_FILES = {"/theme.css", "/theme.js", "/ctxbar.js"}
+ASSET_FILES = {"/theme.css", "/theme.js", "/i18n.js", "/ctxbar.js"}
 ASSET_DIRS = ("/fonts/", "/vendor/")
 
 
@@ -523,6 +523,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             self.close_connection = True
 
+        if getattr(self, "_content_lang", None):
+            self.send_header("Content-Language", self._content_lang)
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
         self.send_header("Pragma", "no-cache")
@@ -570,15 +572,43 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_redirect(self, location: str) -> None:
-        self.send_response(301)
+    def _send_redirect(self, location: str, status: int = 301, vary_lang: bool = False) -> None:
+        self.send_response(status)
+        if vary_lang:
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Vary", "Cookie, Accept-Language")
         self.send_header("Location", location)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def _serve_file(self, relative: str, query: str) -> None:
+    def _detect_lang(self) -> str:
+        cookie = self.headers.get("Cookie") or ""
+        m = re.search(r"(?:^|;\s*)fc_lang=(zh|en)\b", cookie, re.IGNORECASE)
+        if m:
+            return m.group(1).lower()
+        accept = (self.headers.get("Accept-Language") or "").lower()
+        if accept:
+            m_zh = re.search(r"\bzh(?:-|\b)", accept)
+            m_en = re.search(r"\ben(?:-|\b)", accept)
+            if m_en and (not m_zh or m_en.start() < m_zh.start()):
+                return "en"
+            if m_zh:
+                return "zh"
+        return "zh"
+
+    def _redirect_localized(self, lang: str, target_path: str, query: str = "") -> None:
+        clean_target = f"/{lang}/" if target_path == "/" else f"/{lang}{target_path}"
+        if query:
+            clean_target = f"{clean_target}?{query}"
+        self._send_redirect(clean_target, status=302, vary_lang=True)
+
+    def _serve_file(self, relative: str, query: str, content_lang: str | None = None) -> None:
+        self._content_lang = content_lang
         self.path = "/" + relative.lstrip("/") + (f"?{query}" if query else "")
-        super().do_GET()
+        try:
+            super().do_GET()
+        finally:
+            self._content_lang = None
 
     def _send_json(self, doc: dict | None, missing_msg: str) -> None:
         if doc is None:
@@ -813,11 +843,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # 旧 /web/points.html?market=qqq 也要落到 /qqq
         if clean in ("/web/points.html", "/points.html"):
             market = dict(p.split("=", 1) for p in query.split("&") if "=" in p).get("market")
-            self._send_redirect(LEGACY_MARKET.get(market or "", "/spy"))
-            return
-
-        if clean in LEGACY:
-            self._send_redirect(LEGACY[clean])
+            self._redirect_localized(self._detect_lang(), LEGACY_MARKET.get(market or "", "/spy"))
             return
 
         # 顶层静态资源，省掉 /web/ 前缀
@@ -825,8 +851,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._serve_file("web" + clean, query)
             return
 
-        if clean in PAGES:
-            self._serve_file(PAGES[clean], query)
+        # 解析可选的 /zh/... 或 /en/... 语言前缀
+        page_lang = None
+        route_path = clean
+        lang_match = re.fullmatch(r"/(zh|en)(/.*)?", clean, re.IGNORECASE)
+        if lang_match:
+            page_lang = lang_match.group(1).lower()
+            route_path = (lang_match.group(2) or "/").rstrip("/") or "/"
+
+        if route_path in LEGACY:
+            self._redirect_localized(page_lang or self._detect_lang(), LEGACY[route_path], query)
+            return
+
+        if route_path in PAGES:
+            if not page_lang:
+                self._redirect_localized(self._detect_lang(), route_path, query)
+                return
+            self._serve_file(
+                PAGES[route_path],
+                query,
+                content_lang="zh-CN" if page_lang == "zh" else "en",
+            )
             return
 
         super().do_GET()

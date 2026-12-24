@@ -12,6 +12,7 @@
   <link rel="preload" href="/fonts/ibm-plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/ibm-plex-mono-500.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/theme.css?v=20261201a">
+  <script src="/i18n.js?v=20261224a"></script>
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; color: var(--ink); background: var(--paper); font-family: "Newsreader", Palatino, serif; }
@@ -199,6 +200,40 @@
   </main>
   <script>
     document.addEventListener("DOMContentLoaded", () => {
+    const I18N = window.fcI18n;
+    const tr = I18N ? I18N.t : (zh) => zh;
+    if (I18N) {
+      I18N.applyLinks(document);
+      I18N.mountSwitcher("header", { compact: true });
+      document.title = tr("forecast-log · 模型评测榜单", "forecast-log · agent evaluation");
+      const h1 = document.querySelector("header h1");
+      if (h1) h1.textContent = tr("模型评测榜单", "Agent evaluation");
+      const navLinks = document.querySelectorAll("header a");
+      if (navLinks[0]) navLinks[0].textContent = tr("信号看板 →", "Signals →");
+      if (navLinks[1]) navLinks[1].textContent = tr("政策推演 →", "Policy sim →");
+      if (navLinks[2]) navLinks[2].textContent = tr("VXN 波动率 →", "VXN →");
+      const totalTitle = document.querySelector("#total-title");
+      if (totalTitle) totalTitle.textContent = tr("总评分", "Total score");
+      const totalHead = document.querySelector("#total-head");
+      if (totalHead) totalHead.textContent = tr("同一批已结算问题，所有预测者均完整作答", "Identical resolved questions; every forecaster answers all of them");
+      const ths = document.querySelectorAll(".pane table thead th");
+      if (ths.length >= 10) {
+        ths[0].textContent = tr("预测者", "Forecaster");
+        ths[4].textContent = tr("方向命中", "Directional hit");
+        ths[6].textContent = tr("$/次", "$/forecast");
+        ths[8].textContent = tr("工具调用", "Tool calls");
+        ths[9].textContent = tr("门控命中", "Gate hits");
+      }
+      const examTitle = document.querySelector("#exam-title");
+      if (examTitle) examTitle.textContent = tr("考卷明细 · 逐题对比", "The exam paper · every question, every answer");
+      const filterBtns = document.querySelectorAll(".filter-pills .pill");
+      if (filterBtns[0]) filterBtns[0].textContent = tr("全部", "All");
+      if (filterBtns[1]) filterBtns[1].textContent = tr("仅已评分", "Scored only");
+      if (filterBtns[2]) filterBtns[2].textContent = tr("AI 答错", "AI wrong");
+      if (filterBtns[3]) filterBtns[3].textContent = tr("AI 答对", "AI right");
+      const searchEl = document.querySelector("#search");
+      if (searchEl) searchEl.placeholder = tr("筛选：2005, quantile, h10…", "filter: 2005, quantile, h10…");
+    }
     const FAMILY = {
       level: "spot level", quantile: "60th pct",
       band_up: "+5%", band_down: "−5%",

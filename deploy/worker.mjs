@@ -284,7 +284,34 @@ const LEGACY = {
   "/jcet": "/changdian",
 };
 
-const ASSET_FILES = new Set(["/theme.css", "/theme.js", "/ctxbar.js"]);
+const ASSET_FILES = new Set(["/theme.css", "/theme.js", "/i18n.js", "/ctxbar.js"]);
+const LANGS = new Set(["zh", "en"]);
+
+function detectPreferredLang(request) {
+  const cookieHeader = request.headers.get("Cookie") || "";
+  const m = cookieHeader.match(/(?:^|;\s*)fc_lang=(zh|en)\b/i);
+  if (m) return m[1].toLowerCase();
+  const accept = (request.headers.get("Accept-Language") || "").toLowerCase();
+  if (accept) {
+    const zhIdx = accept.search(/\bzh(?:-|\b)/);
+    const enIdx = accept.search(/\ben(?:-|\b)/);
+    if (enIdx !== -1 && (zhIdx === -1 || enIdx < zhIdx)) return "en";
+    if (zhIdx !== -1) return "zh";
+  }
+  return "zh";
+}
+
+function localizedRedirect(lang, targetPath, search) {
+  const cleanTarget = targetPath === "/" ? `/${lang}/` : `/${lang}${targetPath}`;
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: cleanTarget + (search || ""),
+      "Cache-Control": "no-store",
+      Vary: "Cookie, Accept-Language",
+    },
+  });
+}
 const ASSET_DIRS = ["/fonts/", "/vendor/"];
 
 const PRICE_COLUMNS = new Set(["open", "high", "low", "close"]);
@@ -331,18 +358,35 @@ export default {
 
     if (clean === "/web/points.html" || clean === "/points.html") {
       const market = url.searchParams.get("market") || "";
-      return redirect(LEGACY_MARKET[market] || "/spy");
+      const lang = detectPreferredLang(request);
+      return localizedRedirect(lang, LEGACY_MARKET[market] || "/spy", "");
     }
 
-    if (LEGACY[clean]) return redirect(LEGACY[clean]);
+    // Parse optional /zh/... or /en/... language prefix
+    let pageLang = null;
+    let routePath = clean;
+    const langMatch = clean.match(/^\/(zh|en)(\/.*)?$/i);
+    if (langMatch) {
+      pageLang = langMatch[1].toLowerCase();
+      routePath = (langMatch[2] || "/").replace(/\/+$/, "") || "/";
+    }
+
+    if (LEGACY[routePath]) {
+      const lang = pageLang || detectPreferredLang(request);
+      return localizedRedirect(lang, LEGACY[routePath], url.search);
+    }
 
     const assetPath = ASSET_FILES.has(clean) || ASSET_DIRS.some((d) => clean.startsWith(d))
       ? `/web${clean}`
       : PAGES[clean];
 
-    if (assetPath) {
-      const res = await env.ASSETS.fetch(new Request(new URL(assetPath, url), request));
+    if (PAGES[routePath]) {
+      if (!pageLang) {
+        return localizedRedirect(detectPreferredLang(request), routePath, url.search);
+      }
+      const res = await env.ASSETS.fetch(new Request(new URL(PAGES[routePath], url), request));
       const headers = new Headers(res.headers);
+      headers.set("Content-Language", pageLang === "zh" ? "zh-CN" : "en");
       headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
       return new Response(res.body, { status: res.status, headers });
     }

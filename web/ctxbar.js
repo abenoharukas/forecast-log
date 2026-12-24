@@ -257,14 +257,16 @@
     });
   }
 
+  const tr = (zh, en) => (window.fcI18n ? window.fcI18n.t(zh, en) : zh);
+
   function updateToggleUI(isOpen) {
     const toggleBtn = document.querySelector("#ctx-toggle");
     if (!toggleBtn || !data) return;
     const active = data.contexts.filter((item) => selected.has(item.key) || item.required);
-    toggleBtn.textContent = "factors (" + active.length + "/" + data.contexts.length + ") " + (isOpen ? "\u25B4" : "\u25BE");
+    toggleBtn.textContent = tr("因子", "Factors") + " (" + active.length + "/" + data.contexts.length + ") " + (isOpen ? "\u25B4" : "\u25BE");
     toggleBtn.setAttribute("aria-expanded", String(isOpen));
     toggleBtn.classList.toggle("active", isOpen);
-    toggleBtn.title = isOpen ? "Close the factors panel" : "Configure model context factors";
+    toggleBtn.title = isOpen ? tr("收起因子配置面板", "Close the factors panel") : tr("展开因子配置面板", "Configure model context factors");
   }
 
   function setOpen(open) {
@@ -445,17 +447,26 @@
       } else {
         const buyLine = document.createElement("span");
         buyLine.className = "rule-line";
-        buyLine.textContent =
+        buyLine.textContent = tr(
           "▲ 预测上涨 " + now.signals +
-          " · 5d " + pct(now.precision) + " (2015+ " + pct(now.holdoutPrecision) + ") vs 基率 " + pct(actual.up.precision) +
-          " · 1-3d " + pct(now.precision3);
+            " · 5d " + pct(now.precision) + " (2015+ " + pct(now.holdoutPrecision) + ") vs 基率 " + pct(actual.up.precision) +
+            " · 1-3d " + pct(now.precision3),
+          "▲ Buy signals " + now.signals +
+            " · 5d " + pct(now.precision) + " (2015+ " + pct(now.holdoutPrecision) + ") vs base " + pct(actual.up.precision) +
+            " · 1-3d " + pct(now.precision3)
+        );
         const sellLine = document.createElement("span");
         sellLine.className = "rule-line";
-        sellLine.textContent =
+        sellLine.textContent = tr(
           "▼ 预测下跌 " + sellNow.signals +
-          " · 5d " + pct(sellNow.precision) + " (2015+ " + pct(sellNow.holdoutPrecision) + ") vs 基率 " + pct(actual.down.precision) +
-          " · 总准确率 " + pct(totalHoldoutPrecision) +
-          " · " + active.length + "/" + data.contexts.length + " factors (" + ruleLabel + ")";
+            " · 5d " + pct(sellNow.precision) + " (2015+ " + pct(sellNow.holdoutPrecision) + ") vs 基率 " + pct(actual.down.precision) +
+            " · 总准确率 " + pct(totalHoldoutPrecision) +
+            " · " + active.length + "/" + data.contexts.length + " 因子 (" + ruleLabel + ")",
+          "▼ Sell signals " + sellNow.signals +
+            " · 5d " + pct(sellNow.precision) + " (2015+ " + pct(sellNow.holdoutPrecision) + ") vs base " + pct(actual.down.precision) +
+            " · Total " + pct(totalHoldoutPrecision) +
+            " · " + active.length + "/" + data.contexts.length + " factors (" + ruleLabel + ")"
+        );
         rule.appendChild(buyLine);
         rule.appendChild(sellLine);
       }
@@ -463,18 +474,27 @@
 
     const statusElem = document.querySelector("#ctx-status");
     if (statusElem) {
-      statusElem.textContent = active.length + "/" + data.contexts.length + " contexts · BUY " +
-        now.signals + " / SELL " + sellNow.signals + " · from " + effectiveFrom;
+      statusElem.textContent = tr(
+        active.length + "/" + data.contexts.length + " 因子 · 买 " +
+          now.signals + " / 卖 " + sellNow.signals + " · 起始 " + effectiveFrom,
+        active.length + "/" + data.contexts.length + " contexts · BUY " +
+          now.signals + " / SELL " + sellNow.signals + " · from " + effectiveFrom
+      );
     }
 
     const baseRate = data.summary.base_rate ?? (data.summary.all || {}).base_rate;
     const noteElem = document.querySelector("#ctx-note");
     if (noteElem) {
       noteElem.textContent = active.length
-        ? "Using: " + active.map((item) => item.label).join(" · ") +
-          " | any random day " + pct(baseRate) +
-          (now.signals < 60 ? " | fewer than 60 signals: treat precision as noise" : "")
-        : "Nothing selected: no signals at all.";
+        ? tr(
+            "当前启用: " + active.map((item) => item.label).join(" · ") +
+              " | 随机日基率 " + pct(baseRate) +
+              (now.signals < 60 ? " | 信号不足 60 笔，准确率仅供参考" : ""),
+            "Using: " + active.map((item) => item.label).join(" · ") +
+              " | any random day " + pct(baseRate) +
+              (now.signals < 60 ? " | fewer than 60 signals: treat precision as noise" : "")
+          )
+        : tr("未选择任何因子：无信号。", "Nothing selected: no signals at all.");
     }
 
     const panel = document.querySelector(".ctxbar");
@@ -572,13 +592,13 @@
     trigField.className = "ctx-rule-field";
     const trigLabel = document.createElement("label");
     trigLabel.htmlFor = "ctx-trigger-mode";
-    trigLabel.textContent = "Trigger rule (判断函数 · 触发)";
+    trigLabel.textContent = tr("触发判断函数", "Trigger rule");
     const trigSelect = document.createElement("select");
     trigSelect.id = "ctx-trigger-mode";
     [
-      ["any", "Any selected trigger (OR)"],
-      ["consensus", "Multi-factor consensus (≥ 2)"],
-      ["all", "All selected triggers (AND)"],
+      ["any", tr("任一触发即命中 (OR)", "Any selected trigger (OR)")],
+      ["consensus", tr("多因子共振 (≥ 2)", "Multi-factor consensus (≥ 2)")],
+      ["all", tr("全部触发才命中 (AND)", "All selected triggers (AND)")],
     ].forEach(([val, text]) => {
       const opt = document.createElement("option");
       opt.value = val;
@@ -597,12 +617,12 @@
     vetoField.className = "ctx-rule-field";
     const vetoLabel = document.createElement("label");
     vetoLabel.htmlFor = "ctx-veto-mode";
-    vetoLabel.textContent = "Veto tolerance (判断函数 · 否决)";
+    vetoLabel.textContent = tr("否决容忍度", "Veto tolerance");
     const vetoSelect = document.createElement("select");
     vetoSelect.id = "ctx-veto-mode";
     [
-      ["any", "Strict veto (any 1 hit cancels)"],
-      ["consensus", "Double-confirm veto (≥ 2 hits)"],
+      ["any", tr("严格一票否决 (任一命中即取消)", "Strict veto (any 1 hit cancels)")],
+      ["consensus", tr("双重确认否决 (≥ 2 命中)", "Double-confirm veto (≥ 2 hits)")],
     ].forEach(([val, text]) => {
       const opt = document.createElement("option");
       opt.value = val;

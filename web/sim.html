@@ -12,6 +12,7 @@
   <link rel="preload" href="/fonts/ibm-plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/ibm-plex-mono-500.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/theme.css?v=20261201a">
+  <script src="/i18n.js?v=20261224a"></script>
   <script src="/theme.js?v=20261201a" defer></script>
   <style>
     * { box-sizing: border-box; }
@@ -946,6 +947,39 @@
 
   <script>
     document.addEventListener("DOMContentLoaded", () => {
+      const I18N = window.fcI18n;
+      const tr = I18N ? I18N.t : (zh) => zh;
+      if (I18N) {
+        I18N.applyLinks(document);
+        I18N.mountSwitcher("header .head-right", { compact: true });
+        document.title = tr("政策与宏观冲击推演 · forecast-log", "Policy & Macro Shock Simulator · forecast-log");
+        const h1 = document.querySelector("header h1");
+        if (h1) h1.textContent = tr("政策与宏观冲击推演器", "Policy & Macro Shock Simulator");
+        const headSub = document.querySelector("#head-sub");
+        if (headSub) headSub.textContent = tr("显式 5 维状态清算 · 异质机构角色博弈", "Explicit 5-dim state clearing · Heterogeneous actor simulation");
+        const navLinks = document.querySelectorAll("header .head-left a");
+        if (navLinks[0]) navLinks[0].textContent = tr("信号看板 →", "Signals →");
+        if (navLinks[1]) navLinks[1].textContent = tr("VXN 波动率 →", "VXN →");
+        if (navLinks[2]) navLinks[2].textContent = tr("模型榜单 →", "Agent scoreboard →");
+        const mktBtns = document.querySelectorAll("#market-tabs .market-tab");
+        if (mktBtns[0]) mktBtns[0].textContent = tr("美股 · ^NDX", "US · ^NDX");
+        if (mktBtns[1]) mktBtns[1].textContent = tr("A股 · 上证 000001.SS", "A-shares · 000001.SS");
+        const modeBtns = document.querySelectorAll("#mode-tabs .market-tab");
+        if (modeBtns[0]) modeBtns[0].textContent = tr("异质规则", "Rule-based");
+        if (modeBtns[1]) modeBtns[1].textContent = tr("同质消融", "Homogeneous ablation");
+        if (modeBtns[2]) modeBtns[2].textContent = tr("AI 实盘 (LLM)", "AI live (LLM)");
+        const presetLegend = document.querySelector("#lbl-preset-group");
+        if (presetLegend) presetLegend.textContent = tr("预设政策冲击", "Scenario Archetypes");
+        const shockTitle = document.querySelector("#shock-title");
+        if (shockTitle) shockTitle.placeholder = tr(
+          "输入政策假设或事件描述（AI 实盘模式下会直接注入各机构角色 Prompt）…",
+          "Describe a policy hypothesis or shock event (injected into actor prompts in LLM mode)…"
+        );
+        const resetBtn = document.querySelector("#reset-btn");
+        if (resetBtn) resetBtn.textContent = tr("↻ 重置", "↻ Reset");
+        const timeLegend = document.querySelector(".wb-time legend");
+        if (timeLegend) timeLegend.textContent = tr("基准时点与回放", "As-Of & Replay");
+      }
       const ACTOR_NAMES = {
         // US (^NDX / ^VXN)
         macro_fund: "宏观对冲基金 · Global Macro (30%)",
@@ -1739,8 +1773,10 @@
         if (!btn) return;
         const targetMkt = btn.dataset.market;
         if (!targetMkt || targetMkt === activeMarket || !marketsMap[targetMkt]) return;
-        const nextUrl = targetMkt === "ssec" ? "/sim?market=ssec" : "/sim";
+        const rawNextUrl = targetMkt === "ssec" ? "/sim?market=ssec" : "/sim";
+        const nextUrl = I18N ? I18N.href(rawNextUrl) : rawNextUrl;
         window.history.replaceState({}, "", nextUrl);
+        if (I18N) I18N.refreshSwitcherLinks();
         populateMarketControls(targetMkt, true);
       });
 

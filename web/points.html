@@ -12,10 +12,10 @@
   <link rel="preload" href="/fonts/ibm-plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/ibm-plex-mono-500.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/theme.css?v=20261201a">
-  <script src="/i18n.js?v=20261224a"></script>
   <script src="/vendor/lightweight-charts.standalone.production.js" defer></script>
+  <script src="/i18n.js?v=20261224a"></script>
   <script src="/theme.js?v=20261201a" defer></script>
-  <script src="/ctxbar.js?v=20261222c" defer></script>
+  <script src="/ctxbar.js?v=20261224a" defer></script>
   <style>
     @property --fade-start {
       syntax: "<length>";
@@ -26,6 +26,22 @@
       syntax: "<length>";
       inherits: false;
       initial-value: 0px;
+    }
+    :root {
+      --gain: var(--green);
+      --gain-text: var(--green-text);
+      --loss: var(--red);
+      --loss-text: var(--red);
+      --pie-gain: #16a34a;
+      --pie-loss: #e5484d;
+    }
+    html[data-color-convention="cn-red-up"] {
+      --gain: var(--red);
+      --gain-text: var(--red);
+      --loss: var(--green);
+      --loss-text: var(--green-text);
+      --pie-gain: #dc2626;
+      --pie-loss: #16a34a;
     }
     * { box-sizing: border-box; }
     html, body { height: 100%; }
@@ -81,13 +97,22 @@
       scrollbar-width: none;
       background: transparent; border: 0; box-shadow: none; padding: 1px 2px; border-radius: 0;
       --fade-size: 26px;
+      --fade-dir: right;
+      --fade-start-pos: 0;
+      --fade-end-pos: 100%;
+      scroll-padding-inline: var(--fade-size);
       mask:
         linear-gradient(black, black) no-clip subtract,
-        linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
-        linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+        linear-gradient(to var(--fade-dir), black, transparent) var(--fade-start-pos) 0 / var(--fade-start) 100% no-repeat no-clip,
+        linear-gradient(to var(--fade-dir), transparent, black) var(--fade-end-pos) 0 / var(--fade-end) 100% no-repeat no-clip;
       animation: tabs-reveal-start linear both, tabs-hide-end linear both;
       animation-timeline: scroll(self inline);
       animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+    }
+    .market-tabs.market-tabs-scroller:dir(rtl) {
+      --fade-dir: left;
+      --fade-start-pos: 100%;
+      --fade-end-pos: 0;
     }
     .market-tabs.market-tabs-scroller::-webkit-scrollbar { display: none; }
     .market-tabs.market-tabs-scroller.more-start { --fade-start: var(--fade-size); }
@@ -113,8 +138,8 @@
       flex: none; vertical-align: -0.15em;
     }
     .ui-ico.sm { inline-size: 11px; block-size: 11px; }
-    .ui-ico.up { color: var(--green-text); }
-    .ui-ico.down { color: var(--red); }
+    .ui-ico.up { color: var(--gain-text); }
+    .ui-ico.down { color: var(--loss-text); }
     .ui-ico.base { color: #64748b; }
     .ui-ico.warn { color: var(--amber-text); }
     .ui-ico.muted { color: var(--muted); }
@@ -174,20 +199,20 @@
       box-shadow: 0 1px 1px rgba(15, 23, 42, 0.04);
     }
     .live-pill[data-state="buy"] {
-      border-color: color-mix(in oklab, var(--green) 55%, var(--rule));
-      background: color-mix(in oklab, var(--green) 11%, var(--sheet));
+      border-color: color-mix(in oklab, var(--gain) 55%, var(--rule));
+      background: color-mix(in oklab, var(--gain) 11%, var(--sheet));
     }
     .live-pill[data-state="sell"] {
-      border-color: color-mix(in oklab, var(--red) 55%, var(--rule));
-      background: color-mix(in oklab, var(--red) 10%, var(--sheet));
+      border-color: color-mix(in oklab, var(--loss) 55%, var(--rule));
+      background: color-mix(in oklab, var(--loss) 10%, var(--sheet));
     }
     .live-pill[data-state="hold"] {
       border-color: var(--rule);
       background: var(--well);
     }
     .live-action { font-weight: 700; letter-spacing: 0.01em; }
-    .live-pill[data-state="buy"] .live-action { color: var(--green-text); }
-    .live-pill[data-state="sell"] .live-action { color: var(--red); }
+    .live-pill[data-state="buy"] .live-action { color: var(--gain-text); }
+    .live-pill[data-state="sell"] .live-action { color: var(--loss-text); }
     .live-pill[data-state="hold"] .live-action { color: var(--ink); }
     .live-meta { color: var(--muted); font-size: 10px; }
     .live-prob { color: var(--ink); font-weight: 500; font-size: 10.5px; }
@@ -195,29 +220,110 @@
       display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px;
       border: 1px solid var(--rule); background: var(--sheet); font-size: 10px; font-weight: 500; white-space: nowrap;
     }
+    .metrics-slider-shell {
+      display: flex; align-items: stretch; gap: 4px;
+      inline-size: 100%; min-inline-size: 0;
+    }
+    .metrics-slider-shell[data-overflow="false"] .metrics-nav-btn {
+      display: none;
+    }
+    .metrics-nav-btn {
+      flex: none;
+      inline-size: 26px;
+      min-block-size: 28px;
+      block-size: auto;
+      align-self: stretch;
+      border: 1px solid var(--rule);
+      border-radius: 7px;
+      background: var(--sheet);
+      color: var(--ink);
+      touch-action: manipulation;
+    }
+    .metrics-nav-btn:hover:not(:disabled) {
+      background: var(--well);
+      border-color: #94a3b8;
+    }
+    .metrics-nav-btn:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 1px;
+    }
+    .metrics-nav-btn:disabled {
+      opacity: 0.35;
+      cursor: default;
+      pointer-events: none;
+    }
     .pane-row-metrics {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      flex: 1 1 0;
+      min-inline-size: 0;
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: stretch;
       gap: 8px;
-      inline-size: 100%;
-      cursor: pointer; padding: 0; border-bottom: none;
+      overflow-x: auto;
+      overflow-y: hidden;
+      scroll-snap-type: x proximity;
+      overscroll-behavior-x: contain;
+      touch-action: manipulation;
+      scrollbar-width: none;
+      cursor: pointer; padding: 1px 0; border-bottom: none;
+      --fade-size: 26px;
+      --fade-dir: right;
+      --fade-start-pos: 0;
+      --fade-end-pos: 100%;
+      scroll-padding-inline: var(--fade-size);
+      mask:
+        linear-gradient(black, black) no-clip subtract,
+        linear-gradient(to var(--fade-dir), black, transparent) var(--fade-start-pos) 0 / var(--fade-start) 100% no-repeat no-clip,
+        linear-gradient(to var(--fade-dir), transparent, black) var(--fade-end-pos) 0 / var(--fade-end) 100% no-repeat no-clip;
+      animation: tabs-reveal-start linear both, tabs-hide-end linear both;
+      animation-timeline: scroll(self inline);
+      animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+      transition: --fade-start 0.2s, --fade-end 0.2s;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .pane-row-metrics { scroll-behavior: smooth; }
+    }
+    .pane-row-metrics:dir(rtl) {
+      --fade-dir: left;
+      --fade-start-pos: 100%;
+      --fade-end-pos: 0;
+    }
+    .pane-row-metrics::-webkit-scrollbar { display: none; }
+    .pane-row-metrics.more-start { --fade-start: var(--fade-size); }
+    .pane-row-metrics.more-end { --fade-end: var(--fade-size); }
+    .pane-row-metrics:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+      border-radius: 8px;
+    }
+    .pane-row-metrics .rule-line {
+      flex: none;
+      white-space: nowrap;
     }
     .pane-head #rule.pane-row-metrics,
     .pane-head #rule.pane-row-metrics:hover {
       text-decoration: none;
     }
-    @container pane-head (inline-size < 740px) {
-      .pane-row-metrics {
-        grid-template-columns: 1fr;
-      }
+    .hero-qc-pills {
+      display: inline-flex; align-items: center; gap: 3px; flex: none; margin-inline-start: auto;
+    }
+    .hero-qc-pill {
+      appearance: none; cursor: pointer; font: inherit;
+      font-size: 10px; line-height: 1.25; padding: 1px 5px; border-radius: 999px;
+      border: 1px solid var(--rule); background: var(--well); color: var(--muted);
+      transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+    }
+    .hero-qc-pill:hover { border-color: #94a3b8; color: var(--ink); }
+    .hero-qc-pill.active {
+      border-color: var(--ink); background: var(--ink); color: var(--sheet);
     }
     .hero-card {
-      grid-row: span 3;
+      flex: 1 0 clamp(min(315px, calc(100% - 12px)), 31%, 380px);
       display: grid;
       grid-template-rows: auto auto 1fr;
-      grid-template-rows: subgrid;
       gap: 4px;
       min-inline-size: 0;
+      scroll-snap-align: start;
       padding: 8px 11px;
       border-radius: 8px;
       border: 1px solid var(--rule);
@@ -232,16 +338,39 @@
       box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
     }
     .hero-card.ev-pos {
-      border-color: color-mix(in oklab, var(--green) 48%, var(--rule));
-      background: color-mix(in oklab, var(--green) 6%, var(--sheet));
+      border-color: color-mix(in oklab, var(--gain) 48%, var(--rule));
+      background: color-mix(in oklab, var(--gain) 6%, var(--sheet));
     }
     .hero-card.ev-warn {
       border-color: color-mix(in oklab, var(--amber) 50%, var(--rule));
       background: color-mix(in oklab, var(--amber) 6%, var(--sheet));
     }
     .hero-card.ev-neg {
-      border-color: color-mix(in oklab, var(--red) 48%, var(--rule));
-      background: color-mix(in oklab, var(--red) 6%, var(--sheet));
+      border-color: color-mix(in oklab, var(--loss) 48%, var(--rule));
+      background: color-mix(in oklab, var(--loss) 6%, var(--sheet));
+    }
+    .hero-card.is-regime-fit {
+      outline: 2px solid color-mix(in oklab, var(--blue, #0284c7) 72%, var(--ink));
+      outline-offset: -1px;
+      box-shadow: 0 3px 10px rgba(2, 132, 199, 0.12);
+    }
+    .hero-fit-badge {
+      display: inline-flex; align-items: center; gap: 2px;
+      font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 999px;
+      white-space: nowrap; flex: none;
+      border: 1px solid color-mix(in oklab, #0284c7 48%, var(--rule));
+      background: color-mix(in oklab, #0284c7 13%, var(--sheet));
+      color: #0369a1;
+    }
+    .hero-fit-badge.warn {
+      border-color: color-mix(in oklab, var(--amber) 55%, var(--rule));
+      background: color-mix(in oklab, var(--amber) 15%, var(--sheet));
+      color: var(--amber-text);
+    }
+    .hero-fit-badge.neg {
+      border-color: color-mix(in oklab, var(--red) 50%, var(--rule));
+      background: color-mix(in oklab, var(--red) 12%, var(--sheet));
+      color: var(--red);
     }
     .hero-card-head {
       display: flex; align-items: safe center; justify-content: space-between; gap: 6px;
@@ -258,9 +387,9 @@
       border: 1px solid var(--rule); background: var(--paper); color: var(--muted);
     }
     .hero-tag.pos {
-      color: var(--green-text);
-      border-color: color-mix(in oklab, var(--green) 45%, var(--rule));
-      background: color-mix(in oklab, var(--green) 13%, var(--sheet));
+      color: var(--gain-text);
+      border-color: color-mix(in oklab, var(--gain) 45%, var(--rule));
+      background: color-mix(in oklab, var(--gain) 13%, var(--sheet));
     }
     .hero-tag.warn {
       color: var(--amber-text);
@@ -268,9 +397,9 @@
       background: color-mix(in oklab, var(--amber) 14%, var(--sheet));
     }
     .hero-tag.neg {
-      color: var(--red);
-      border-color: color-mix(in oklab, var(--red) 45%, var(--rule));
-      background: color-mix(in oklab, var(--red) 12%, var(--sheet));
+      color: var(--loss-text);
+      border-color: color-mix(in oklab, var(--loss) 45%, var(--rule));
+      background: color-mix(in oklab, var(--loss) 12%, var(--sheet));
     }
     .hero-card-body {
       display: grid;
@@ -290,15 +419,15 @@
     .hero-big {
       font-size: 19px; font-weight: 700; color: var(--ink); letter-spacing: -0.025em;
     }
-    .hero-big.pos { color: var(--green-text); }
-    .hero-big.neg { color: var(--red); }
+    .hero-big.pos { color: var(--gain-text); }
+    .hero-big.neg { color: var(--loss-text); }
     .hero-big.warn { color: var(--amber-text); }
     .hero-delta {
       display: inline-flex; align-items: center; gap: 3px;
       font-size: 12px; font-weight: 600; color: var(--muted);
     }
-    .hero-delta.pos { color: var(--green-text); }
-    .hero-delta.neg { color: var(--red); }
+    .hero-delta.pos { color: var(--gain-text); }
+    .hero-delta.neg { color: var(--loss-text); }
     .hero-legend {
       display: flex; flex-direction: column; gap: 1.5px;
       font-size: 10.5px; line-height: 1.32; color: var(--muted);
@@ -308,8 +437,8 @@
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .hero-legend-item strong { color: var(--ink); font-weight: 600; }
-    .hero-legend-item strong.pos { color: var(--green-text); }
-    .hero-legend-item strong.neg { color: var(--red); }
+    .hero-legend-item strong.pos { color: var(--gain-text); }
+    .hero-legend-item strong.neg { color: var(--loss-text); }
     .hero-pie-wrap {
       display: flex; flex-direction: column; align-items: center; gap: 2px;
       flex: none;
@@ -323,8 +452,8 @@
       font-size: 10px; font-weight: 600; color: var(--muted); line-height: 1;
       white-space: nowrap;
     }
-    .hero-pie-cap.pos { color: var(--green-text); }
-    .hero-pie-cap.neg { color: var(--red); }
+    .hero-pie-cap.pos { color: var(--gain-text); }
+    .hero-pie-cap.neg { color: var(--loss-text); }
     .hero-card-sub {
       display: flex; flex-direction: column; gap: 1.5px;
       padding-top: 4px;
@@ -332,8 +461,8 @@
       font-size: 11px; line-height: 1.38; color: var(--muted);
       min-inline-size: 0;
     }
-    .hero-card-sub strong.neg { color: var(--red); }
-    .hero-card-sub strong.pos { color: var(--green-text); }
+    .hero-card-sub strong.neg { color: var(--loss-text); }
+    .hero-card-sub strong.pos { color: var(--gain-text); }
     .hero-card-sub strong { color: var(--ink); font-weight: 600; }
     .metric-chip {
       display: inline-flex; align-items: baseline; gap: 4px; flex: none;
@@ -348,31 +477,31 @@
       border-color: color-mix(in oklab, var(--accent-border) 55%, var(--rule));
     }
     .metric-chip.ev-pos {
-      background: color-mix(in oklab, var(--green) 11%, var(--sheet));
-      border-color: color-mix(in oklab, var(--green) 48%, var(--rule));
+      background: color-mix(in oklab, var(--gain) 11%, var(--sheet));
+      border-color: color-mix(in oklab, var(--gain) 48%, var(--rule));
     }
     .metric-chip.ev-warn {
       background: color-mix(in oklab, var(--amber) 12%, var(--sheet));
       border-color: color-mix(in oklab, var(--amber) 50%, var(--rule));
     }
     .metric-chip.ev-neg {
-      background: color-mix(in oklab, var(--red) 10%, var(--sheet));
-      border-color: color-mix(in oklab, var(--red) 48%, var(--rule));
+      background: color-mix(in oklab, var(--loss) 10%, var(--sheet));
+      border-color: color-mix(in oklab, var(--loss) 48%, var(--rule));
     }
-    .metric-chip.ev-pos .metric-val { color: var(--green-text); }
-    .metric-chip.ev-neg .metric-val { color: var(--red); }
+    .metric-chip.ev-pos .metric-val { color: var(--gain-text); }
+    .metric-chip.ev-neg .metric-val { color: var(--loss-text); }
     .metric-lbl { font-size: 10px; color: var(--muted); font-weight: 500; }
     .metric-val { font-size: 11.5px; font-weight: 700; color: var(--ink); }
     .metric-lift {
       font-size: 10px; font-weight: 600; padding: 0 3.5px; border-radius: 3px;
     }
     .metric-lift.pos {
-      color: var(--green-text);
-      background: color-mix(in oklab, var(--green) 12%, var(--sheet));
+      color: var(--gain-text);
+      background: color-mix(in oklab, var(--gain) 12%, var(--sheet));
     }
     .metric-lift.neg {
-      color: var(--red);
-      background: color-mix(in oklab, var(--red) 11%, var(--sheet));
+      color: var(--loss-text);
+      background: color-mix(in oklab, var(--loss) 11%, var(--sheet));
     }
     .metric-base { font-size: 9.5px; color: var(--muted); }
     .metric-foot {
@@ -403,6 +532,147 @@
     aside.hidden { display: none; }
     .chart-stage { flex: 1; min-height: 0; position: relative; display: flex; }
     .chart { flex: 1; min-height: 0; }
+    .regime-bg-layer {
+      position: absolute; top: 0; left: 0; right: 64px; bottom: 26px; z-index: 4;
+      pointer-events: none; overflow: hidden;
+    }
+    .regime-bg-layer[hidden] { display: none !important; }
+    .regime-vshade-wrap {
+      position: absolute; top: 48px; left: 0; right: 0; bottom: 0;
+      pointer-events: none; overflow: hidden;
+    }
+    .regime-band {
+      position: absolute; top: 0; bottom: 0; pointer-events: none;
+    }
+    .regime-band.reg-bull {
+      background: linear-gradient(180deg, color-mix(in oklab, var(--green) 7.5%, transparent) 0%, color-mix(in oklab, var(--green) 2.5%, transparent) 100%);
+    }
+    .regime-band.reg-bear {
+      background: linear-gradient(180deg, color-mix(in oklab, var(--red) 8.5%, transparent) 0%, color-mix(in oklab, var(--red) 3%, transparent) 100%);
+    }
+    .regime-band.reg-dividend {
+      background: linear-gradient(180deg, rgba(2, 132, 199, 0.075) 0%, rgba(2, 132, 199, 0.025) 100%);
+    }
+    .regime-band.reg-range {
+      background: linear-gradient(180deg, color-mix(in oklab, var(--amber) 4.5%, transparent) 0%, color-mix(in oklab, var(--amber) 1.5%, transparent) 100%);
+    }
+    .regime-band.has-turn-edge.reg-bull {
+      border-left: 1px dashed color-mix(in oklab, var(--green) 38%, transparent);
+    }
+    .regime-band.has-turn-edge.reg-bear {
+      border-left: 1px dashed color-mix(in oklab, var(--red) 42%, transparent);
+    }
+    .regime-dual-tracks {
+      position: absolute; top: 0; left: 0; right: 0; height: 48px;
+      display: flex; flex-direction: column;
+      background: color-mix(in oklab, var(--sheet) 82%, transparent);
+      border-bottom: 1px solid color-mix(in oklab, var(--rule) 85%, transparent);
+      backdrop-filter: blur(2px);
+      pointer-events: auto;
+    }
+    .regime-track-row {
+      position: relative; height: 24px; width: 100%; overflow: hidden;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 10px; line-height: 22px; font-variant-numeric: tabular-nums;
+    }
+    .regime-track-row + .regime-track-row {
+      border-top: 1px solid color-mix(in oklab, var(--rule) 78%, transparent);
+    }
+    .regime-row-head {
+      position: absolute; top: 2px; left: 4px; z-index: 6;
+      height: 19px; line-height: 17px; padding: 0 6px; border-radius: 4px;
+      font-size: 9.5px; font-weight: 700; letter-spacing: -0.01em;
+      background: var(--ink); color: var(--sheet);
+      border: 1px solid var(--ink);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
+      pointer-events: auto; cursor: help; white-space: nowrap;
+    }
+    .regime-track-row.is-expost .regime-row-head {
+      background: var(--sheet); color: var(--ink);
+      border-color: var(--control);
+    }
+    .regime-seg {
+      position: absolute; top: 0; bottom: 0;
+      overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+      padding-right: 5px; font-weight: 600;
+      border-right: 1px solid color-mix(in oklab, var(--sheet) 65%, var(--rule));
+      cursor: help;
+    }
+    .regime-seg.reg-bull {
+      background: color-mix(in oklab, var(--green) 16%, var(--sheet));
+      color: var(--green-text);
+      border-left: 2px solid color-mix(in oklab, var(--green) 68%, transparent);
+    }
+    .regime-seg.reg-bear {
+      background: color-mix(in oklab, var(--red) 15%, var(--sheet));
+      color: var(--red);
+      border-left: 2px solid color-mix(in oklab, var(--red) 68%, transparent);
+    }
+    .regime-seg.reg-dividend {
+      background: color-mix(in oklab, #0284c7 14%, var(--sheet));
+      color: #0369a1;
+      border-left: 2px solid rgba(2, 132, 199, 0.68);
+    }
+    .regime-seg.reg-range {
+      background: color-mix(in oklab, var(--amber) 13%, var(--sheet));
+      color: var(--amber-text);
+      border-left: 2px solid color-mix(in oklab, var(--amber) 62%, transparent);
+    }
+    .regime-seg:hover {
+      filter: brightness(0.97);
+    }
+    .exante-audit-wrap {
+      max-block-size: 270px;
+      overflow: auto;
+      container-type: inline-size;
+    }
+    .exante-audit-wrap thead th {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 3;
+      background: var(--well);
+    }
+    .exante-audit-wrap tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 2;
+      background: var(--sheet);
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .exante-5line {
+      display: block;
+      font-size: 9.5px;
+      color: var(--muted);
+      white-space: nowrap;
+      margin-top: 1px;
+    }
+    .exante-tag {
+      display: inline-block;
+      padding: 0 5px;
+      border-radius: 999px;
+      font-size: 9.5px;
+      font-weight: 600;
+      border: 1px solid var(--rule);
+      background: var(--paper);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .exante-tag.pos {
+      color: var(--green-text);
+      border-color: color-mix(in oklab, var(--green) 45%, var(--rule));
+      background: color-mix(in oklab, var(--green) 12%, var(--sheet));
+    }
+    .exante-tag.warn {
+      color: var(--amber-text);
+      border-color: color-mix(in oklab, var(--amber) 48%, var(--rule));
+      background: color-mix(in oklab, var(--amber) 13%, var(--sheet));
+    }
+    .exante-tag.neg {
+      color: var(--red);
+      border-color: color-mix(in oklab, var(--red) 45%, var(--rule));
+      background: color-mix(in oklab, var(--red) 11%, var(--sheet));
+    }
     .ev-guide-line {
       position: absolute; top: 0; bottom: 26px; width: 0; z-index: 11;
       border-left: 1px dashed color-mix(in oklab, var(--ink) 45%, transparent);
@@ -473,8 +743,8 @@
     .ev-title { color: var(--ink); font-size: 11.5px; line-height: 1.42; word-break: break-word; }
     .ev-note { color: var(--muted); font-size: 10.5px; line-height: 1.42; word-break: break-word; }
     .ev-ret { font-variant-numeric: tabular-nums; font-weight: 500; }
-    .ev-ret.up { color: var(--green-text); }
-    .ev-ret.down { color: var(--red); }
+    .ev-ret.up { color: var(--gain-text); }
+    .ev-ret.down { color: var(--loss-text); }
     .ev-cluster-head {
       font-size: 10px; color: var(--muted); padding-top: 6px; border-top: 1px solid var(--rule);
       display: flex; align-items: center; justify-content: space-between;
@@ -854,21 +1124,21 @@
       margin-top: 3px; padding: 7px 9px; border-radius: 3px; border: 1px solid var(--rule);
       display: flex; flex-direction: column; gap: 3px;
     }
-    .sig-verdict-box.up { border-color: var(--green); background: color-mix(in oklab, var(--green) 11%, var(--sheet)); }
-    .sig-verdict-box.down { border-color: var(--red); background: color-mix(in oklab, var(--red) 11%, var(--sheet)); }
+    .sig-verdict-box.up { border-color: var(--gain); background: color-mix(in oklab, var(--gain) 11%, var(--sheet)); }
+    .sig-verdict-box.down { border-color: var(--loss); background: color-mix(in oklab, var(--loss) 11%, var(--sheet)); }
     .sig-verdict-main { font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    .sig-verdict-box.up .sig-verdict-main { color: var(--green-text); }
-    .sig-verdict-box.down .sig-verdict-main { color: var(--red); }
+    .sig-verdict-box.up .sig-verdict-main { color: var(--gain-text); }
+    .sig-verdict-box.down .sig-verdict-main { color: var(--loss-text); }
     .sig-verdict-sub { font-size: 10px; color: var(--ink); font-variant-numeric: tabular-nums; }
     .stk-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
     .stk-kpi-card { border: 1px solid var(--rule); border-radius: 5px; padding: 7px 9px; background: var(--panel); }
-    .stk-kpi-card.ev-pos { border-color: color-mix(in oklab, var(--green) 45%, var(--rule)); background: color-mix(in oklab, var(--green) 7%, var(--sheet)); }
+    .stk-kpi-card.ev-pos { border-color: color-mix(in oklab, var(--gain) 45%, var(--rule)); background: color-mix(in oklab, var(--gain) 7%, var(--sheet)); }
     .stk-kpi-card.ev-warn { border-color: color-mix(in oklab, var(--amber) 48%, var(--rule)); background: color-mix(in oklab, var(--amber) 7%, var(--sheet)); }
-    .stk-kpi-card.ev-neg { border-color: color-mix(in oklab, var(--red) 45%, var(--rule)); background: color-mix(in oklab, var(--red) 7%, var(--sheet)); }
+    .stk-kpi-card.ev-neg { border-color: color-mix(in oklab, var(--loss) 45%, var(--rule)); background: color-mix(in oklab, var(--loss) 7%, var(--sheet)); }
     .stk-kpi-lbl { font-size: 10px; color: var(--muted); margin-bottom: 2px; }
     .stk-kpi-val { font-size: 15px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
-    .stk-kpi-val.up, .stk-kpi-val.pos { color: var(--green-text); }
-    .stk-kpi-val.down, .stk-kpi-val.neg { color: var(--red); }
+    .stk-kpi-val.up, .stk-kpi-val.pos { color: var(--gain-text); }
+    .stk-kpi-val.down, .stk-kpi-val.neg { color: var(--loss-text); }
     .stk-kpi-val.warn { color: var(--amber-text); }
     .stk-kpi-sub { font-size: 10px; color: var(--muted); margin-top: 1px; font-variant-numeric: tabular-nums; line-height: 1.35; }
     .ev-formula-box {
@@ -880,14 +1150,15 @@
     .ev-formula-box .ev-f-muted { color: var(--muted); font-size: 10px; display: block; margin-top: 2px; }
     .stk-badge-row { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 6px; align-items: center; }
     .stk-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 500; border: 1px solid var(--rule); color: var(--ink); background: var(--panel); }
-    .stk-pill.bull { color: var(--green-text); border-color: color-mix(in oklab, var(--green) 45%, var(--rule)); background: color-mix(in oklab, var(--green) 9%, var(--sheet)); }
-    .stk-pill.bear { color: var(--red); border-color: color-mix(in oklab, var(--red) 45%, var(--rule)); background: color-mix(in oklab, var(--red) 9%, var(--sheet)); }
+    .stk-pill.bull { color: var(--gain-text); border-color: color-mix(in oklab, var(--gain) 45%, var(--rule)); background: color-mix(in oklab, var(--gain) 9%, var(--sheet)); }
+    .stk-pill.bear { color: var(--loss-text); border-color: color-mix(in oklab, var(--loss) 45%, var(--rule)); background: color-mix(in oklab, var(--loss) 9%, var(--sheet)); }
     .stk-pill.warn { color: var(--amber-text); border-color: color-mix(in oklab, var(--amber) 48%, var(--rule)); background: color-mix(in oklab, var(--amber) 10%, var(--sheet)); }
     .stk-driver-list { margin: 5px 0 7px; padding-left: 15px; font-size: 11px; color: var(--muted); line-height: 1.45; }
     .stk-driver-list li { margin-bottom: 2px; }
     .stk-tbl-wrap { max-inline-size: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 4px; container-type: inline-size; }
     .stk-tbl-wrap > .stk-tbl, .stk-tbl-wrap > table { margin-top: 0; min-width: max-content; border-collapse: separate; border-spacing: 0; }
     .stk-tbl-wrap thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--sheet); }
+    .stk-tbl-wrap tbody th { position: sticky; inset-inline-start: 0; background: var(--sheet); }
     .stk-tbl-wrap > .stk-tbl th:first-child, .stk-tbl-wrap > .stk-tbl td:first-child { min-width: 145px; white-space: normal; }
     .stk-tbl { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; margin-top: 4px; }
     .stk-tbl th, .stk-tbl td { padding: 4px 5px; border-bottom: 1px solid var(--rule); text-align: right; vertical-align: top; }
@@ -896,8 +1167,8 @@
     .stk-peer-sub { display: block; font-size: 9.5px; color: var(--muted); font-weight: 400; line-height: 1.3; margin-top: 1px; }
     .stk-peer-link { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font-weight: 600; }
     .stk-peer-link:hover { color: var(--amber); }
-    .stk-pos { color: var(--green); }
-    .stk-neg { color: var(--red); }
+    .stk-pos { color: var(--gain-text); }
+    .stk-neg { color: var(--loss-text); }
     .stk-audit-wrap { max-width: 100%; max-height: 230px; overflow-x: auto; overflow-y: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--rule); border-radius: 4px; margin-top: 4px; }
     .stk-audit-wrap > .stk-tbl { margin-top: 0; min-width: max-content; }
     .stk-audit-row { cursor: pointer; }
@@ -905,6 +1176,56 @@
     .market-tabs[data-tab-mode="stock"] { flex-wrap: nowrap; max-width: 100%; }
     .market-tabs[data-tab-mode="stock"] .market-tab { padding: 3px 10px; font-size: 11px; min-block-size: 24px; }
     .market-tab.back-index-tab { opacity: 0.85; border-style: dashed; }
+    @property --truncated {
+      syntax: "<integer>";
+      inherits: false;
+      initial-value: 0;
+    }
+    .hero-card-title, .hero-legend-item, #question, #readout, .aside-title, .sig-pop-title {
+      animation: trunc-detect linear both;
+      animation-timeline: scroll(self inline);
+    }
+    @keyframes trunc-detect {
+      from, to { --truncated: 1; }
+    }
+    :is(.hero-card-title, .hero-legend-item, #question, #readout, .aside-title, .sig-pop-title).is-truncated {
+      cursor: help;
+      text-decoration: underline dotted;
+      text-decoration-color: color-mix(in oklab, var(--muted) 55%, transparent);
+      text-underline-offset: 2px;
+    }
+    :is(.hero-card-title, .hero-legend-item, #question, #readout, .aside-title, .sig-pop-title).is-truncated:focus-visible {
+      outline: 2px solid var(--accent-border, var(--blue));
+      outline-offset: 1px;
+      border-radius: 3px;
+    }
+    .trunc-tooltip {
+      position: fixed;
+      inset: auto;
+      margin: 0;
+      z-index: 9999;
+      max-inline-size: min(420px, calc(100vw - 16px));
+      padding: 6px 9px;
+      border-radius: 6px;
+      border: 1px solid color-mix(in oklab, var(--ink) 18%, var(--rule));
+      background: color-mix(in oklab, var(--ink) 94%, var(--sheet));
+      color: #f8fafc;
+      font-size: 11.5px;
+      font-weight: 500;
+      line-height: 1.45;
+      white-space: normal;
+      word-break: break-word;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.24);
+      pointer-events: auto;
+    }
+    .trunc-tooltip:is(:popover-open, .\:popover-open, .is-open) {
+      display: block;
+    }
+    @supports not selector(:popover-open) {
+      .trunc-tooltip:not(.is-open) {
+        display: none;
+      }
+    }
     @media (max-width: 900px) {
       body { overflow: auto; } main { height: auto; }
       .header-meta-bar { flex-wrap: wrap; }
@@ -1003,7 +1324,16 @@
             </div>
             <span class="pane-arch-tag" id="pane-arch-tag"></span>
           </div>
-          <div class="pane-row pane-row-metrics" id="rule" title="点击展开因子配置面板">—</div>
+          <div class="metrics-slider-shell" id="metrics-slider-shell" role="region" aria-roledescription="carousel" aria-label="策略对比卡片列表">
+            <button type="button" class="slider-nav-btn metrics-nav-btn" id="metrics-prev" aria-label="向左滑动策略卡片" title="向左滑动策略卡片">
+              <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <div class="pane-row pane-row-metrics" id="rule" tabindex="0" title="点击展开因子配置面板">—</div>
+            <button type="button" class="slider-nav-btn metrics-nav-btn" id="metrics-next" aria-label="向右滑动策略卡片" title="向右滑动策略卡片">
+              <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+            </button>
+            <span class="visually-hidden" id="metrics-carousel-status" role="status" aria-live="polite"></span>
+          </div>
           <div class="pane-row pane-row-controls">
             <div class="pane-toggles">
               <span class="group" id="engine-mode" role="group" aria-label="信号频率模式" style="display:inline-flex;gap:3px;">
@@ -1025,6 +1355,7 @@
                 <button class="toggle" type="button" data-span="1825" aria-pressed="false">5Y</button>
                 <button class="toggle" type="button" data-span="0" aria-pressed="false">All</button>
               </span>
+              <button class="toggle active" id="toggle-regimes" type="button" aria-pressed="true" title="在 K 线背景对照【当时已知状态推荐策略】与【事后实际走势及最优策略】">时段选策</button>
               <button class="toggle active" id="toggle-events" type="button" aria-pressed="true" title="Toggle major historical events on the date axis (up to 7 for current zoom)">Events</button>
               <button class="toggle" id="ctx-toggle" type="button" aria-controls="ctxbar" aria-expanded="false" title="Configure model context factors">factors &#9662;</button>
               <button class="toggle" id="toggle-panel" type="button" aria-controls="side-panel" aria-expanded="true" title="Collapse the side panel">panel &#8250;</button>
@@ -1037,6 +1368,7 @@
         </div>
         <div class="chart-stage" id="chart-stage">
           <div class="chart" id="chart" role="img" aria-label="Candlestick K-line chart with risk-on signal markers. The side panel hosts the multi-AI group chat."></div>
+          <div class="regime-bg-layer" id="regime-bg-layer" aria-hidden="true"></div>
           <div class="ev-guide-line" id="ev-guide-line" hidden></div>
           <div class="ev-axis-track" id="ev-axis-track" aria-label="Major historical events on date axis"></div>
           <div class="ev-popover" id="ev-popover" role="region" aria-label="Major historical events details" hidden></div>
@@ -1098,6 +1430,7 @@
   </main>
 
   <script>
+    document.addEventListener("DOMContentLoaded", () => {
       const I18N = window.fcI18n;
       const tr = I18N ? I18N.t : (zh) => zh;
 
@@ -1148,6 +1481,7 @@
         setText('#entry-mode button[data-entry="close"]', "尾盘买", "Close entry");
         setText('#entry-mode button[data-entry="open"]', "开盘买", "Open entry");
         setText('#ranges button[data-span="0"]', "全部", "All");
+        setText("#toggle-regimes", "时段选策", "Regime vs Actual");
         setText("#toggle-events", "大事件", "Events");
         setText("#ctx-toggle", "因子 ▾", "Factors ▾");
         setText("#toggle-panel", "面板 ›", "Panel ›");
@@ -1170,7 +1504,6 @@
         setAttr(".market-slider-shell", "aria-label", "股票与指数快速切换条", "Market and stock quick switcher");
       }
 
-    document.addEventListener("DOMContentLoaded", () => {
       const MARKETS = {
         spy: {
           key: "spy",
@@ -1458,13 +1791,92 @@
           isStock: true,
           marketType: "cn",
         },
+        saiwei: {
+          key: "saiwei",
+          tabLabel: "赛微电子 (300456)",
+          path: "/saiwei",
+          file: "/api/saiwei",
+          title: "赛微电子 (300456.SZ) — 5日盘前涨跌预测与板块同业看板",
+          docTitle: "赛微电子 (300456.SZ) — 5日范围预测与板块同业看板",
+          paneName: "盘前费半SOXX映射 + 半导体宽基 + MEMS纯晶圆代工同业收敛 → 赛微电子 第1~3天 / 3~5天 / 1~5天范围预测",
+          panelTitle: "赛微电子 (300456.SZ) — 盘前 9 开关与范围命中统计",
+          markerOnEntryAt: false,
+          isStock: true,
+          marketType: "cn",
+        },
+        changshan: {
+          key: "changshan",
+          tabLabel: "常山北明 (000158)",
+          path: "/changshan",
+          file: "/api/changshan",
+          title: "常山北明 (000158.SZ) — 5日盘前涨跌预测与板块同业看板",
+          docTitle: "常山北明 (000158.SZ) — 5日范围预测与板块同业看板",
+          paneName: "盘前北美软件IGV映射 + 计算机宽基 + 华为鸿蒙昇腾信创同业收敛 → 常山北明 第1~3天 / 3~5天 / 1~5天范围预测",
+          panelTitle: "常山北明 (000158.SZ) — 盘前 9 开关与范围命中统计",
+          markerOnEntryAt: false,
+          isStock: true,
+          marketType: "cn",
+        },
+        wangsu: {
+          key: "wangsu",
+          tabLabel: "网宿科技 (300017)",
+          path: "/wangsu",
+          file: "/api/wangsu",
+          title: "网宿科技 (300017.SZ) — 5日盘前涨跌预测与板块同业看板",
+          docTitle: "网宿科技 (300017.SZ) — 5日范围预测与板块同业看板",
+          paneName: "盘前北美软件IGV映射 + 计算机宽基 + 边缘云计算与液冷IDC同业收敛 → 网宿科技 第1~3天 / 3~5天 / 1~5天范围预测",
+          panelTitle: "网宿科技 (300017.SZ) — 盘前 9 开关与范围命中统计",
+          markerOnEntryAt: false,
+          isStock: true,
+          marketType: "cn",
+        },
+        sanhua: {
+          key: "sanhua",
+          tabLabel: "三花智控 (002050)",
+          path: "/sanhua",
+          file: "/api/sanhua",
+          title: "三花智控 (002050.SZ) — 5日盘前涨跌预测与板块同业看板",
+          docTitle: "三花智控 (002050.SZ) — 5日范围预测与板块同业看板",
+          paneName: "盘前特斯拉TSLA映射 + 新能车宽基 + 热管理与人形机器人执行器同业收敛 → 三花智控 第1~3天 / 3~5天 / 1~5天范围预测",
+          panelTitle: "三花智控 (002050.SZ) — 盘前 9 开关与范围命中统计",
+          markerOnEntryAt: false,
+          isStock: true,
+          marketType: "cn",
+        },
+        guojifucai: {
+          key: "guojifucai",
+          tabLabel: "国际复材 (301526)",
+          path: "/guojifucai",
+          file: "/api/guojifucai",
+          title: "国际复材 (301526.SZ) — 5日盘前涨跌预测与板块同业看板",
+          docTitle: "国际复材 (301526.SZ) — 5日范围预测与板块同业看板",
+          paneName: "盘前费半SOXX映射 + 玻纤新材料与AI电子布同业收敛 → 国际复材 第1~3天 / 3~5天 / 1~5天范围预测",
+          panelTitle: "国际复材 (301526.SZ) — 盘前 9 开关与范围命中统计",
+          markerOnEntryAt: false,
+          isStock: true,
+          marketType: "cn",
+        },
+        fenghua: {
+          key: "fenghua",
+          tabLabel: "风华高科 (000636)",
+          path: "/fenghua",
+          file: "/api/fenghua",
+          title: "风华高科 (000636.SZ) — 5日盘前涨跌预测与板块同业看板",
+          docTitle: "风华高科 (000636.SZ) — 5日范围预测与板块同业看板",
+          paneName: "盘前费半SOXX映射 + 半导体宽基 + 高端MLCC被动元件同业收敛 → 风华高科 第1~3天 / 3~5天 / 1~5天范围预测",
+          panelTitle: "风华高科 (000636.SZ) — 盘前 9 开关与范围命中统计",
+          markerOnEntryAt: false,
+          isStock: true,
+          marketType: "cn",
+        },
       };
 
       const INDEX_TAB_KEYS = ["spy", "qqq", "ssec"];
       const STOCK_TAB_KEYS = [
-        "minimax", "changjiang", "xiangnong", "haiguang", "changxin", "jushi",
+        "minimax", "changjiang", "xiangnong", "haiguang", "changxin", "jushi", "guojifucai",
         "shuguang", "hudian", "tongfu", "baiwei", "zhaoshang", "zhaoyi",
-        "dongshan", "lixun", "pengding", "shenghong", "jiuan", "jingce", "changdian",
+        "dongshan", "lixun", "pengding", "sanhua", "shenghong", "jiuan", "jingce", "changdian",
+        "saiwei", "fenghua", "changshan", "wangsu",
       ];
       const UNIFIED_LEGEND_HTML =
         '<span class="leg-grp"><span>买</span>' +
@@ -1529,7 +1941,7 @@
         const activeBtn = tabsBox.querySelector(".market-tab.active");
         if (activeBtn) {
           requestAnimationFrame(() => {
-            activeBtn.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+            activeBtn.scrollIntoView({ inline: "nearest", block: "nearest", container: "nearest", behavior: "smooth" });
           });
         }
         const legEl = document.querySelector("#marker-legend");
@@ -1549,7 +1961,7 @@
           borderColor: palette.rule,
           minimumWidth: 64,
           mode: LightweightCharts.PriceScaleMode.Logarithmic,
-          scaleMargins: { top: 0.08, bottom: 0.14 },
+          scaleMargins: { top: 0.16, bottom: 0.14 },
         },
         timeScale: {
           borderColor: palette.rule,
@@ -1579,6 +1991,7 @@
       let span = 365;
       let signalFilter = "both";
       let entryMode = "close"; // 默认按尾盘收盘价 Close[T] 买入（可一键切换 open 开盘买）
+      let quickCutPct = 0; // 第5策略 T+1 快刀止损阈值（0=见绿即跑，支持切换 -3 / -5）
       const initModeParam = new URLSearchParams(window.location.search).get("mode");
       let engineMode = initModeParam === "low" || initModeParam === "sniper" ? "low" : "high";
       let latestRuleFlags = { flags: [], sellFlags: [] };
@@ -1933,9 +2346,20 @@
         }
       }
 
-      function candleOptions(p, marketKey) {
+      function isRedUpMarket(marketKey, data) {
         const cfg = MARKETS[marketKey];
-        const isCn = marketKey === "ssec" || Boolean(cfg && cfg.marketType === "cn");
+        const sym = String((data && data.symbol) || (cfg && cfg.symbol) || "");
+        return marketKey === "ssec"
+          || Boolean(cfg && cfg.marketType === "cn")
+          || Boolean(data && (data.market_type === "cn" || sym === "000001.SS" || /\.(SS|SZ|BJ)$/i.test(sym)));
+      }
+
+      function syncColorConvention(marketKey, data) {
+        document.documentElement.dataset.colorConvention = isRedUpMarket(marketKey, data) ? "cn-red-up" : "intl-green-up";
+      }
+
+      function candleOptions(p, marketKey) {
+        const isCn = isRedUpMarket(marketKey);
         const up = isCn ? p.red : p.green;
         const down = isCn ? p.green : p.red;
         return {
@@ -1990,6 +2414,12 @@
         ];
         const volStr = data.volume ? formatVol(data.volume[index]) : null;
         if (volStr) ohlcParts.push("Vol " + volStr);
+        const regInfoHover = computeDataRegimeInfo(data);
+        if (regInfoHover && regInfoHover.regimeCol[index]) {
+          const rCodeH = regInfoHover.regimeCol[index];
+          const rTagH = rCodeH === "bull" ? "牛市主升" : rCodeH === "bear" ? "熊市防守" : rCodeH === "dividend" ? "红利慢牛" : "震荡轮动";
+          ohlcParts.push("[" + rTagH + "]");
+        }
         if (data.champion && Array.isArray(data.champion.p_up_5d) && data.champion.p_up_5d[index] != null) {
           const tpPart = Array.isArray(data.champion.p_tp_5d) && data.champion.p_tp_5d[index] != null
             ? " (5d止盈 " + (Number(data.champion.p_tp_5d[index]) * 100).toFixed(1) + "%)"
@@ -2514,6 +2944,61 @@
         step4.appendChild(vbox);
         popBodyEl.appendChild(step4);
 
+        // ---- Step 5: 该买点 5 大策略【当时盲选推荐】vs【事后真实最优】逐项对比 ----
+        if (isBuy && typeof evalSingleBuy5Strategies === "function") {
+          const activeFlagsPop = shown && Array.isArray(shown.flags) ? shown.flags : (data.flag || []);
+          const activeSellsPop = shown && Array.isArray(shown.sellFlags) ? shown.sellFlags : (data.sell_flag || []);
+          const cmp5 = evalSingleBuy5Strategies(data, idx, data.time.length - 1, activeFlagsPop, activeSellsPop, {
+            entryMode,
+            mode: engineMode,
+            qcCutPct: quickCutPct,
+          });
+          if (cmp5) {
+            const step5 = document.createElement("div");
+            step5.className = "sig-step";
+            const s5Head = document.createElement("div");
+            s5Head.className = "sig-step-title";
+            const s5L = document.createElement("span");
+            s5L.textContent = "⑤ 当时盲选策略 vs 事后 5 策略实绩对比";
+            const s5R = document.createElement("span");
+            s5R.textContent = cmp5.matchLabel;
+            s5Head.appendChild(s5L);
+            s5Head.appendChild(s5R);
+            step5.appendChild(s5Head);
+
+            const pickNote = document.createElement("div");
+            pickNote.className = "llm-ind-note";
+            pickNote.textContent =
+              "站在当日(" + cmp5.stateLabel + "，不知后续牛熊)算出的策略：" +
+              cmp5.chosenShort + "（" + cmp5.chosenReason + "）";
+            step5.appendChild(pickNote);
+
+            const tbl5 = document.createElement("table");
+            tbl5.className = "sig-mini-table";
+            cmp5.items.forEach((it) => {
+              const tr5 = document.createElement("tr");
+              const th5 = document.createElement("th");
+              let markTxt = "";
+              if (it.key === cmp5.chosenKey && it.key === cmp5.bestKey) markTxt = " 👈当时选·🏆事后第1";
+              else if (it.key === cmp5.chosenKey) markTxt = " 👈当时采用";
+              else if (it.key === cmp5.bestKey) markTxt = " 🏆事后最优";
+              th5.textContent = it.short + markTxt;
+              if (it.key === cmp5.chosenKey || it.key === cmp5.bestKey) th5.style.fontWeight = "600";
+              const tdHold = document.createElement("td");
+              tdHold.textContent = it.holdDays + "天" + (it.isOpen ? "(持)" : "");
+              const tdRet = document.createElement("td");
+              tdRet.textContent = (it.ret >= 0 ? "+" : "−") + Math.abs(it.ret).toFixed(2) + "%";
+              tdRet.className = it.ret > 0 ? "bull" : (it.ret < 0 ? "bear" : "");
+              tr5.appendChild(th5);
+              tr5.appendChild(tdHold);
+              tr5.appendChild(tdRet);
+              tbl5.appendChild(tr5);
+            });
+            step5.appendChild(tbl5);
+            popBodyEl.appendChild(step5);
+          }
+        }
+
         popEl.hidden = false;
       }
 
@@ -2634,9 +3119,797 @@
       };
 
       const chartStageEl = document.querySelector("#chart-stage");
+      const regimeBgEl = document.querySelector("#regime-bg-layer");
       const evTrackEl = document.querySelector("#ev-axis-track");
       const evGuideEl = document.querySelector("#ev-guide-line");
       const evPopEl = document.querySelector("#ev-popover");
+      let regimesEnabled = true;
+      const regimeInfoCache = new WeakMap();
+
+      function computeDataRegimeInfo(data) {
+        if (!data || !Array.isArray(data.time) || !Array.isArray(data.close)) return null;
+        if (regimeInfoCache.has(data)) return regimeInfoCache.get(data);
+        const times = data.time;
+        const closes = data.close;
+        const n = times.length;
+        const symCode = String(data.symbol || data.instrument || "");
+        const archCode = String((data.archetype_model && data.archetype_model.archetype) || "");
+        const isDivStock = archCode.includes("dividend") || symCode === "600900.SS" || symCode === "601872.SS";
+        const ma20C = new Array(n).fill(0);
+        const ma60C = new Array(n).fill(0);
+        const m60Slp = new Array(n).fill(0);
+        const er20C = new Array(n).fill(0.3);
+        const backendReg = (data.champion && Array.isArray(data.champion.regime_code) && data.champion.regime_code.length === n)
+          ? data.champion.regime_code
+          : null;
+        const regimeCol = new Array(n).fill("range");
+
+        for (let i = 0; i < n; i += 1) {
+          const cI = closes[i] != null ? Number(closes[i]) : 0;
+          const lo20 = i < 19 ? 0 : i - 19;
+          let acc20 = 0, cnt20 = 0;
+          for (let j = lo20; j <= i; j += 1) {
+            const cj = closes[j] != null ? Number(closes[j]) : 0;
+            if (cj > 0) { acc20 += cj; cnt20 += 1; }
+          }
+          ma20C[i] = cnt20 > 0 ? acc20 / cnt20 : cI;
+
+          const lo60 = i < 59 ? 0 : i - 59;
+          let acc60 = 0, cnt60 = 0;
+          for (let j = lo60; j <= i; j += 1) {
+            const cj = closes[j] != null ? Number(closes[j]) : 0;
+            if (cj > 0) { acc60 += cj; cnt60 += 1; }
+          }
+          ma60C[i] = cnt60 > 0 ? acc60 / cnt60 : cI;
+          if (i >= 10 && ma60C[i - 10] > 0) {
+            m60Slp[i] = ma60C[i] / ma60C[i - 10] - 1;
+          }
+          if (i >= 20) {
+            const cPrev20 = closes[i - 20] != null ? Number(closes[i - 20]) : 0;
+            let pathSum = 0;
+            for (let j = i - 19; j <= i; j += 1) {
+              const a = closes[j] != null ? Number(closes[j]) : 0;
+              const b = closes[j - 1] != null ? Number(closes[j - 1]) : 0;
+              if (a > 0 && b > 0) pathSum += Math.abs(a - b);
+            }
+            er20C[i] = pathSum > 1e-9 ? Math.abs(cI - cPrev20) / pathSum : 0.3;
+          }
+
+          if (backendReg && backendReg[i]) {
+            regimeCol[i] = backendReg[i];
+          } else if (cI > 0 && ma60C[i] > 0 && cI < ma60C[i] && ma20C[i] < ma60C[i] && m60Slp[i] < -0.005) {
+            regimeCol[i] = "bear";
+          } else if (isDivStock) {
+            regimeCol[i] = "dividend";
+          } else if (cI >= ma60C[i] && (ma20C[i] >= ma60C[i] || m60Slp[i] >= 0)) {
+            regimeCol[i] = "bull";
+          } else {
+            regimeCol[i] = "range";
+          }
+        }
+
+        // 视觉背景分段：吸收 <5 个交易日的单根毛刺（仅用于背景色块平滑，不影响逐日回测因果判断）
+        const startWarm = Math.min(n - 1, 20);
+        const rawSpans = [];
+        for (let i = startWarm; i < n; i += 1) {
+          const r = regimeCol[i];
+          if (!rawSpans.length || rawSpans[rawSpans.length - 1].regime !== r) {
+            rawSpans.push({ regime: r, startIdx: i, endIdx: i });
+          } else {
+            rawSpans[rawSpans.length - 1].endIdx = i;
+          }
+        }
+        const smoothed = [];
+        for (let k = 0; k < rawSpans.length; k += 1) {
+          const sp = rawSpans[k];
+          const len = sp.endIdx - sp.startIdx + 1;
+          const isLast = k === rawSpans.length - 1;
+          if (smoothed.length > 0 && !isLast && len < 5) {
+            smoothed[smoothed.length - 1].endIdx = sp.endIdx;
+          } else if (smoothed.length > 0 && smoothed[smoothed.length - 1].regime === sp.regime) {
+            smoothed[smoothed.length - 1].endIdx = sp.endIdx;
+          } else {
+            smoothed.push({ regime: sp.regime, startIdx: sp.startIdx, endIdx: sp.endIdx });
+          }
+        }
+
+        // 2) 事后真实牛熊/震荡波段拐点 (Ex-Post ZigZag：走完后回头看真实顶底分段，用于第2行对照)
+        const atrSamples = [];
+        for (let i = Math.max(1, startWarm); i < n; i += 1) {
+          const pc = closes[i - 1] != null ? Number(closes[i - 1]) : 0;
+          const ck = closes[i] != null ? Number(closes[i]) : 0;
+          if (pc > 0 && ck > 0) atrSamples.push(Math.abs(ck - pc) / pc);
+        }
+        atrSamples.sort((a, b) => a - b);
+        const medDailyMove = atrSamples.length ? atrSamples[Math.floor(atrSamples.length * 0.5)] : 0.018;
+        const swingTh = Math.max(0.10, Math.min(0.22, 7.5 * medDailyMove));
+        const minPhaseBars = 14;
+        const pivots = [startWarm];
+        let zzTrend = 0;
+        let extIdx = startWarm;
+        let extPx = Number(closes[startWarm] || 1);
+        for (let i = startWarm + 1; i < n; i += 1) {
+          const c = Number(closes[i] || 0);
+          if (c <= 0) continue;
+          const baseP = Number(closes[pivots[pivots.length - 1]] || c);
+          if (zzTrend === 0) {
+            if (c >= baseP * (1 + swingTh)) { zzTrend = 1; extIdx = i; extPx = c; }
+            else if (c <= baseP * (1 - swingTh)) { zzTrend = -1; extIdx = i; extPx = c; }
+          } else if (zzTrend === 1) {
+            if (c >= extPx) { extIdx = i; extPx = c; }
+            else if (c <= extPx * (1 - swingTh) && (extIdx - pivots[pivots.length - 1] >= minPhaseBars)) {
+              pivots.push(extIdx);
+              zzTrend = -1; extIdx = i; extPx = c;
+            }
+          } else if (zzTrend === -1) {
+            if (c <= extPx) { extIdx = i; extPx = c; }
+            else if (c >= extPx * (1 + swingTh) && (extIdx - pivots[pivots.length - 1] >= minPhaseBars)) {
+              pivots.push(extIdx);
+              zzTrend = 1; extIdx = i; extPx = c;
+            }
+          }
+        }
+        if (pivots[pivots.length - 1] < n - 1) {
+          if (extIdx - pivots[pivots.length - 1] >= minPhaseBars && (n - 1 - extIdx) >= 8) {
+            pivots.push(extIdx);
+          }
+          pivots.push(n - 1);
+        }
+        const exPostSpans = [];
+        for (let p = 0; p < pivots.length - 1; p += 1) {
+          const sI = p === 0 ? pivots[p] : (pivots[p] + 1);
+          const eI = pivots[p + 1];
+          if (sI > eI) continue;
+          const p0 = Number(closes[pivots[p]] || closes[sI] || 1);
+          const p1 = Number(closes[eI] || p0);
+          const mvPct = p0 > 0 ? ((p1 / p0 - 1) * 100) : 0;
+          const phaseReg = mvPct >= swingTh * 78
+            ? (isDivStock ? "dividend" : "bull")
+            : mvPct <= -swingTh * 72
+              ? "bear"
+              : "range";
+          exPostSpans.push({ regime: phaseReg, startIdx: sI, endIdx: eI, movePct: mvPct });
+        }
+
+        const info = { isDivStock, ma20C, ma60C, m60Slp, er20C, regimeCol, visualSpans: smoothed, exPostSpans, swingTh };
+        regimeInfoCache.set(data, info);
+        return info;
+      }
+
+      const FIVE_STRAT_META = {
+        s1: { key: "s1", short: "①自适应", full: "①分时段自适应" },
+        s2: { key: "s2", short: "②一买一卖", full: "②按建议一买一卖" },
+        s3: { key: "s3", short: "③死扛见红", full: "③不限期见红(死扛)" },
+        s4: { key: "s4", short: "④5天见红", full: "④5天内见红强平" },
+        s5: { key: "s5", short: "⑤T+1快跑", full: "⑤T+1跌破即跑" },
+      };
+
+      function pickExAnteStrategyAtBar(data, regInfo, barIdx, isCloseEntry, isSniperSignal) {
+        const n = (data.close || []).length;
+        const fi = (!isCloseEntry && barIdx > 0) ? (barIdx - 1) : Math.max(0, Math.min(n - 1, barIdx));
+        const c = data.close[fi] != null ? Number(data.close[fi]) : 0;
+        const m20 = regInfo ? regInfo.ma20C[fi] : c;
+        const m60 = regInfo ? regInfo.ma60C[fi] : c;
+        const slp60 = regInfo ? regInfo.m60Slp[fi] : 0;
+        const er20 = regInfo ? regInfo.er20C[fi] : 0.3;
+        const isDiv = Boolean(regInfo && regInfo.isDivStock);
+        const czArr = data.champion && Array.isArray(data.champion.crash_risk_z) ? data.champion.crash_risk_z : null;
+        const cz = (czArr && czArr[fi] != null && Number.isFinite(Number(czArr[fi]))) ? Number(czArr[fi]) : 0;
+        const isBear = c > 0 && m60 > 0 && c < m60 && m20 < m60 && slp60 < -0.005;
+        const isBull = !isBear && c >= m60 && (m20 >= m60 || slp60 >= 0);
+
+        if (isDiv && !isBear) {
+          return {
+            chosenKey: "s2",
+            stateLabel: "红利股·未破60线",
+            reason: "红利低波慢牛未破位→选②波段持有防洗盘",
+          };
+        }
+        if (cz >= 0.90) {
+          return {
+            chosenKey: "s5",
+            stateLabel: "宏观高危(crashZ≥0.9)",
+            reason: "当日暴跌风险分超阈值→选⑤次日不涨立斩",
+          };
+        }
+        if (isBear && !isSniperSignal && slp60 < -0.025) {
+          return {
+            chosenKey: "s5",
+            stateLabel: "破60线急跌(非狙击)",
+            reason: "60日线加速下行抢普通反弹→选⑤破线快砍保命",
+          };
+        }
+        if (isBear && !isSniperSignal && er20 < 0.15) {
+          return {
+            chosenKey: "s4",
+            stateLabel: "破60线窄幅阴跌",
+            reason: "均线下弱势磨底无趋势→选④给5天耐心见红即收",
+          };
+        }
+        if (isBear) {
+          return {
+            chosenKey: "s1",
+            stateLabel: isSniperSignal ? "破60线·低频超跌狙击" : "破60线·弱势超跌点",
+            reason: "超跌博反转→选①快锁反弹止盈+硬止损兜底",
+          };
+        }
+        if (isBull) {
+          return {
+            chosenKey: "s1",
+            stateLabel: "站60线上·当时多头态",
+            reason: "均线多头支撑→选①宽幅移动吊灯吃主升防回吐",
+          };
+        }
+        return {
+          chosenKey: "s1",
+          stateLabel: "围绕60线·当时交织态",
+          reason: "方向未明震荡期→选①封顶锁盈+止损双向护航",
+        };
+      }
+
+      function evalSingleBuy5Strategies(data, entryIdx, toIdxBound, buyFlags, sellFlags, opts = {}) {
+        if (!data || !Array.isArray(data.time) || !Array.isArray(data.close)) return null;
+        const times = data.time;
+        const closes = data.close;
+        const opens = data.open || [];
+        const highs = data.high || [];
+        const lows = data.low || [];
+        const baseArr = data.base_close || opens;
+        const n = times.length;
+        const toIdx = Math.min(n - 1, Math.max(entryIdx, toIdxBound != null ? toIdxBound : (n - 1)));
+        if (entryIdx < 0 || entryIdx > toIdx) return null;
+
+        const fee = EV_ROUND_TRIP_FEE_PCT;
+        const eMode = opts.entryMode || entryMode || "close";
+        const isCloseEntry = eMode === "close";
+        const qcCut = Number.isFinite(Number(opts.qcCutPct != null ? opts.qcCutPct : quickCutPct))
+          ? Number(opts.qcCutPct != null ? opts.qcCutPct : quickCutPct)
+          : 0;
+        const qcTitleShort = qcCut === 0 ? "⑤T+1见绿跑" : ("⑤T+1跌" + Math.abs(qcCut) + "%跑");
+
+        const cEntry = closes[entryIdx] != null ? Number(closes[entryIdx]) : NaN;
+        const oEntry = opens[entryIdx] != null && Number(opens[entryIdx]) > 0
+          ? Number(opens[entryIdx])
+          : (baseArr[entryIdx] != null && Number(baseArr[entryIdx]) > 0 ? Number(baseArr[entryIdx]) : cEntry);
+        const entryPx = isCloseEntry ? cEntry : oEntry;
+        if (!Number.isFinite(entryPx) || entryPx <= 0) return null;
+
+        const symCode = String(data.symbol || data.instrument || "");
+        const isAshareSym = (symCode.endsWith(".SS") || symCode.endsWith(".SZ")) && !symCode.startsWith("000001");
+        const codeHead = symCode.split(".")[0];
+        const limBase = isAshareSym
+          ? ((codeHead.startsWith("300") || codeHead.startsWith("301") || codeHead.startsWith("688") || codeHead.startsWith("689")) ? 0.195 : 0.095)
+          : null;
+        const limExec = limBase != null ? (limBase > 0.15 ? 0.197 : 0.097) : null;
+        const isLimUpAt = (idx) => {
+          if (limExec == null || idx <= 0) return false;
+          const pc = closes[idx - 1] != null ? Number(closes[idx - 1]) : 0;
+          if (pc <= 0) return false;
+          if (!isCloseEntry) {
+            const oV = opens[idx] != null && Number(opens[idx]) > 0 ? Number(opens[idx]) : pc;
+            return oV >= pc * (1 + limExec);
+          }
+          const cV = closes[idx] != null ? Number(closes[idx]) : 0;
+          const hV = highs[idx] != null && Number(highs[idx]) > 0 ? Number(highs[idx]) : cV;
+          const lV = lows[idx] != null && Number(lows[idx]) > 0 ? Number(lows[idx]) : cV;
+          return cV >= pc * (1 + limExec) || (Math.abs(hV - lV) <= 1e-6 * Math.max(cV, 1) && cV > pc * (1 + limBase * 0.95));
+        };
+        const isLimDnAt = (idx) => {
+          if (limExec == null || idx <= 0) return false;
+          const pc = closes[idx - 1] != null ? Number(closes[idx - 1]) : 0;
+          if (pc <= 0) return false;
+          if (!isCloseEntry) {
+            const oV = opens[idx] != null && Number(opens[idx]) > 0 ? Number(opens[idx]) : pc;
+            return oV <= pc * (1 - limExec);
+          }
+          const cV = closes[idx] != null ? Number(closes[idx]) : 0;
+          const hV = highs[idx] != null && Number(highs[idx]) > 0 ? Number(highs[idx]) : cV;
+          const lV = lows[idx] != null && Number(lows[idx]) > 0 ? Number(lows[idx]) : cV;
+          return cV <= pc * (1 - limExec) || (Math.abs(hV - lV) <= 1e-6 * Math.max(cV, 1) && cV < pc * (1 - limBase * 0.95));
+        };
+        if (isLimUpAt(entryIdx)) return null;
+
+        const regInfo = computeDataRegimeInfo(data);
+        const champObj = data.champion || {};
+        const sniperArr = isCloseEntry
+          ? (champObj.tail_sniper_buy_flag || champObj.sniper_buy_flag || buyFlags)
+          : (champObj.sniper_buy_flag || buyFlags);
+        const isSniper = Boolean(sniperArr && sniperArr[entryIdx]);
+        const exAnte = pickExAnteStrategyAtBar(data, regInfo, entryIdx, isCloseEntry, isSniper);
+
+        // Local ATR20 helper around [entryIdx..toIdx]
+        const atrAt = (idx) => {
+          if (idx <= 0) return 0.025;
+          const lo = Math.max(1, idx - 19);
+          let acc = 0, cnt = 0;
+          for (let k = lo; k <= idx; k += 1) {
+            const pc = closes[k - 1] != null ? Number(closes[k - 1]) : 0;
+            const ck = closes[k] != null ? Number(closes[k]) : 0;
+            if (pc > 0 && ck > 0) {
+              const hk = highs[k] != null && Number(highs[k]) > 0 ? Number(highs[k]) : ck;
+              const lk = lows[k] != null && Number(lows[k]) > 0 ? Number(lows[k]) : ck;
+              acc += Math.max(hk - lk, Math.abs(hk - pc), Math.abs(lk - pc)) / pc;
+              cnt += 1;
+            }
+          }
+          return cnt > 0 ? acc / cnt : 0.025;
+        };
+        const fi0 = (!isCloseEntry && entryIdx > 0) ? (entryIdx - 1) : entryIdx;
+        const entryAtr = atrAt(fi0);
+        const entryReg = regInfo ? (regInfo.regimeCol[fi0] || "range") : "bull";
+        const refAt = (j) => {
+          const cj = closes[j] != null ? Number(closes[j]) : entryPx;
+          if (isCloseEntry) return cj;
+          const oj = opens[j] != null && Number(opens[j]) > 0 ? Number(opens[j]) : cj;
+          return oj;
+        };
+        const lastClose = closes[toIdx] != null ? Number(closes[toIdx]) : entryPx;
+        const sellStart = isAshareSym ? (entryIdx + 1) : (isCloseEntry ? (entryIdx + 1) : entryIdx);
+
+        // ① 分时段自适应
+        let r1 = null, ex1 = toIdx, open1 = true, peak1 = entryPx, pend1 = false;
+        for (let j = sellStart; j <= toIdx; j += 1) {
+          if (!isCloseEntry && j > entryIdx && closes[j - 1] != null && Number(closes[j - 1]) > peak1) {
+            peak1 = Number(closes[j - 1]);
+          }
+          const hl = j - entryIdx;
+          const checkPx = isCloseEntry ? Number(closes[j]) : (j > 0 && closes[j - 1] != null ? Number(closes[j - 1]) : refAt(j));
+          const checkMa20 = regInfo ? (isCloseEntry ? regInfo.ma20C[j] : regInfo.ma20C[Math.max(0, j - 1)]) : checkPx;
+          const effAtr = Math.max(entryAtr, atrAt(isCloseEntry ? j : Math.max(0, j - 1)), 0.008);
+          let initD, beT, trT, trD, stagD;
+          if (entryReg === "dividend") {
+            initD = Math.min(0.14, Math.max(0.065, 3.0 * entryAtr));
+            beT = Math.min(0.12, 2.5 * entryAtr); trT = Math.min(0.16, 3.5 * entryAtr);
+            trD = Math.min(0.17, Math.max(0.09, 3.4 * effAtr)); stagD = 0;
+          } else if (entryReg === "bear") {
+            initD = Math.min(0.11, Math.max(0.055, 2.4 * entryAtr));
+            beT = Math.min(0.07, Math.max(0.035, 1.5 * entryAtr)); trT = Math.min(0.115, Math.max(0.065, 2.2 * entryAtr));
+            trD = Math.min(0.12, Math.max(0.06, 2.2 * effAtr)); stagD = 10;
+          } else {
+            initD = Math.min(0.14, Math.max(0.06, 2.8 * entryAtr));
+            beT = Math.min(0.11, 2.2 * entryAtr); trT = Math.min(0.155, 3.2 * entryAtr);
+            trD = Math.min(0.17, Math.max(0.085, 3.2 * effAtr)); stagD = 15;
+          }
+          let stopPx = entryPx * (1 - initD);
+          const pg = peak1 / entryPx - 1;
+          if (pg >= beT) stopPx = Math.max(stopPx, entryPx * 1.008);
+          if (pg >= trT) stopPx = Math.max(stopPx, peak1 * (1 - trD));
+          const isSj = !(buyFlags && buyFlags[j]) && Boolean(sellFlags && sellFlags[j]);
+          const hitEx = pend1 || checkPx <= stopPx || (stagD > 0 && hl >= stagD && checkPx <= entryPx && checkPx < checkMa20) || isSj;
+          if (hitEx) {
+            if (isLimDnAt(j)) pend1 = true;
+            else {
+              r1 = (refAt(j) / entryPx - 1) * 100 - fee;
+              ex1 = j; open1 = false; break;
+            }
+          } else if (isCloseEntry && Number(closes[j]) > peak1) {
+            peak1 = Number(closes[j]);
+          }
+        }
+        if (r1 == null) r1 = (lastClose / entryPx - 1) * 100 - fee;
+
+        // ② 一买一卖(无损)
+        let r2 = null, ex2 = toIdx, open2 = true;
+        for (let j = entryIdx + 1; j <= toIdx; j += 1) {
+          const isSj = !(buyFlags && buyFlags[j]) && Boolean(sellFlags && sellFlags[j]);
+          if (isSj) {
+            r2 = (refAt(j) / entryPx - 1) * 100 - fee;
+            ex2 = j; open2 = false; break;
+          }
+        }
+        if (r2 == null) r2 = (lastClose / entryPx - 1) * 100 - fee;
+
+        // ③ 不限期见红即卖(死扛)
+        let r3 = null, ex3 = toIdx, open3 = true;
+        for (let j = entryIdx + 1; j <= toIdx; j += 1) {
+          const rj = (Number(closes[j]) / entryPx - 1) * 100 - fee;
+          if (rj > 0) {
+            r3 = rj; ex3 = j; open3 = false; break;
+          }
+        }
+        if (r3 == null) r3 = (lastClose / entryPx - 1) * 100 - fee;
+
+        // ④ 5天内见红即卖(强平)
+        const tpStart = isCloseEntry ? 1 : 0;
+        const tpEnd = isCloseEntry ? 5 : 4;
+        let r4 = null, ex4 = Math.min(toIdx, entryIdx + tpEnd), open4 = (entryIdx + tpEnd > toIdx);
+        for (let k = tpStart; k <= tpEnd && entryIdx + k <= toIdx; k += 1) {
+          if (isAshareSym && k === 0) continue;
+          const rj = (Number(closes[entryIdx + k]) / entryPx - 1) * 100 - fee;
+          if (rj > 0) {
+            r4 = rj; ex4 = entryIdx + k; open4 = false; break;
+          }
+        }
+        if (r4 == null) r4 = (Number(closes[ex4]) / entryPx - 1) * 100 - fee;
+
+        // ⑤ T+1 见绿/破线即跑
+        let r5 = null, ex5 = toIdx, open5 = true, pend5 = false;
+        for (let j = sellStart; j <= toIdx; j += 1) {
+          const checkPx = isCloseEntry ? Number(closes[j]) : (j > 0 && closes[j - 1] != null ? Number(closes[j - 1]) : refAt(j));
+          const hitCut = qcCut === 0 ? (checkPx < entryPx) : (checkPx <= entryPx * (1 + qcCut / 100));
+          const isSj = !(buyFlags && buyFlags[j]) && Boolean(sellFlags && sellFlags[j]);
+          if (pend5 || hitCut || isSj) {
+            if (isLimDnAt(j)) pend5 = true;
+            else {
+              r5 = (refAt(j) / entryPx - 1) * 100 - fee;
+              ex5 = j; open5 = false; break;
+            }
+          }
+        }
+        if (r5 == null) r5 = (lastClose / entryPx - 1) * 100 - fee;
+
+        // AI 合成信号下①②完全等价（卖点已含止损止盈），合并为①AI一买一卖，红利期原选②也归入①（红利期信号本身已关闭横盘强退）
+        const mergedSig = Boolean(buyFlags && buyFlags.aiMerged);
+        if (mergedSig && exAnte.chosenKey === "s2") exAnte.chosenKey = "s1";
+        const items = [
+          { key: "s1", short: mergedSig ? "①AI一买一卖" : "①自适应", ret: r1, exitIdx: ex1, holdDays: Math.max(1, ex1 - entryIdx), isOpen: open1 },
+          ...(mergedSig ? [] : [{ key: "s2", short: "②一买一卖", ret: r2, exitIdx: ex2, holdDays: Math.max(1, ex2 - entryIdx), isOpen: open2 }]),
+          { key: "s3", short: "③死扛见红", ret: r3, exitIdx: ex3, holdDays: Math.max(1, ex3 - entryIdx), isOpen: open3 },
+          { key: "s4", short: "④5天见红", ret: r4, exitIdx: ex4, holdDays: Math.max(1, ex4 - entryIdx + (isCloseEntry ? 0 : 1)), isOpen: open4 },
+          { key: "s5", short: qcTitleShort, ret: r5, exitIdx: ex5, holdDays: Math.max(1, ex5 - entryIdx), isOpen: open5 },
+        ];
+        const byKey = Object.fromEntries(items.map((x) => [x.key, x]));
+        const ranked = items.slice().sort((a, b) => b.ret - a.ret);
+        const bestIt = ranked[0];
+        const secIt = ranked[1];
+        const worstIt = ranked[ranked.length - 1];
+        const chosenIt = byKey[exAnte.chosenKey] || byKey.s1 || items[0];
+        const mean5 = items.reduce((a, b) => a + b.ret, 0) / items.length;
+
+        const isTop1 = chosenIt.key === bestIt.key || Math.abs(chosenIt.ret - bestIt.ret) <= 0.25;
+        const isTop2 = isTop1 || chosenIt.key === secIt.key || Math.abs(chosenIt.ret - secIt.ret) <= 0.35;
+        const avoidedWorst = chosenIt.key !== worstIt.key && (chosenIt.ret - worstIt.ret >= 0.5);
+        let matchLabel, matchTone;
+        if (isTop1) { matchLabel = "✓ 押中事后第1"; matchTone = "pos"; }
+        else if (isTop2) { matchLabel = "✓ 押中前2优"; matchTone = "pos"; }
+        else if (chosenIt.ret > 0) { matchLabel = "◐ 赚钱次优"; matchTone = "warn"; }
+        else if (chosenIt.ret - worstIt.ret >= 5.0) { matchLabel = "🛡 少亏避险"; matchTone = "warn"; }
+        else { matchLabel = "✗ 事后看偏差"; matchTone = "neg"; }
+
+        return {
+          entryIdx,
+          date: times[entryIdx],
+          stateLabel: exAnte.stateLabel,
+          chosenKey: chosenIt.key,
+          chosenShort: chosenIt.short,
+          chosenReason: exAnte.reason,
+          chosenRet: chosenIt.ret,
+          chosenExitIdx: chosenIt.exitIdx,
+          chosenHoldDays: chosenIt.holdDays,
+          bestKey: bestIt.key,
+          bestShort: bestIt.short,
+          bestRet: bestIt.ret,
+          worstKey: worstIt.key,
+          worstShort: worstIt.short,
+          worstRet: worstIt.ret,
+          mean5,
+          isTop1,
+          isTop2,
+          avoidedWorst,
+          beatMean: chosenIt.ret >= mean5 - 0.05,
+          matchLabel,
+          matchTone,
+          items,
+          byKey,
+        };
+      }
+
+      function computeExAnteVsExPostLedger(data, buyFlags, sellFlags, opts = {}) {
+        if (!data || !Array.isArray(data.time) || !data.time.length) return null;
+        const times = data.time;
+        const n = times.length;
+        const holdout = (data.summary && data.summary.holdout_from) || "2015-01-01";
+        const visBounds = opts.useVisibleRange === false
+          ? { fromDate: holdout, toDate: times[n - 1] }
+          : getVisibleDateBounds(data);
+        const fromDate = opts.fromDate || visBounds.fromDate;
+        const toDate = opts.toDate || visBounds.toDate;
+
+        let toIdx = n - 1;
+        for (let i = n - 1; i >= 0; i -= 1) {
+          if (times[i] <= toDate && data.close[i] != null && Number(data.close[i]) > 0) {
+            toIdx = i; break;
+          }
+        }
+        let nextFree = 0;
+        let eqExAnte = 1;
+        let eqOracle = 1;
+        let top1Cnt = 0, top2Cnt = 0, avoidWorstCnt = 0, beatMeanCnt = 0;
+        const waves = [];
+
+        for (let i = 0; i <= toIdx; i += 1) {
+          if (times[i] < fromDate || i < nextFree) continue;
+          if (!(buyFlags && buyFlags[i])) continue;
+          const res = evalSingleBuy5Strategies(data, i, toIdx, buyFlags, sellFlags, opts);
+          if (!res) continue;
+          eqExAnte *= Math.max(0.05, 1 + res.chosenRet / 100);
+          eqOracle *= Math.max(0.05, 1 + res.bestRet / 100);
+          if (res.isTop1) top1Cnt += 1;
+          if (res.isTop2) top2Cnt += 1;
+          if (res.avoidedWorst) avoidWorstCnt += 1;
+          if (res.beatMean) beatMeanCnt += 1;
+          waves.push(res);
+          nextFree = res.chosenExitIdx + 1;
+        }
+
+        return {
+          fromDate,
+          toDate,
+          count: waves.length,
+          exAnteEndWan: waves.length ? 10 * eqExAnte : null,
+          exAnteCumPct: waves.length ? (eqExAnte - 1) * 100 : null,
+          oracleEndWan: waves.length ? 10 * eqOracle : null,
+          oracleCumPct: waves.length ? (eqOracle - 1) * 100 : null,
+          top1Cnt,
+          top2Cnt,
+          avoidWorstCnt,
+          beatMeanCnt,
+          waves,
+        };
+      }
+
+      function summarizeExAnteSpanChoice(data, info, sp, isCloseEntry) {
+        // 统计该事前时段内只看 <= 当天已知数据的主导 AI 策略建议（绝不偷看未来，也不因首日刚破线斜率浅而误报多头策略）
+        const votes = { s1: 0, s2: 0, s3: 0, s4: 0, s5: 0 };
+        let sumSlp = 0, sumEr = 0, maxCz = -9, cnt = 0;
+        const czArr = data.champion && Array.isArray(data.champion.crash_risk_z) ? data.champion.crash_risk_z : null;
+        for (let i = sp.startIdx; i <= sp.endIdx; i += 1) {
+          const fi = (!isCloseEntry && i > 0) ? (i - 1) : i;
+          sumSlp += info.m60Slp[fi] || 0;
+          sumEr += info.er20C[fi] || 0.3;
+          if (czArr && czArr[fi] != null && Number.isFinite(Number(czArr[fi]))) {
+            maxCz = Math.max(maxCz, Number(czArr[fi]));
+          }
+          cnt += 1;
+          const p = pickExAnteStrategyAtBar(data, info, i, isCloseEntry, false);
+          if (votes[p.chosenKey] !== undefined) votes[p.chosenKey] += 1;
+        }
+        const avgSlp = cnt > 0 ? sumSlp / cnt : 0;
+        const avgEr = cnt > 0 ? sumEr / cnt : 0.3;
+
+        if (sp.regime === "dividend") {
+          return { key: "s2", stateShort: "慢牛态", reason: "红利低波股站稳均线 → 当时建议 ②一买一卖波段防洗盘" };
+        }
+        if (sp.regime === "bear") {
+          if (maxCz >= 0.85 || avgSlp < -0.018 || votes.s5 >= votes.s4) {
+            return { key: "s5", stateShort: "破60线防守", reason: "当时跌破60日线且均线下挫 → 建议 ⑤T+1破线快跑(仅低频试错)" };
+          }
+          return { key: "s4", stateShort: "破60线阴跌", reason: "当时处于60日线下弱势磨底 → 建议 ④5天见红落袋不恋战" };
+        }
+        if (sp.regime === "range") {
+          if (avgEr < 0.21) {
+            return { key: "s4", stateShort: "60线震荡", reason: "当时均线交织窄幅拉锯 → 建议 ④5天见红快收防过山车" };
+          }
+          return { key: "s1", stateShort: "震荡过渡", reason: "当时均线交织方向未明 → 建议 ①自适应封顶止盈+止损护航" };
+        }
+        // bull
+        if (avgEr >= 0.34 && avgSlp >= 0.022) {
+          return { key: "s2", stateShort: "强主升态", reason: "当时站上60日线且单边流畅上行 → 建议 ②一买一卖吃满趋势" };
+        }
+        return { key: "s1", stateShort: "站60线多头", reason: "当时站上60日线多头态势 → 建议 ①自适应宽吊灯锁盈吃趋势" };
+      }
+
+      function evaluateSpan5StrategiesExPost(data, startIdx, endIdx, buyFlags, sellFlags, opts = {}) {
+        const eq = { s1: 1, s2: 1, s3: 1, s4: 1, s5: 1 };
+        const cnt = { s1: 0, s2: 0, s3: 0, s4: 0, s5: 0 };
+        const nextFree = { s1: startIdx, s2: startIdx, s3: startIdx, s4: startIdx, s5: startIdx };
+        let rawSignals = 0;
+        for (let i = startIdx; i <= endIdx; i += 1) {
+          if (!(buyFlags && buyFlags[i])) continue;
+          const w = evalSingleBuy5Strategies(data, i, endIdx, buyFlags, sellFlags, opts);
+          if (!w) continue;
+          rawSignals += 1;
+          w.items.forEach((it) => {
+            if (i >= nextFree[it.key]) {
+              eq[it.key] *= Math.max(0.05, 1 + it.ret / 100);
+              cnt[it.key] += 1;
+              nextFree[it.key] = it.exitIdx + 1;
+            }
+          });
+        }
+        if (rawSignals === 0) return { hasSignals: false, ranked: [], byKey: {} };
+        const qcCut = Number.isFinite(Number(opts.qcCutPct != null ? opts.qcCutPct : quickCutPct))
+          ? Number(opts.qcCutPct != null ? opts.qcCutPct : quickCutPct)
+          : 0;
+        const s5Short = qcCut === 0 ? "⑤T+1见绿跑" : ("⑤T+1跌" + Math.abs(qcCut) + "%跑");
+        const mergedSpan = Boolean(buyFlags && buyFlags.aiMerged);
+        const list = (mergedSpan ? ["s1", "s3", "s4", "s5"] : ["s1", "s2", "s3", "s4", "s5"]).map((k) => ({
+          key: k,
+          short: k === "s5" ? s5Short : (mergedSpan && k === "s1" ? "①AI一买一卖" : FIVE_STRAT_META[k].short),
+          retPct: (eq[k] - 1) * 100,
+          trades: cnt[k],
+        }));
+        const ranked = list.slice().sort((a, b) => b.retPct - a.retPct);
+        return {
+          hasSignals: true,
+          rawSignals,
+          ranked,
+          best: ranked[0],
+          worst: ranked[ranked.length - 1],
+          byKey: Object.fromEntries(list.map((x) => [x.key, x])),
+        };
+      }
+
+      function renderRegimeBackground() {
+        if (!regimeBgEl) return;
+        const data = shown && shown.data ? shown.data : currentData;
+        if (!regimesEnabled || !data || !Array.isArray(data.time) || data.time.length < 22) {
+          regimeBgEl.hidden = true;
+          regimeBgEl.textContent = "";
+          return;
+        }
+        const info = computeDataRegimeInfo(data);
+        if (!info || !info.visualSpans.length) {
+          regimeBgEl.hidden = true;
+          regimeBgEl.textContent = "";
+          return;
+        }
+        const lr = chart.timeScale().getVisibleLogicalRange();
+        if (!lr) return;
+        let psWidth = 64;
+        try {
+          const ps = chart.priceScale("right");
+          if (ps && typeof ps.width === "function" && ps.width() > 30) psWidth = ps.width();
+        } catch (_) {}
+        regimeBgEl.style.right = Math.round(psWidth) + "px";
+        regimeBgEl.hidden = false;
+        regimeBgEl.textContent = "";
+
+        const times = data.time;
+        const layerW = regimeBgEl.clientWidth || Math.max(200, (chartStageEl ? chartStageEl.clientWidth : 700) - psWidth);
+        const visFromIdx = Math.max(0, Math.floor(lr.from) - 1);
+        const visToIdx = Math.min(times.length - 1, Math.ceil(lr.to) + 1);
+        const halfStep = Math.max(1, (chart.timeScale().options().barSpacing || 6) * 0.5);
+        const isCloseE = (entryMode || "close") === "close";
+        const activeFlagsBg = shown && Array.isArray(shown.flags) ? shown.flags : (data.flag || []);
+        const activeSellsBg = shown && Array.isArray(shown.sellFlags) ? shown.sellFlags : (data.sell_flag || []);
+        const fmtS = (v, d = 0) => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(d) + "%";
+        const HEAD_PAD_PX = 76;
+
+        // 顶部双行分布对照轨道：第 1 行 = 当时AI建议（事前已知），第 2 行 = 事后看最优（真拐点+5策略实测冠军）
+        const dualWrap = document.createElement("div");
+        dualWrap.className = "regime-dual-tracks";
+
+        const row1 = document.createElement("div");
+        row1.className = "regime-track-row is-exante";
+        const h1 = document.createElement("span");
+        h1.className = "regime-row-head";
+        h1.textContent = "当时AI建议";
+        h1.title = "第 1 行（事前视角）：站在每一天只看截至当日的过去60日均线、斜率与风险分（完全不知未来牛熊），当时 AI 判断的状态与建议采用的策略";
+        row1.appendChild(h1);
+
+        const row2 = document.createElement("div");
+        row2.className = "regime-track-row is-expost";
+        const h2 = document.createElement("span");
+        h2.className = "regime-row-head";
+        h2.textContent = "事后看最优";
+        h2.title = "第 2 行（事后复盘视角）：行情走完后回头看真实的波段顶底牛熊区间，以及在该段真实行情中 5 种策略里实际赚最多/亏最少的最优策略";
+        row2.appendChild(h2);
+
+        const vShadeWrap = document.createElement("div");
+        vShadeWrap.className = "regime-vshade-wrap";
+
+        // 渲染第 1 行（事前·当时AI建议）+ K线下方浅色背景区
+        info.visualSpans.forEach((sp, sIdx) => {
+          if (sp.endIdx < visFromIdx || sp.startIdx > visToIdx) return;
+          const cStart = chart.timeScale().timeToCoordinate(times[Math.max(sp.startIdx, visFromIdx)]);
+          const cEnd = chart.timeScale().timeToCoordinate(times[Math.min(sp.endIdx, visToIdx)]);
+          if (cStart === null || cEnd === null || !Number.isFinite(cStart) || !Number.isFinite(cEnd)) return;
+
+          const leftPx = sp.startIdx < visFromIdx ? 0 : Math.max(0, Math.round(cStart - halfStep));
+          const rightPx = sp.endIdx > visToIdx ? layerW : Math.min(layerW, Math.round(cEnd + halfStep));
+          const widthPx = rightPx - leftPx;
+          if (widthPx < 3) return;
+
+          const startedInView = sIdx > 0 && sp.startIdx >= visFromIdx && leftPx > 2;
+          const band = document.createElement("div");
+          band.className = "regime-band reg-" + sp.regime + (startedInView ? " has-turn-edge" : "");
+          band.style.left = leftPx + "px";
+          band.style.width = widthPx + "px";
+          vShadeWrap.appendChild(band);
+
+          const choice = summarizeExAnteSpanChoice(data, info, sp, isCloseE);
+          const mergedBg = Boolean(activeFlagsBg && activeFlagsBg.aiMerged);
+          if (mergedBg && (choice.key === "s2" || choice.key === "s1")) {
+            choice.key = "s1";
+            choice.reason = choice.reason.replace(/②一买一卖|①自适应/g, "①AI一买一卖");
+          }
+          const pickShort = (choice.key === "s5" && quickCutPct !== 0)
+            ? ("⑤T+1跌" + Math.abs(quickCutPct) + "%跑")
+            : (mergedBg && choice.key === "s1" ? "①AI一买一卖" : FIVE_STRAT_META[choice.key].short);
+          const spanEval = evaluateSpan5StrategiesExPost(data, sp.startIdx, sp.endIdx, activeFlagsBg, activeSellsBg, {
+            entryMode, mode: engineMode, qcCutPct: quickCutPct,
+          });
+          const pickPerf = spanEval.hasSignals && spanEval.byKey[choice.key]
+            ? (" (" + fmtS(spanEval.byKey[choice.key].retPct, 1) + ")")
+            : "";
+
+          const seg = document.createElement("div");
+          seg.className = "regime-seg reg-" + sp.regime;
+          seg.style.left = leftPx + "px";
+          seg.style.width = widthPx + "px";
+          const padLeft = leftPx < HEAD_PAD_PX ? Math.max(5, HEAD_PAD_PX - leftPx + 4) : 5;
+          seg.style.paddingLeft = padLeft + "px";
+          const availW = widthPx - padLeft - 4;
+          const dMd = times[sp.startIdx].slice(5); // MM-DD
+          if (availW >= 150) {
+            seg.textContent = (startedInView ? (dMd + " ") : "") + choice.stateShort + " → 建议" + pickShort + pickPerf;
+          } else if (availW >= 82) {
+            seg.textContent = "建议" + pickShort + pickPerf;
+          } else if (availW >= 36) {
+            seg.textContent = pickShort.slice(0, 3);
+          }
+          const all5Tip = spanEval.hasSignals
+            ? ("\n该段内5策略实绩：" + spanEval.ranked.map((r) => r.short + " " + fmtS(r.retPct, 1)).join(" | "))
+            : "\n该时段内无买点触发（空仓观望）";
+          seg.title =
+            "【第1行·当时AI建议】" + times[sp.startIdx] + " ~ " + times[sp.endIdx] + " (" + (sp.endIdx - sp.startIdx + 1) + "交易日)\n" +
+            "当时状态与理由：" + choice.reason +
+            (pickPerf ? ("\n按当时建议实得：" + pickPerf.trim()) : "") +
+            all5Tip;
+          row1.appendChild(seg);
+        });
+
+        // 渲染第 2 行（事后·真实牛熊拐点 & 5策略实测最优）
+        (info.exPostSpans || []).forEach((sp, sIdx) => {
+          if (sp.endIdx < visFromIdx || sp.startIdx > visToIdx) return;
+          const cStart = chart.timeScale().timeToCoordinate(times[Math.max(sp.startIdx, visFromIdx)]);
+          const cEnd = chart.timeScale().timeToCoordinate(times[Math.min(sp.endIdx, visToIdx)]);
+          if (cStart === null || cEnd === null || !Number.isFinite(cStart) || !Number.isFinite(cEnd)) return;
+
+          const leftPx = sp.startIdx < visFromIdx ? 0 : Math.max(0, Math.round(cStart - halfStep));
+          const rightPx = sp.endIdx > visToIdx ? layerW : Math.min(layerW, Math.round(cEnd + halfStep));
+          const widthPx = rightPx - leftPx;
+          if (widthPx < 3) return;
+
+          const startedInView = sIdx > 0 && sp.startIdx >= visFromIdx && leftPx > 2;
+          const spanEval = evaluateSpan5StrategiesExPost(data, sp.startIdx, sp.endIdx, activeFlagsBg, activeSellsBg, {
+            entryMode, mode: engineMode, qcCutPct: quickCutPct,
+          });
+          const phaseLbl = sp.regime === "bull" ? ("真主升" + fmtS(sp.movePct, 0))
+            : sp.regime === "dividend" ? ("真慢牛" + fmtS(sp.movePct, 0))
+              : sp.regime === "bear" ? ("真下跌" + fmtS(sp.movePct, 0))
+                : ("真震荡" + fmtS(sp.movePct, 0));
+          const bestTxtFull = spanEval.hasSignals
+            ? ("最优:" + spanEval.best.short + "(" + fmtS(spanEval.best.retPct, 1) + ")")
+            : "无买点(空仓最优)";
+          const bestTxtMid = spanEval.hasSignals
+            ? ("最优" + spanEval.best.short + " " + fmtS(spanEval.best.retPct, 0))
+            : "空仓避险";
+          const bestTxtTiny = spanEval.hasSignals
+            ? ("优" + spanEval.best.short.slice(0, 1))
+            : "空仓";
+
+          const seg2 = document.createElement("div");
+          seg2.className = "regime-seg reg-" + sp.regime;
+          seg2.style.left = leftPx + "px";
+          seg2.style.width = widthPx + "px";
+          const padLeft = leftPx < HEAD_PAD_PX ? Math.max(5, HEAD_PAD_PX - leftPx + 4) : 5;
+          seg2.style.paddingLeft = padLeft + "px";
+          const availW = widthPx - padLeft - 4;
+          const dMd = times[sp.startIdx].slice(5);
+          if (availW >= 165) {
+            seg2.textContent = (startedInView ? (dMd + " ") : "") + phaseLbl + " → " + bestTxtFull;
+          } else if (availW >= 86) {
+            seg2.textContent = bestTxtMid;
+          } else if (availW >= 32) {
+            seg2.textContent = bestTxtTiny;
+          }
+          const rank5Tip = spanEval.hasSignals
+            ? ("\n事后5策略排名：" + spanEval.ranked.map((r, ri) => "#" + (ri + 1) + " " + r.short + " " + fmtS(r.retPct, 1) + "(" + r.trades + "轮)").join(" | "))
+            : "\n该波段内模型未触发买点，空仓成功规避波动";
+          seg2.title =
+            "【第2行·事后看实际最优】" + times[sp.startIdx] + " ~ " + times[sp.endIdx] + " (" + (sp.endIdx - sp.startIdx + 1) + "交易日)\n" +
+            "事后真实区间涨跌：" + phaseLbl +
+            rank5Tip;
+          row2.appendChild(seg2);
+        });
+
+        dualWrap.appendChild(row1);
+        dualWrap.appendChild(row2);
+        regimeBgEl.appendChild(dualWrap);
+        regimeBgEl.appendChild(vShadeWrap);
+      }
 
       if (evPopEl) {
         evPopEl.addEventListener("mouseenter", () => {
@@ -2919,6 +4192,7 @@
 
       function renderEventMarkers() {
         evRafId = null;
+        renderRegimeBackground();
         if (!evTrackEl) return;
         if (!eventsEnabled) {
           evTrackEl.hidden = true;
@@ -3349,6 +4623,100 @@
         let rDays = 0, bb13 = 0, bb15 = 0, sb13 = 0, sb15 = 0;
         let mb13 = 0, mb15 = 0, mbN = 0, ms13 = 0, ms15 = 0, msN = 0;
 
+        // 自适应移动止盈止损（2.8×ATR 防深套止损 + 3.2×ATR 吊灯移动止盈 + 15d 破 MA20 滞涨退出 + A股 T+1 与涨跌停顺延）
+        const highs = data.high || [];
+        const lows = data.low || [];
+        const symCode = String(data.symbol || data.instrument || "");
+        const isAshareSym = (symCode.endsWith(".SS") || symCode.endsWith(".SZ")) && !symCode.startsWith("000001");
+        const codeHead = symCode.split(".")[0];
+        const limBase = isAshareSym
+          ? ((codeHead.startsWith("300") || codeHead.startsWith("301") || codeHead.startsWith("688") || codeHead.startsWith("689")) ? 0.195 : 0.095)
+          : null;
+        const limExec = limBase != null ? (limBase > 0.15 ? 0.197 : 0.097) : null;
+        const trRaw = new Array(n).fill(0);
+        for (let k = 1; k < n; k += 1) {
+          const pcK = closes[k - 1] != null ? Number(closes[k - 1]) : 0;
+          const cK = closes[k] != null ? Number(closes[k]) : 0;
+          if (pcK > 0 && cK > 0) {
+            const hK = highs[k] != null && Number(highs[k]) > 0 ? Number(highs[k]) : cK;
+            const lK = lows[k] != null && Number(lows[k]) > 0 ? Number(lows[k]) : cK;
+            trRaw[k] = Math.max(hK - lK, Math.abs(hK - pcK), Math.abs(lK - pcK)) / pcK;
+          }
+        }
+        const atr20C = new Array(n).fill(0.025);
+        const regInfo = computeDataRegimeInfo(data);
+        const ma20C = regInfo ? regInfo.ma20C : new Array(n).fill(0);
+        const regimeCol = regInfo ? regInfo.regimeCol : new Array(n).fill("bull");
+        const isDivStock = regInfo ? regInfo.isDivStock : false;
+        const champObj = data.champion || {};
+        const useSniperInBear = Boolean(
+          opts.mode !== "rules" &&
+          engineMode !== "rules" &&
+          Array.isArray(isCloseEntry ? (champObj.tail_sniper_buy_flag || champObj.sniper_buy_flag) : champObj.sniper_buy_flag)
+        );
+        const sniperBuyArr = useSniperInBear
+          ? (isCloseEntry ? (champObj.tail_sniper_buy_flag || champObj.sniper_buy_flag) : champObj.sniper_buy_flag)
+          : buyFlags;
+        for (let k = 0; k < n; k += 1) {
+          if (k >= 1) {
+            const loA = k < 20 ? 1 : k - 19;
+            let accA = 0;
+            const cntA = k - loA + 1;
+            for (let j = loA; j <= k; j += 1) accA += trRaw[j];
+            atr20C[k] = cntA > 0 ? accA / cntA : 0.025;
+          }
+          if (!regInfo) {
+            const loM = k < 19 ? 0 : k - 19;
+            let accM = 0, cntM = 0;
+            for (let j = loM; j <= k; j += 1) {
+              const cj = closes[j] != null ? Number(closes[j]) : 0;
+              if (cj > 0) { accM += cj; cntM += 1; }
+            }
+            ma20C[k] = cntM > 0 ? accM / cntM : (closes[k] != null ? Number(closes[k]) : 0);
+          }
+        }
+        const checkLimUp = (idx) => {
+          if (limExec == null || idx <= 0) return false;
+          const pc = closes[idx - 1] != null ? Number(closes[idx - 1]) : 0;
+          if (pc <= 0) return false;
+          if (!isCloseEntry) {
+            const oV = opens[idx] != null && Number(opens[idx]) > 0 ? Number(opens[idx]) : pc;
+            return oV >= pc * (1 + limExec);
+          }
+          const cV = closes[idx] != null ? Number(closes[idx]) : 0;
+          const hV = highs[idx] != null && Number(highs[idx]) > 0 ? Number(highs[idx]) : cV;
+          const lV = lows[idx] != null && Number(lows[idx]) > 0 ? Number(lows[idx]) : cV;
+          return cV >= pc * (1 + limExec) || (Math.abs(hV - lV) <= 1e-6 * Math.max(cV, 1) && cV > pc * (1 + limBase * 0.95));
+        };
+        const checkLimDn = (idx) => {
+          if (limExec == null || idx <= 0) return false;
+          const pc = closes[idx - 1] != null ? Number(closes[idx - 1]) : 0;
+          if (pc <= 0) return false;
+          if (!isCloseEntry) {
+            const oV = opens[idx] != null && Number(opens[idx]) > 0 ? Number(opens[idx]) : pc;
+            return oV <= pc * (1 - limExec);
+          }
+          const cV = closes[idx] != null ? Number(closes[idx]) : 0;
+          const hV = highs[idx] != null && Number(highs[idx]) > 0 ? Number(highs[idx]) : cV;
+          const lV = lows[idx] != null && Number(lows[idx]) > 0 ? Number(lows[idx]) : cV;
+          return cV <= pc * (1 - limExec) || (Math.abs(hV - lV) <= 1e-6 * Math.max(cV, 1) && cV < pc * (1 - limBase * 0.95));
+        };
+
+        let adEq = 1, adHold = false, adEntry = null, adEntryIdx = -1, adEntryAtr = 0.025, adEntryReg = "bull", adPeakPx = 0, adPendingReason = null;
+        let adTrades = 0, adWins = 0, adDaysHeld = 0, adTotalDays = 0, adCurHoldDays = 0, adHasOpen = false;
+        const adRets = [], adHoldLens = [];
+        const adExitCounts = { stop: 0, trail: 0, stag: 0, sell: 0 };
+        const adRegCounts = { bull: 0, dividend: 0, range: 0, bear: 0 };
+        let adRcEq = 1, adRcPeak = 1, adRcMaxDd = 0, adRcCurW = 0, adRcPrevPx = null;
+
+        // 卖法五（T+1 见绿/跌破即跑 + 盈利等卖点）：A 股严格 T+1（次日起才能卖）+ 跌停顺延；只要跌破阈值立马全清，不跌则一直拿到卖点
+        const qcCutPct = Number.isFinite(Number(quickCutPct)) ? Number(quickCutPct) : 0;
+        let qcEq = 1, qcHold = false, qcEntry = null, qcEntryIdx = -1, qcPendingReason = null;
+        let qcTrades = 0, qcWins = 0, qcDaysHeld = 0, qcTotalDays = 0, qcCurHoldDays = 0;
+        let qcHasOpen = false, qcOpenRet = null, qcOpenDays = 0;
+        let qcStopCount = 0, qcSellCount = 0;
+        const qcRets = [], qcHoldLens = [];
+
         // 纯现货：出买点满仓进 → 一直拿到出卖点全仓清（不做空）
         let b2sEq = 1;
         let b2sHold = false;
@@ -3358,6 +4726,10 @@
         let b2sHasOpen = false;
         const b2sRets = [];
         const b2sHoldLens = [];
+        // 若传入的是已合成风控的 AI 最终信号：统计每轮买入时段与卖出原因（止损/移动止盈/滞涨/模型卖点）
+        const isAiMerged = Boolean(buyFlags && buyFlags.aiMerged);
+        const b2sRegCounts = { bull: 0, dividend: 0, range: 0, bear: 0 };
+        const b2sExitCounts = { stop: 0, trail: 0, stag: 0, sell: 0 };
 
         // AI 风控动态控仓（波动率目标 35% + GlobalCrashRiskNet 风险减仓至 25%）
         const crashZArr = (data.champion && Array.isArray(data.champion.crash_risk_z)) ? data.champion.crash_risk_z : null;
@@ -3385,9 +4757,14 @@
         const urWinRets = [];
         const urHoldLens = [];
 
-        // 卖法三（5天内见红即卖）：买点进 → 未来 1~5 个交易日里，首次收盘真赚钱(>买入价×1.002覆盖费)当天尾盘全卖；若 5 天都不赚钱，第 5 天收盘强平割肉（不重仓叠加）
+        // 卖法三（5天内见红即卖）：买点进 → 未来 1~5 个交易日里，首次收盘真赚钱(>买入价×1.002覆盖费)当天尾盘全卖；若 5 天都不赚钱，第 5 天收盘强平割肉（不重仓叠加）；末尾不足 5 天的待结单按最新收盘折算浮盈亏并标注倒计时
         let tpNextFreeIdx = -1;
         let tpEq = 1;
+        let tpClosedTrades = 0;
+        let tpHasOpen = false;
+        let tpOpenRet = null;
+        let tpOpenDays = 0;
+        let tpRemainDays = 0;
         const tpRets = [];
         const tpWinRets = [];
         const tpLossRets = [];
@@ -3421,7 +4798,11 @@
               b2sHold = true;
               b2sEntry = refPx;
               b2sCurHoldDays = 0;
+              const regB = isAiMerged && buyFlags.regs ? buyFlags.regs[i] : null;
+              if (regB && b2sRegCounts[regB] !== undefined) b2sRegCounts[regB] += 1;
             } else if (b2sHold && isS) {
+              const kindS = isAiMerged && sellFlags && sellFlags.kinds ? sellFlags.kinds[i] : null;
+              if (kindS && b2sExitCounts[kindS] !== undefined) b2sExitCounts[kindS] += 1;
               const r = (refPx / b2sEntry - 1) * 100 - fee;
               b2sEq *= Math.max(0.05, 1 + r / 100);
               b2sRets.push(r);
@@ -3455,6 +4836,174 @@
             rcPrevPx = refPx;
             rcLatestW = rcCurW;
             rcLatestZ = czI;
+
+            // 分时段自适应止盈止损 v2（多头宽吊灯 / 红利去15d横盘洗盘 / 空头切低频狙击+快锁反弹）
+            adTotalDays += 1;
+            if (adRcPrevPx != null && adRcPrevPx > 0 && adRcCurW > 0) {
+              adRcEq *= Math.max(0.05, 1 + adRcCurW * (refPx / adRcPrevPx - 1));
+            }
+            const fiAd = (!isCloseEntry && i > 0) ? (i - 1) : i;
+            const curRegAd = (!isCloseEntry && i === 0) ? (isDivStock ? "dividend" : "bull") : (regimeCol[fiAd] || "range");
+            const isAdBuy = curRegAd === "bear" ? Boolean(sniperBuyArr && sniperBuyArr[i]) : isB;
+            const canAdSell = isAshareSym ? (i > adEntryIdx) : (i > adEntryIdx || (i === adEntryIdx && !isCloseEntry));
+            if (adHold) {
+              adDaysHeld += 1;
+              adCurHoldDays += 1;
+            }
+            if (adHold && canAdSell) {
+              if (!isCloseEntry && i > adEntryIdx && closes[i - 1] != null && Number(closes[i - 1]) > adPeakPx) {
+                adPeakPx = Number(closes[i - 1]);
+              }
+              const holdLenAd = i - adEntryIdx;
+              const prevCloseValid = (i > 0 && closes[i - 1] != null && Number(closes[i - 1]) > 0) ? Number(closes[i - 1]) : refPx;
+              const checkPx = isCloseEntry ? (cPx != null ? cPx : refPx) : prevCloseValid;
+              const checkMa20 = isCloseEntry ? ma20C[i] : (i > 0 ? ma20C[i - 1] : refPx);
+              const curAtr = isCloseEntry ? atr20C[i] : (i > 0 ? atr20C[i - 1] : 0.025);
+              const effAtr = Math.max(adEntryAtr, curAtr, 0.008);
+              let initD, beTrig, trTrig, trD, stagDaysAd;
+              if (adEntryReg === "dividend") {
+                initD = Math.min(0.14, Math.max(0.065, 3.0 * adEntryAtr));
+                beTrig = Math.min(0.12, 2.5 * adEntryAtr);
+                trTrig = Math.min(0.16, 3.5 * adEntryAtr);
+                trD = Math.min(0.17, Math.max(0.09, 3.4 * effAtr));
+                stagDaysAd = 0;
+              } else if (adEntryReg === "bear") {
+                initD = Math.min(0.11, Math.max(0.055, 2.4 * adEntryAtr));
+                beTrig = Math.min(0.07, Math.max(0.035, 1.5 * adEntryAtr));
+                trTrig = Math.min(0.115, Math.max(0.065, 2.2 * adEntryAtr));
+                trD = Math.min(0.12, Math.max(0.06, 2.2 * effAtr));
+                stagDaysAd = 10;
+              } else {
+                initD = Math.min(0.14, Math.max(0.06, 2.8 * adEntryAtr));
+                beTrig = Math.min(0.11, 2.2 * adEntryAtr);
+                trTrig = Math.min(0.155, 3.2 * adEntryAtr);
+                trD = Math.min(0.17, Math.max(0.085, 3.2 * effAtr));
+                stagDaysAd = 15;
+              }
+              let stopPx = adEntry * (1 - initD);
+              let stopKind = "stop";
+              const peakGain = adEntry > 0 ? (adPeakPx / adEntry - 1) : 0;
+              if (peakGain >= beTrig) {
+                const bePx = adEntry * 1.008;
+                if (bePx > stopPx) { stopPx = bePx; stopKind = "trail"; }
+              }
+              if (peakGain >= trTrig) {
+                const trPx = adPeakPx * (1 - trD);
+                if (trPx > stopPx) { stopPx = trPx; stopKind = "trail"; }
+              }
+              let exitAdNow = false;
+              let exitKind = "";
+              if (adPendingReason != null) {
+                if (!checkLimDn(i)) { exitAdNow = true; exitKind = adPendingReason; }
+              } else if (checkPx <= stopPx) {
+                if (checkLimDn(i)) adPendingReason = stopKind;
+                else { exitAdNow = true; exitKind = stopKind; }
+              } else if (stagDaysAd > 0 && holdLenAd >= stagDaysAd && checkPx <= adEntry && checkPx < checkMa20) {
+                if (checkLimDn(i)) adPendingReason = "stag";
+                else { exitAdNow = true; exitKind = "stag"; }
+              } else if (isS) {
+                if (checkLimDn(i)) adPendingReason = "sell";
+                else { exitAdNow = true; exitKind = "sell"; }
+              }
+              if (exitAdNow) {
+                const rAd = (refPx / adEntry - 1) * 100 - fee;
+                adEq *= Math.max(0.05, 1 + rAd / 100);
+                adRets.push(rAd);
+                adHoldLens.push(Math.max(1, adCurHoldDays));
+                adTrades += 1;
+                if (rAd > 0) adWins += 1;
+                if (adExitCounts[exitKind] !== undefined) adExitCounts[exitKind] += 1;
+                adHold = false;
+                adEntry = null;
+                adPendingReason = null;
+                adPeakPx = 0;
+                adCurHoldDays = 0;
+              } else if (isCloseEntry && cPx != null && cPx > adPeakPx) {
+                adPeakPx = cPx;
+              }
+            } else if (!adHold && isAdBuy) {
+              if (!checkLimUp(i)) {
+                adHold = true;
+                adEntryIdx = i;
+                adEntry = refPx;
+                adEntryAtr = isCloseEntry ? atr20C[i] : (i > 0 ? atr20C[i - 1] : 0.025);
+                adEntryReg = curRegAd;
+                if (adRegCounts[curRegAd] !== undefined) adRegCounts[curRegAd] += 1;
+                adPeakPx = refPx;
+                adPendingReason = null;
+                adCurHoldDays = 0;
+              }
+            }
+            let adTgtW = 0;
+            if (adHold) {
+              const stopDW = adEntryReg === "dividend"
+                ? Math.min(0.14, Math.max(0.065, 3.0 * adEntryAtr))
+                : adEntryReg === "bear"
+                  ? Math.min(0.11, Math.max(0.055, 2.4 * adEntryAtr))
+                  : Math.min(0.14, Math.max(0.06, 2.8 * adEntryAtr));
+              const vtAd = Math.min(1, Math.max(0.35, 0.35 / Math.max(v20I, 0.08)));
+              const rbAd = Math.min(1, 0.08 / stopDW);
+              adTgtW = Math.min(vtAd, rbAd);
+              if (adEntryReg === "bear") adTgtW = Math.min(adTgtW, 0.55);
+              if (czI != null && czI >= 0.8) adTgtW = Math.min(adTgtW, 0.25);
+            }
+            const dwAd = Math.abs(adTgtW - adRcCurW);
+            if (dwAd > 0.02) {
+              adRcEq *= (1 - dwAd * (fee / 100) * 0.5);
+              adRcCurW = adTgtW;
+            }
+            if (adRcEq > adRcPeak) adRcPeak = adRcEq;
+            const ddAdNow = adRcPeak > 0 ? (adRcEq / adRcPeak - 1) : 0;
+            if (ddAdNow < adRcMaxDd) adRcMaxDd = ddAdNow;
+            adRcPrevPx = refPx;
+
+            // 卖法五：T+1 见绿/跌破即跑（严格 A 股 T+1 次日起才能卖 + 跌停顺延；未跌破则拿到卖点）
+            qcTotalDays += 1;
+            const canQcSell = isAshareSym ? (i > qcEntryIdx) : (i > qcEntryIdx || (i === qcEntryIdx && !isCloseEntry));
+            if (qcHold) {
+              qcDaysHeld += 1;
+              qcCurHoldDays += 1;
+            }
+            if (qcHold && canQcSell) {
+              const prevCloseQc = (i > 0 && closes[i - 1] != null && Number(closes[i - 1]) > 0) ? Number(closes[i - 1]) : refPx;
+              const checkPxQc = isCloseEntry ? (cPx != null ? cPx : refPx) : prevCloseQc;
+              const hitCutQc = qcCutPct === 0
+                ? (checkPxQc < qcEntry)
+                : (checkPxQc <= qcEntry * (1 + qcCutPct / 100));
+              let exitQcNow = false;
+              let exitQcKind = "";
+              if (qcPendingReason != null) {
+                if (!checkLimDn(i)) { exitQcNow = true; exitQcKind = qcPendingReason; }
+              } else if (hitCutQc) {
+                if (checkLimDn(i)) qcPendingReason = "stop";
+                else { exitQcNow = true; exitQcKind = "stop"; }
+              } else if (isS) {
+                if (checkLimDn(i)) qcPendingReason = "sell";
+                else { exitQcNow = true; exitQcKind = "sell"; }
+              }
+              if (exitQcNow) {
+                const rQc = (refPx / qcEntry - 1) * 100 - fee;
+                qcEq *= Math.max(0.05, 1 + rQc / 100);
+                qcRets.push(rQc);
+                qcHoldLens.push(Math.max(1, qcCurHoldDays));
+                qcTrades += 1;
+                if (rQc > 0) qcWins += 1;
+                if (exitQcKind === "stop") qcStopCount += 1;
+                else qcSellCount += 1;
+                qcHold = false;
+                qcEntry = null;
+                qcPendingReason = null;
+                qcCurHoldDays = 0;
+              }
+            } else if (!qcHold && isB) {
+              if (!checkLimUp(i)) {
+                qcHold = true;
+                qcEntryIdx = i;
+                qcEntry = refPx;
+                qcPendingReason = null;
+                qcCurHoldDays = 0;
+              }
+            }
 
             // 卖法二：不限期见红即卖（买点进 → 次日起首次收盘扣费真翻红就尾盘全卖，不割肉）
             urTotalDays += 1;
@@ -3513,6 +5062,51 @@
             sh15 = sh15Arr ? sh15Arr[i] : null;
           }
 
+          if (entry != null && entry > 0 && exitPx == null && isB && i >= tpNextFreeIdx) {
+            // 区间末尾未满 5 个交易日的买点：先检查是否已提前翻红落袋，否则记为“待结”并按最新价折算浮盈亏
+            let lastValidIdx = -1;
+            for (let j = n - 1; j >= i; j -= 1) {
+              if (times[j] <= toDate && closes[j] != null && Number(closes[j]) > 0) {
+                lastValidIdx = j;
+                break;
+              }
+            }
+            if (lastValidIdx >= i) {
+              const tpStartOff = isCloseEntry ? 1 : 0;
+              const tpEndOff = isCloseEntry ? 5 : 4;
+              let settledEarly = false;
+              for (let k = tpStartOff; k <= tpEndOff && i + k <= lastValidIdx; k += 1) {
+                const ck = closes[i + k] != null ? Number(closes[i + k]) : NaN;
+                if (!Number.isFinite(ck) || ck <= 0) break;
+                const netK = (ck / entry - 1) * 100 - fee;
+                if (netK > 0) {
+                  const holdDays = isCloseEntry ? k : (k + 1);
+                  tpEq *= Math.max(0.05, 1 + netK / 100);
+                  tpRets.push(netK);
+                  tpWinRets.push(netK);
+                  tpHoldLens.push(holdDays);
+                  tpClosedTrades += 1;
+                  tpNextFreeIdx = i + (isCloseEntry ? holdDays : Math.max(1, holdDays - 1)) + 1;
+                  settledEarly = true;
+                  break;
+                }
+              }
+              if (!settledEarly) {
+                const held = isCloseEntry ? Math.max(0, lastValidIdx - i) : Math.max(1, lastValidIdx - i + 1);
+                const curPx = Number(closes[lastValidIdx]);
+                const openR = (curPx / entry - 1) * 100 - fee;
+                tpHasOpen = true;
+                tpOpenRet = openR;
+                tpOpenDays = held;
+                tpRemainDays = Math.max(0, 5 - held);
+                tpEq *= Math.max(0.05, 1 + openR / 100);
+                tpRets.push(openR);
+                tpHoldLens.push(Math.max(1, held));
+                tpNextFreeIdx = n;
+              }
+            }
+          }
+
           if (entry == null || exitPx == null) continue;
 
           // 卖法三：计算单笔「5天内首次真翻红尾盘卖，不红第5天收盘强平」真实落袋净收益
@@ -3546,6 +5140,7 @@
                 tpEq *= Math.max(0.05, 1 + tpTradeNet / 100);
                 tpRets.push(tpTradeNet);
                 tpHoldLens.push(tpTradeHold);
+                tpClosedTrades += 1;
                 if (tpTradeWon) tpWinRets.push(tpTradeNet);
                 else tpLossRets.push(tpTradeNet);
                 tpNextFreeIdx = i + (isCloseEntry ? tpTradeHold : Math.max(1, tpTradeHold - 1)) + 1;
@@ -3601,6 +5196,28 @@
           if (r > 0) b2sWins += 1;
         }
 
+        if (adHold && adEntry != null && lastClose != null) {
+          adHasOpen = true;
+          const r = (lastClose / adEntry - 1) * 100 - fee;
+          adEq *= Math.max(0.05, 1 + r / 100);
+          adRets.push(r);
+          adHoldLens.push(Math.max(1, adCurHoldDays));
+          adTrades += 1;
+          if (r > 0) adWins += 1;
+        }
+
+        if (qcHold && qcEntry != null && lastClose != null) {
+          qcHasOpen = true;
+          const r = (lastClose / qcEntry - 1) * 100 - fee;
+          qcOpenRet = r;
+          qcOpenDays = Math.max(1, qcCurHoldDays);
+          qcEq *= Math.max(0.05, 1 + r / 100);
+          qcRets.push(r);
+          qcHoldLens.push(qcOpenDays);
+          qcTrades += 1;
+          if (r > 0) qcWins += 1;
+        }
+
         if (urHold && urEntry != null && lastClose != null) {
           urHasOpen = true;
           const r = (lastClose / urEntry - 1) * 100 - fee;
@@ -3612,6 +5229,14 @@
         }
 
         const meanArr = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
+        const calcEs5 = (arr) => {
+          if (!arr || !arr.length) return { es5: null, count: 0 };
+          const sorted = arr.slice().sort((a, b) => a - b);
+          const k = Math.max(1, Math.ceil(0.05 * sorted.length));
+          let s = 0;
+          for (let idx = 0; idx < k; idx += 1) s += sorted[idx];
+          return { es5: s / k, count: k };
+        };
         const randBuyGrossMean = meanArr(randBuyGross);
         const randBuyNet = randBuyGrossMean != null ? randBuyGrossMean - fee : null;
         const randSellNet = randBuyGrossMean != null ? -randBuyGrossMean - fee : null;
@@ -3649,7 +5274,12 @@
         } else {
           b2sVerdict = { tone: "neg", shortLabel: "✗ 亏钱且输死拿" };
         }
+        const b2sEs = calcEs5(b2sRets);
         const buyToSell = {
+          aiMerged: isAiMerged,
+          regimeCounts: b2sRegCounts,
+          exitCounts: b2sExitCounts,
+          live: isAiMerged ? (buyFlags.live || null) : null,
           trades: b2sTrades,
           wins: b2sWins,
           winRate: b2sTrades > 0 ? b2sWins / b2sTrades : null,
@@ -3657,6 +5287,8 @@
           perTradeYuan: b2sNetEv != null ? 1000 * b2sNetEv : null,
           profitFactor: b2sPf,
           avgHoldDays: b2sAvgHold,
+          es5Pct: b2sEs.es5,
+          es5Count: b2sEs.count,
           hasOpen: b2sHasOpen,
           endWan: b2sEndWan,
           profitWan: b2sProfitWan,
@@ -3668,6 +5300,62 @@
           riskCtrlMaxDdPct: b2sTrades > 0 ? rcMaxDd * 100 : null,
           riskCtrlLatestW: rcLatestW,
           riskCtrlLatestZ: rcLatestZ,
+        };
+
+        const adEndWan = adTrades > 0 ? 10 * adEq : null;
+        const adProfitWan = adEndWan != null ? adEndWan - 10 : null;
+        const adStratCum = adTrades > 0 ? (adEq - 1) * 100 : null;
+        const adCagrPct = (adTrades > 0 && adEq > 0) ? (Math.pow(adEq, 1 / years) - 1) * 100 : null;
+        const adNetEv = meanArr(adRets);
+        const adWinSum = adRets.filter((r) => r > 0).reduce((a, b) => a + b, 0);
+        const adLossSum = adRets.filter((r) => r <= 0).reduce((a, b) => a + Math.abs(b), 0);
+        const adPf = adLossSum > 1e-9 ? adWinSum / adLossSum : (adWinSum > 0 ? 9.99 : null);
+        const adAvgHold = adHoldLens.length ? Math.round(meanArr(adHoldLens)) : null;
+        const adEs = calcEs5(adRets);
+        let adVerdict;
+        if (adTrades === 0) {
+          adVerdict = { tone: "muted", shortLabel: "区间无买卖" };
+        } else if (adTrades < 3) {
+          adVerdict = { tone: "muted", shortLabel: "样本少 (" + adTrades + "轮)" };
+        } else if (adProfitWan > 0 && (bhEndWan == null || adEndWan >= bhEndWan)) {
+          adVerdict = { tone: "pos", shortLabel: "✓ 跑赢死拿" };
+        } else if (adProfitWan > 0) {
+          adVerdict = { tone: "warn", shortLabel: "◐ 赚钱但输死拿" };
+        } else if (bhEndWan != null && adEndWan > bhEndWan) {
+          adVerdict = { tone: "warn", shortLabel: "◐ 少亏跑赢死拿" };
+        } else {
+          adVerdict = { tone: "neg", shortLabel: "✗ 亏钱且输死拿" };
+        }
+        const lastValidBar = Math.max(0, n - 1);
+        const liveRegCode = regimeCol[lastValidBar] || "range";
+        const liveEr20 = regInfo && regInfo.er20C ? regInfo.er20C[lastValidBar] : 0.3;
+        const liveCrashZ = (crashZArr && crashZArr[lastValidBar] != null && Number.isFinite(Number(crashZArr[lastValidBar])))
+          ? Number(crashZArr[lastValidBar])
+          : null;
+        const adaptiveExit = {
+          trades: adTrades,
+          wins: adWins,
+          winRate: adTrades > 0 ? adWins / adTrades : null,
+          netEv: adNetEv,
+          perTradeYuan: adNetEv != null ? 1000 * adNetEv : null,
+          profitFactor: adPf,
+          avgHoldDays: adAvgHold,
+          es5Pct: adEs.es5,
+          es5Count: adEs.count,
+          exitCounts: adExitCounts,
+          regimeCounts: adRegCounts,
+          liveRegimeCode: liveRegCode,
+          liveEr20,
+          liveCrashZ,
+          hasOpen: adHasOpen,
+          endWan: adEndWan,
+          profitWan: adProfitWan,
+          stratCum: adStratCum,
+          cagrPct: adCagrPct,
+          timeInMarketPct: adTotalDays > 0 ? (adDaysHeld / adTotalDays) * 100 : 0,
+          verdict: adVerdict,
+          riskCtrlEndWan: adTrades > 0 ? 10 * adRcEq : null,
+          riskCtrlMaxDdPct: adTrades > 0 ? adRcMaxDd * 100 : null,
         };
 
         const mkRangeBucket = (h13c, h15c, cnt, b13, b15) => {
@@ -3702,6 +5390,7 @@
             return {
               nIndep: 0, netEv: null, grossEv: null, randNetEv: randNetRef, alphaEv: null,
               c5WinRate: null, netWinRate: null, avgWin: null, avgLoss: null, profitFactor: null,
+              es5Pct: null, es5Count: 0,
               hit15Net: null, miss15Net: null, tVs0: null, tVsRand: null,
               stratCum: null, bhCum, endWan: null, profitWan: null, bhEndWan, cagrPct: null, bhCagrPct,
               perTradeYuan: null, years, timeInMarketPct: 0, stockAfterSellMean: null,
@@ -3757,6 +5446,7 @@
             verdict = { tone: "neg", label: "✗ 扣费后负期望 · 仅观察", shortLabel: "✗ 不建议跟" };
           }
 
+          const trEs = calcEs5(trades.map((tr) => tr.net));
           return {
             nIndep: m,
             netEv,
@@ -3768,6 +5458,8 @@
             avgWin,
             avgLoss,
             profitFactor,
+            es5Pct: trEs.es5,
+            es5Count: trEs.count,
             hit15Net: h15Cnt > 0 ? h15Sum / h15Cnt : null,
             miss15Net: m15Cnt > 0 ? m15Sum / m15Cnt : null,
             tVs0,
@@ -3808,6 +5500,7 @@
         const tpPf = tpLossSum > 1e-9 ? tpWinSum / tpLossSum : (tpWinSum > 0 ? 9.99 : null);
         const firstRedExit = {
           trades: tpTrades,
+          closedTrades: tpClosedTrades,
           wins: tpWinRets.length,
           winRate: tpWinRate,
           netEv: tpNetEv,
@@ -3820,6 +5513,10 @@
           endWan: tpEndWan,
           profitWan: tpProfitWan,
           perTradeYuan: tpNetEv != null ? 1000 * tpNetEv : null,
+          hasOpen: tpHasOpen,
+          openRet: tpOpenRet,
+          openDays: tpOpenDays,
+          remainDays: tpRemainDays,
         };
 
         const urTrades = urRets.length;
@@ -3861,6 +5558,55 @@
           verdict: urVerdict,
         };
 
+        const qcEndWan = qcTrades > 0 ? 10 * qcEq : null;
+        const qcProfitWan = qcEndWan != null ? qcEndWan - 10 : null;
+        const qcStratCum = qcTrades > 0 ? (qcEq - 1) * 100 : null;
+        const qcNetEv = meanArr(qcRets);
+        const qcWinRets = qcRets.filter((r) => r > 0);
+        const qcLossRets = qcRets.filter((r) => r <= 0);
+        const qcWinSum = qcWinRets.reduce((a, b) => a + b, 0);
+        const qcLossSum = qcLossRets.reduce((a, b) => a + Math.abs(b), 0);
+        const qcPf = qcLossSum > 1e-9 ? qcWinSum / qcLossSum : (qcWinSum > 0 ? 9.99 : null);
+        const qcAvgHold = qcHoldLens.length ? meanArr(qcHoldLens) : null;
+        const qcEs = calcEs5(qcRets);
+        let qcVerdict;
+        if (qcTrades === 0) {
+          qcVerdict = { tone: "muted", shortLabel: "区间无买卖" };
+        } else if (qcTrades < 3) {
+          qcVerdict = { tone: "muted", shortLabel: "样本少 (" + qcTrades + "轮)" };
+        } else if (qcProfitWan > 0 && (bhEndWan == null || qcEndWan >= bhEndWan)) {
+          qcVerdict = { tone: "pos", shortLabel: "✓ 跑赢死拿" };
+        } else if (qcProfitWan > 0) {
+          qcVerdict = { tone: "warn", shortLabel: "◐ 赚钱但输死拿" };
+        } else if (bhEndWan != null && qcEndWan > bhEndWan) {
+          qcVerdict = { tone: "warn", shortLabel: "◐ 少亏跑赢死拿" };
+        } else {
+          qcVerdict = { tone: "neg", shortLabel: "✗ 亏钱且输死拿" };
+        }
+        const quickCutExit = {
+          thresholdPct: qcCutPct,
+          trades: qcTrades,
+          wins: qcWins,
+          winRate: qcTrades > 0 ? qcWins / qcTrades : null,
+          netEv: qcNetEv,
+          avgWin: meanArr(qcWinRets),
+          avgLoss: meanArr(qcLossRets),
+          profitFactor: qcPf,
+          avgHoldDays: qcAvgHold,
+          es5Pct: qcEs.es5,
+          es5Count: qcEs.count,
+          stopCount: qcStopCount,
+          sellCount: qcSellCount,
+          hasOpen: qcHasOpen,
+          openRet: qcOpenRet,
+          openDays: qcOpenDays,
+          endWan: qcEndWan,
+          profitWan: qcProfitWan,
+          stratCum: qcStratCum,
+          timeInMarketPct: qcTotalDays > 0 ? (qcDaysHeld / qcTotalDays) * 100 : 0,
+          verdict: qcVerdict,
+        };
+
         return {
           feePct: fee,
           entryMode: eMode,
@@ -3878,9 +5624,11 @@
           bhCum,
           bhEndWan,
           bhCagrPct,
+          adaptiveExit,
           buyToSell,
           unlimitedRedExit,
           firstRedExit,
+          quickCutExit,
           range: rangeByEntry,
           buy: summarizeTrades(buyIndep, randBuyNet),
           sell: summarizeTrades(sellIndep, randSellNet),
@@ -3899,6 +5647,219 @@
         return mode === "low" ? "V4 低频狙击模型" : "V6.2 指数高频模型";
       }
 
+      // ===== AI 最终买卖信号（模型原始买卖点 + 分时段自适应风控 合成一套）=====
+      // 买点：多头/震荡/红利期照收模型买点；空头期只收低频狙击买点；涨停买不进则跳过；持仓中重复买点不再重复发
+      // 卖点：模型卖点 + ATR 硬止损 + 保本/吊灯移动止盈 + 横盘滞涨退出（红利期关闭）；A股 T+1、跌停卖不出顺延
+      // 输出严格一买一卖交替，图上箭头 = 实际该做的操作，卡片“按 AI 建议一买一卖”= 这套信号的真实回放
+      const aiMergedCache = new WeakMap();
+      const AI_EXIT_KIND_LABEL = { stop: "止损", trail: "移动止盈", stag: "滞涨退出", sell: "模型卖点" };
+
+      function aiStopParams(reg, entryAtr, effAtr) {
+        if (reg === "dividend") {
+          return {
+            initD: Math.min(0.14, Math.max(0.065, 3.0 * entryAtr)),
+            beTrig: Math.min(0.12, 2.5 * entryAtr),
+            trTrig: Math.min(0.16, 3.5 * entryAtr),
+            trD: Math.min(0.17, Math.max(0.09, 3.4 * effAtr)),
+            stagDays: 0,
+          };
+        }
+        if (reg === "bear") {
+          return {
+            initD: Math.min(0.11, Math.max(0.055, 2.4 * entryAtr)),
+            beTrig: Math.min(0.07, Math.max(0.035, 1.5 * entryAtr)),
+            trTrig: Math.min(0.115, Math.max(0.065, 2.2 * entryAtr)),
+            trD: Math.min(0.12, Math.max(0.06, 2.2 * effAtr)),
+            stagDays: 10,
+          };
+        }
+        return {
+          initD: Math.min(0.14, Math.max(0.06, 2.8 * entryAtr)),
+          beTrig: Math.min(0.11, 2.2 * entryAtr),
+          trTrig: Math.min(0.155, 3.2 * entryAtr),
+          trD: Math.min(0.17, Math.max(0.085, 3.2 * effAtr)),
+          stagDays: 15,
+        };
+      }
+
+      function aiStopLine(entry, peak, p) {
+        let px = entry * (1 - p.initD);
+        let kind = "stop";
+        const peakGain = entry > 0 ? (peak / entry - 1) : 0;
+        if (peakGain >= p.beTrig) {
+          const bePx = entry * 1.008;
+          if (bePx > px) { px = bePx; kind = "trail"; }
+        }
+        if (peakGain >= p.trTrig) {
+          const trPx = peak * (1 - p.trD);
+          if (trPx > px) { px = trPx; kind = "trail"; }
+        }
+        return { px, kind };
+      }
+
+      function computeAiMergedSignals(data, rawBuy, rawSell, sniperBuy, eMode, cacheKey) {
+        if (!data || !Array.isArray(data.time) || !Array.isArray(data.close)) return null;
+        let byKey = aiMergedCache.get(data);
+        if (!byKey) { byKey = new Map(); aiMergedCache.set(data, byKey); }
+        if (cacheKey && byKey.has(cacheKey)) return byKey.get(cacheKey);
+
+        const isCloseEntry = eMode === "close";
+        const fee = EV_ROUND_TRIP_FEE_PCT;
+        const n = data.time.length;
+        const opens = data.open || [];
+        const closes = data.close || [];
+        const highs = data.high || [];
+        const lows = data.low || [];
+        const baseArr = data.base_close || opens;
+        const pos = (arr, k) => (arr[k] != null && Number(arr[k]) > 0 ? Number(arr[k]) : null);
+
+        const symCode = String(data.symbol || data.instrument || "");
+        const isAshareSym = (symCode.endsWith(".SS") || symCode.endsWith(".SZ")) && !symCode.startsWith("000001");
+        const codeHead = symCode.split(".")[0];
+        const limBase = isAshareSym
+          ? ((codeHead.startsWith("300") || codeHead.startsWith("301") || codeHead.startsWith("688") || codeHead.startsWith("689")) ? 0.195 : 0.095)
+          : null;
+        const limExec = limBase != null ? (limBase > 0.15 ? 0.197 : 0.097) : null;
+        const limHit = (idx, up) => {
+          if (limExec == null || idx <= 0) return false;
+          const pc = pos(closes, idx - 1);
+          if (pc == null) return false;
+          const sgn = up ? 1 : -1;
+          if (!isCloseEntry) {
+            const oV = pos(opens, idx) != null ? pos(opens, idx) : pc;
+            return up ? oV >= pc * (1 + limExec) : oV <= pc * (1 - limExec);
+          }
+          const cV = closes[idx] != null ? Number(closes[idx]) : 0;
+          const hV = pos(highs, idx) != null ? pos(highs, idx) : cV;
+          const lV = pos(lows, idx) != null ? pos(lows, idx) : cV;
+          const flat = Math.abs(hV - lV) <= 1e-6 * Math.max(cV, 1);
+          return up
+            ? (cV >= pc * (1 + limExec) || (flat && cV > pc * (1 + sgn * limBase * 0.95)))
+            : (cV <= pc * (1 - limExec) || (flat && cV < pc * (1 + sgn * limBase * 0.95)));
+        };
+
+        const trRaw = new Array(n).fill(0);
+        for (let k = 1; k < n; k += 1) {
+          const pcK = pos(closes, k - 1);
+          const cK = pos(closes, k);
+          if (pcK != null && cK != null) {
+            const hK = pos(highs, k) != null ? pos(highs, k) : cK;
+            const lK = pos(lows, k) != null ? pos(lows, k) : cK;
+            trRaw[k] = Math.max(hK - lK, Math.abs(hK - pcK), Math.abs(lK - pcK)) / pcK;
+          }
+        }
+        const atr20C = new Array(n).fill(0.025);
+        for (let k = 1; k < n; k += 1) {
+          const lo = k < 20 ? 1 : k - 19;
+          let acc = 0;
+          for (let j = lo; j <= k; j += 1) acc += trRaw[j];
+          atr20C[k] = acc / (k - lo + 1);
+        }
+        const regInfo = computeDataRegimeInfo(data);
+        const ma20C = regInfo ? regInfo.ma20C : closes.map((c) => Number(c) || 0);
+        const regimeCol = regInfo ? regInfo.regimeCol : new Array(n).fill("bull");
+        const isDivStock = regInfo ? regInfo.isDivStock : false;
+        const sniperArr = Array.isArray(sniperBuy) ? sniperBuy : rawBuy;
+
+        const buy = new Array(n).fill(0);
+        const sell = new Array(n).fill(0);
+        const kinds = new Array(n).fill(null);
+        const regs = new Array(n).fill(null);
+        let hold = false, entry = null, entryIdx = -1, entryAtr = 0.025, entryReg = "bull", peak = 0, pending = null;
+
+        for (let i = 0; i < n; i += 1) {
+          const oPx = pos(opens, i) != null ? pos(opens, i) : pos(baseArr, i);
+          const cPx = pos(closes, i);
+          const refPx = isCloseEntry ? cPx : oPx;
+          if (refPx == null) continue;
+          const isB = Boolean(rawBuy && rawBuy[i]);
+          const isS = !isB && Boolean(rawSell && rawSell[i]);
+          const fi = (!isCloseEntry && i > 0) ? (i - 1) : i;
+          const curReg = (!isCloseEntry && i === 0) ? (isDivStock ? "dividend" : "bull") : (regimeCol[fi] || "range");
+          const wantBuy = curReg === "bear" ? Boolean(sniperArr && sniperArr[i]) : isB;
+          const canSell = isAshareSym ? (i > entryIdx) : (i > entryIdx || (i === entryIdx && !isCloseEntry));
+          if (hold && canSell) {
+            if (!isCloseEntry && i > entryIdx && pos(closes, i - 1) != null && Number(closes[i - 1]) > peak) {
+              peak = Number(closes[i - 1]);
+            }
+            const prevC = pos(closes, i - 1) != null ? Number(closes[i - 1]) : refPx;
+            const checkPx = isCloseEntry ? (cPx != null ? cPx : refPx) : prevC;
+            const checkMa20 = isCloseEntry ? ma20C[i] : (i > 0 ? ma20C[i - 1] : refPx);
+            const curAtr = isCloseEntry ? atr20C[i] : (i > 0 ? atr20C[i - 1] : 0.025);
+            const p = aiStopParams(entryReg, entryAtr, Math.max(entryAtr, curAtr, 0.008));
+            const line = aiStopLine(entry, peak, p);
+            let exitNow = false, exitKind = "";
+            const tryExit = (k) => { if (limHit(i, false)) pending = k; else { exitNow = true; exitKind = k; } };
+            if (pending != null) {
+              if (!limHit(i, false)) { exitNow = true; exitKind = pending; }
+            } else if (checkPx <= line.px) {
+              tryExit(line.kind);
+            } else if (p.stagDays > 0 && (i - entryIdx) >= p.stagDays && checkPx <= entry && checkPx < checkMa20) {
+              tryExit("stag");
+            } else if (isS) {
+              tryExit("sell");
+            }
+            if (exitNow) {
+              sell[i] = 1;
+              kinds[i] = exitKind;
+              hold = false; entry = null; pending = null; peak = 0;
+            } else if (isCloseEntry && cPx != null && cPx > peak) {
+              peak = cPx;
+            }
+          } else if (!hold && wantBuy && !limHit(i, true)) {
+            buy[i] = 1;
+            regs[i] = curReg;
+            hold = true;
+            entryIdx = i;
+            entry = refPx;
+            entryAtr = isCloseEntry ? atr20C[i] : (i > 0 ? atr20C[i - 1] : 0.025);
+            entryReg = curReg;
+            peak = refPx;
+            pending = null;
+          }
+        }
+
+        // 当前持仓状态：给“今日操作”用（持有中/止损线/开盘买模式下次日开盘待卖）
+        let live = { holding: false };
+        if (hold && entry != null) {
+          let lastIdx = n - 1;
+          while (lastIdx > 0 && pos(closes, lastIdx) == null) lastIdx -= 1;
+          const lastC = pos(closes, lastIdx) || entry;
+          const peakNext = Math.max(peak, lastC);
+          const p = aiStopParams(entryReg, entryAtr, Math.max(entryAtr, atr20C[lastIdx] || 0.025, 0.008));
+          const line = aiStopLine(entry, isCloseEntry ? peak : peakNext, p);
+          let nextOpenExit = null;
+          if (!isCloseEntry && lastIdx >= entryIdx) {
+            if (pending != null) nextOpenExit = pending;
+            else if (lastC <= line.px) nextOpenExit = line.kind;
+            else if (p.stagDays > 0 && (lastIdx + 1 - entryIdx) >= p.stagDays && lastC <= entry && lastC < ma20C[lastIdx]) nextOpenExit = "stag";
+          }
+          live = {
+            holding: true,
+            entryIdx,
+            entryDate: data.time[entryIdx],
+            entryPx: entry,
+            entryReg,
+            holdDays: Math.max(0, lastIdx - entryIdx),
+            curRetPct: (lastC / entry - 1) * 100 - fee,
+            stopPx: line.px,
+            stopKind: line.kind,
+            stopDistPct: lastC > 0 ? (line.px / lastC - 1) * 100 : null,
+            pendingLimitDown: pending,
+            nextOpenExit,
+          };
+        }
+
+        buy.aiMerged = true;
+        sell.aiMerged = true;
+        buy.regs = regs;
+        sell.kinds = kinds;
+        const out = { buy, sell, kinds, regs, live };
+        buy.live = live;
+        if (cacheKey) byKey.set(cacheKey, out);
+        return out;
+      }
+
       function resolveChampionFlags(data, mode = engineMode, eMode = entryMode) {
         const ch = (data && data.champion) || {};
         const useTail = eMode === "close" && Array.isArray(ch.tail_buy_flag);
@@ -3906,20 +5867,35 @@
         const hfS = useTail ? (ch.tail_sell_flag || ch.sell_flag || []) : (ch.sell_flag || []);
         const lfB = useTail ? (ch.tail_sniper_buy_flag || hfB) : (ch.sniper_buy_flag || hfB);
         const lfS = useTail ? (ch.tail_sniper_sell_flag || ch.sniper_sell_flag || []) : (ch.sniper_sell_flag || []);
+        const sniperArr = useTail
+          ? (ch.tail_sniper_buy_flag || ch.sniper_buy_flag || null)
+          : (ch.sniper_buy_flag || null);
+        // 模型原始买卖点 → 合成为带风控的最终 AI 买卖信号（图上箭头、今日操作、所有卡片统一用这一套）
+        const hfM = hfB.length ? computeAiMergedSignals(data, hfB, hfS, sniperArr || hfB, eMode, "hf:" + eMode) : null;
+        const lfM = lfB.length ? computeAiMergedSignals(data, lfB, lfS, sniperArr || lfB, eMode, "lf:" + eMode) : null;
+        const hfBuy = hfM ? hfM.buy : hfB;
+        const hfSell = hfM ? hfM.sell : hfS;
+        const lfBuy = lfM ? lfM.buy : lfB;
+        const lfSell = lfM ? lfM.sell : lfS;
         const isLow = mode === "low";
         return {
-          flags: isLow ? lfB : hfB,
-          sellFlags: isLow ? lfS : hfS,
-          hfBuy: hfB,
-          hfSell: hfS,
-          lfBuy: lfB,
-          lfSell: lfS,
+          flags: isLow ? lfBuy : hfBuy,
+          sellFlags: isLow ? lfSell : hfSell,
+          hfBuy,
+          hfSell,
+          lfBuy,
+          lfSell,
+          rawHfBuy: hfB,
+          rawHfSell: hfS,
+          rawLfBuy: lfB,
+          rawLfSell: lfS,
           useTail,
         };
       }
 
       function renderHeroMetricsGrid(ruleEl, data, flags, sellFlags, opts = {}) {
         if (!ruleEl || !data || !Array.isArray(data.time)) return;
+        syncColorConvention(activeMarket, data);
         const dirMode = opts.dirMode || signalFilter || "both";
         const eMode = opts.entryMode || entryMode || "close";
         const evAll = computeExpectedValueSummary(data, flags, sellFlags, { entryMode: eMode });
@@ -3996,7 +5972,7 @@
           svg.appendChild(titleEl);
 
           const baseColor = "#dbe4f0";
-          const accentColor = isGain ? "#16a34a" : "#e5484d";
+          const accentColor = isGain ? "var(--pie-gain)" : "var(--pie-loss)";
           const f = Math.max(0, Math.min(1, share));
 
           // 底圆：本金（盈利时）或剩余本金（亏损时）
@@ -4043,9 +6019,9 @@
           return svg;
         };
 
-        const makeCard = ({ title, tagText, tagTone, bigText, bigTone, deltaText, deltaTone, subLines, cardCls, endWan, bhEndWan }) => {
-          const card = document.createElement("div");
-          card.className = "hero-card" + (cardCls ? " " + cardCls : "");
+        const makeCard = ({ title, tagText, tagTone, fitBadge, isRegimeFit, headCtrl, bigText, bigTone, deltaText, deltaTone, subLines, cardCls, endWan, bhEndWan }) => {
+          const card = document.createElement("article");
+          card.className = "hero-card" + (cardCls ? " " + cardCls : "") + (isRegimeFit ? " is-regime-fit" : "");
 
           const head = document.createElement("div");
           head.className = "hero-card-head";
@@ -4053,6 +6029,16 @@
           tEl.className = "hero-card-title";
           tEl.textContent = title;
           head.appendChild(tEl);
+          if (headCtrl) {
+            head.appendChild(headCtrl);
+          }
+          if (fitBadge && fitBadge.text) {
+            const fb = document.createElement("span");
+            fb.className = "hero-fit-badge" + (fitBadge.tone ? " " + fitBadge.tone : "");
+            fb.textContent = fitBadge.text;
+            if (fitBadge.title) fb.title = fitBadge.title;
+            head.appendChild(fb);
+          }
           if (tagText) {
             const tg = document.createElement("span");
             tg.className = "hero-tag" + (tagTone ? " " + tagTone : "");
@@ -4212,36 +6198,161 @@
           ? ""
           : "比瞎买" + (focusRs.lift15 >= 0 ? "高 +" : "低 −") + Math.abs(focusRs.lift15 * 100).toFixed(1) + "%";
 
+        const prevScrollLeft = ruleEl.scrollLeft;
         ruleEl.textContent = "";
         ruleEl.title = "当前统计区间：" + (evAll.firstDate || evAll.fromDate) + " ~ " + (evAll.lastDate || evAll.toDate) + "（随下方 3M/1Y/5Y/All 及 K 线缩放拖拽实时重算，已实扣 0.20% 双边费率；点击可展开规则开关）";
 
         const b2s = evAll.buyToSell;
+        const ad = evAll.adaptiveExit;
+        // AI 信号已合成风控（高频/低频模式）：原①自适应 + ②一买一卖合并为一张“按 AI 建议一买一卖”卡；规则模式仍保留两张对照
+        const mergedHero = Boolean(b2s && b2s.aiMerged);
+        const showAdHero = dirMode !== "sell" && ad && !mergedHero;
         const showB2sHero = dirMode !== "sell" && b2s;
+        const curRegCode = ad ? ad.liveRegimeCode : "range";
+        const curCrashAlert = Boolean(ad && ad.liveCrashZ != null && ad.liveCrashZ >= 0.8);
+        const curChoppy = Boolean(ad && ad.liveEr20 != null && ad.liveEr20 < 0.22);
+        const isBearNow = curRegCode === "bear" || curCrashAlert;
+        const adFitBadge = isBearNow
+          ? { text: "★ 已切熊市低频快锁", tone: "warn", title: "当前处于空头防守/高危期：自动过滤普通高频抄底，仅接低频狙击并收紧反弹止盈" }
+          : curRegCode === "dividend"
+            ? { text: "★ 已切慢牛波段", tone: "", title: "当前处于红利慢牛期：自动关闭15天横盘强退，避免慢牛洗盘下车" }
+            : curRegCode === "bull"
+              ? { text: "★ 牛市主升首选", tone: "", title: "当前处于牛市主升期：高频宽吊灯跟踪，给足大牛股奔跑空间" }
+              : { text: "★ 震荡封顶护航", tone: "", title: "当前处于震荡轮动期：封顶止盈阈值防止冲高回吐" };
+        const b2sFitBadge = (!isBearNow && curRegCode === "dividend")
+          ? { text: "★ 慢牛时段适配", tone: "", title: "红利慢牛期低换手波段持有最不易被洗盘" }
+          : (!isBearNow && curRegCode === "bull")
+            ? { text: "★ 顺风趋势适配", tone: "", title: "单边多头主升期纯波段持有进攻性强，但需提防高位转势无止损" }
+            : null;
+        const urFitBadge = isBearNow
+          ? { text: "⚠ 熊市忌死扛", tone: "neg", title: "113个股年实测：单边熊市期死扛不割肉近半数深套超20%（最惨-67%），严禁在此阶段死扛" }
+          : null;
+        const tpFitBadge = isBearNow
+          ? { text: "★ 熊市反抽适配", tone: "", title: "空头期反弹多为5天内短反抽，见红落袋+不恋战防守极稳" }
+          : (curRegCode === "range" && curChoppy)
+            ? { text: "★ 窄幅震荡适配", tone: "", title: "箱体拉锯无单边趋势时，5天见红快进快出不易坐过山车" }
+            : null;
+        const qcFitBadge = isBearNow
+          ? { text: "★ 逆风快砍适配", tone: "", title: "下跌期T+1破线立斩能果断截断深套风险" }
+          : null;
 
-        // 卡片 1：按系统建议「买点全买 → 卖点全清（不做空）」真实账户收益与每轮期望
-        if (showB2sHero) {
+        // 卡片 1（分时段自适应止盈止损 v2）：多头宽吊灯 / 红利去横盘强退 / 空头低频快锁反弹
+        if (showAdHero) {
+          const adTone = ad.verdict.tone === "pos" ? "pos" : ad.verdict.tone === "neg" ? "neg" : ad.verdict.tone === "warn" ? "warn" : "";
+          const adCardCls = ad.verdict.tone === "pos" ? "ev-pos" : ad.verdict.tone === "neg" ? "ev-neg" : ad.verdict.tone === "warn" ? "ev-warn" : "";
+          const adProfTone = ad.profitWan == null ? "" : (ad.profitWan >= 0 ? "pos" : "neg");
+          const regSplitTxt = ad.regimeCounts && (ad.regimeCounts.bull + ad.regimeCounts.dividend + ad.regimeCounts.range + ad.regimeCounts.bear > 0)
+            ? (" (牛" + (ad.regimeCounts.bull + ad.regimeCounts.dividend) + "/震" + ad.regimeCounts.range + "/熊" + ad.regimeCounts.bear + ")")
+            : "";
+          const adLine1 = ad.trades > 0
+            ? [
+                "每轮均 ", { b: fmtSignedPct(ad.netEv) },
+                " · ", { b: ad.trades + " 轮" + regSplitTxt },
+                ad.es5Pct != null ? " · ES5 " : "",
+                ad.es5Pct != null ? { b: fmtSignedPct(ad.es5Pct), cls: ad.es5Pct < -18 ? "neg" : "" } : "",
+                ad.hasOpen ? " (含持仓)" : "",
+              ].filter((x) => x !== "")
+            : ["当前视野内无触发买点（空头期仅接低频狙击；可切 1Y / 5Y / All）"];
+          const adLine2 = [
+            "胜率 ", { b: fmtR(ad.winRate) },
+            " · PF ", { b: ad.profitFactor != null ? ad.profitFactor.toFixed(2) : "—" },
+            ad.riskCtrlEndWan != null ? " · 风控控仓 " : "",
+            ad.riskCtrlEndWan != null ? { b: fmtWan(ad.riskCtrlEndWan) + "(DD " + ad.riskCtrlMaxDdPct.toFixed(0) + "%)" } : "",
+            evAll.bhEndWan != null ? " · 死拿 " : "",
+            evAll.bhEndWan != null ? { b: fmtWan(evAll.bhEndWan) } : "",
+          ].filter((x) => x !== "");
+          ruleEl.appendChild(makeCard({
+            title: "投 10 万 · " + rangePrefix + " 分时段自适应止盈止损",
+            fitBadge: adFitBadge,
+            isRegimeFit: true,
+            tagText: ad.verdict.shortLabel,
+            tagTone: adTone,
+            bigText: ad.endWan != null ? "变 " + fmtWan(ad.endWan) : "区间无成交",
+            bigTone: adProfTone,
+            deltaText: ad.profitWan != null ? fmtSignedWan(ad.profitWan) : "",
+            deltaTone: adProfTone,
+            cardCls: adCardCls,
+            endWan: ad.endWan,
+            bhEndWan: evAll.bhEndWan,
+            subLines: [adLine1, adLine2],
+          }));
+        }
+
+        // 合并卡：按 AI 建议一买一卖（买卖点本身已含分时段筛选 + 止损/移动止盈/滞涨退出）
+        if (showB2sHero && mergedHero) {
+          const mTone = b2s.verdict.tone === "pos" ? "pos" : b2s.verdict.tone === "neg" ? "neg" : b2s.verdict.tone === "warn" ? "warn" : "";
+          const mCardCls = b2s.verdict.tone === "pos" ? "ev-pos" : b2s.verdict.tone === "neg" ? "ev-neg" : b2s.verdict.tone === "warn" ? "ev-warn" : "";
+          const mProfTone = b2s.profitWan == null ? "" : (b2s.profitWan >= 0 ? "pos" : "neg");
+          const rc = b2s.regimeCounts || {};
+          const regTot = (rc.bull || 0) + (rc.dividend || 0) + (rc.range || 0) + (rc.bear || 0);
+          const mRegTxt = regTot > 0 ? (" (牛" + ((rc.bull || 0) + (rc.dividend || 0)) + "/震" + (rc.range || 0) + "/熊" + (rc.bear || 0) + ")") : "";
+          const mLine1 = b2s.trades > 0
+            ? [
+                "每轮均 ", { b: fmtSignedPct(b2s.netEv) },
+                " · ", { b: b2s.trades + " 轮" + mRegTxt },
+                b2s.es5Pct != null ? " · ES5 " : "",
+                b2s.es5Pct != null ? { b: fmtSignedPct(b2s.es5Pct), cls: b2s.es5Pct < -18 ? "neg" : "" } : "",
+                b2s.avgHoldDays != null ? (" · 均持 " + b2s.avgHoldDays + "天") : "",
+                b2s.hasOpen ? " (含持仓)" : "",
+              ].filter((x) => x !== "")
+            : ["当前视野内无买点（空头期只接低频狙击；可切 1Y / 5Y / All）"];
+          const ec = b2s.exitCounts || {};
+          const ecParts = [["stop", "止损"], ["trail", "止盈"], ["stag", "滞涨"], ["sell", "卖点"]]
+            .filter(([k]) => (ec[k] || 0) > 0)
+            .map(([k, lbl]) => lbl + " " + ec[k]);
+          const mLine2 = [
+            "卖出原因 ", { b: ecParts.length ? ecParts.join(" / ") : "—" },
+            " · 胜率 ", { b: fmtR(b2s.winRate) },
+            " · PF ", { b: b2s.profitFactor != null ? b2s.profitFactor.toFixed(2) : "—" },
+          ];
+          const mLine3 = [
+            b2s.riskCtrlEndWan != null ? "风控控仓 " : "",
+            b2s.riskCtrlEndWan != null ? { b: fmtWan(b2s.riskCtrlEndWan) + "(DD " + b2s.riskCtrlMaxDdPct.toFixed(0) + "%)" } : "",
+            evAll.bhEndWan != null ? (b2s.riskCtrlEndWan != null ? " · 死拿 " : "死拿 ") : "",
+            evAll.bhEndWan != null ? { b: fmtWan(evAll.bhEndWan) } : "",
+          ].filter((x) => x !== "");
+          ruleEl.appendChild(makeCard({
+            title: "投 10 万 · " + rangePrefix + " 按 AI 建议一买一卖",
+            fitBadge: adFitBadge,
+            isRegimeFit: true,
+            tagText: b2s.verdict.shortLabel,
+            tagTone: mTone,
+            bigText: b2s.endWan != null ? "变 " + fmtWan(b2s.endWan) : "区间无成交",
+            bigTone: mProfTone,
+            deltaText: b2s.profitWan != null ? fmtSignedWan(b2s.profitWan) : "",
+            deltaTone: mProfTone,
+            cardCls: mCardCls,
+            endWan: b2s.endWan,
+            bhEndWan: evAll.bhEndWan,
+            subLines: mLine3.length ? [mLine1, mLine2, mLine3] : [mLine1, mLine2],
+          }));
+        } else if (showB2sHero) {
+        // 卡片 2（规则模式）：按建议一买一卖（买点全买 → 卖点全清，无止损基线对照）
           const b2sTone = b2s.verdict.tone === "pos" ? "pos" : b2s.verdict.tone === "neg" ? "neg" : b2s.verdict.tone === "warn" ? "warn" : "";
           const b2sCardCls = b2s.verdict.tone === "pos" ? "ev-pos" : b2s.verdict.tone === "neg" ? "ev-neg" : b2s.verdict.tone === "warn" ? "ev-warn" : "";
           const b2sProfTone = b2s.profitWan == null ? "" : (b2s.profitWan >= 0 ? "pos" : "neg");
           const b2sLine1 = b2s.trades > 0
             ? [
                 "每轮均赚 ", { b: fmtSignedPct(b2s.netEv) },
-                " (" + fmtYuan(b2s.perTradeYuan).replace("约 ", "").replace("/次", "") + ") · ",
-                { b: b2s.trades + " 轮" },
-                b2s.avgHoldDays != null ? (" · 均持 " + b2s.avgHoldDays + " 天") : "",
+                " · ", { b: b2s.trades + " 轮" },
+                b2s.es5Pct != null ? " · 最差5%(ES) " : "",
+                b2s.es5Pct != null ? { b: fmtSignedPct(b2s.es5Pct), cls: b2s.es5Pct < -18 ? "neg" : "" } : "",
+                b2s.avgHoldDays != null ? (" · 均持 " + b2s.avgHoldDays + "天") : "",
                 b2s.hasOpen ? " (含持仓)" : "",
-              ]
+              ].filter((x) => x !== "")
             : ["当前视野内无完整买卖信号（可点 1Y / 5Y / All 查看更长区间）"];
           const b2sLine2 = [
             "胜率 ", { b: fmtR(b2s.winRate) },
-            " · 盈亏比 ", { b: b2s.profitFactor != null ? b2s.profitFactor.toFixed(2) + " 倍" : "—" },
+            " · PF ", { b: b2s.profitFactor != null ? b2s.profitFactor.toFixed(2) : "—" },
             b2s.riskCtrlEndWan != null ? " · 风控控仓 " : "",
-            b2s.riskCtrlEndWan != null ? { b: fmtWan(b2s.riskCtrlEndWan) + " (回撤 " + b2s.riskCtrlMaxDdPct.toFixed(0) + "%)" } : "",
+            b2s.riskCtrlEndWan != null ? { b: fmtWan(b2s.riskCtrlEndWan) + "(DD " + b2s.riskCtrlMaxDdPct.toFixed(0) + "%)" } : "",
             evAll.bhEndWan != null ? " · 死拿 " : "",
             evAll.bhEndWan != null ? { b: fmtWan(evAll.bhEndWan) } : "",
           ].filter((x) => x !== "");
           ruleEl.appendChild(makeCard({
-            title: "投 10 万 · " + rangePrefix + " 按建议一买一卖",
+            title: "投 10 万 · " + rangePrefix + " 按建议一买一卖(无止损)",
+            fitBadge: b2sFitBadge,
+            isRegimeFit: Boolean(b2sFitBadge && curRegCode === "dividend"),
             tagText: b2s.verdict.shortLabel,
             tagTone: b2sTone,
             bigText: b2s.endWan != null ? "变 " + fmtWan(b2s.endWan) : "区间无成交",
@@ -4253,7 +6364,7 @@
             bhEndWan: evAll.bhEndWan,
             subLines: [b2sLine1, b2sLine2],
           }));
-        } else {
+        } else if (!showAdHero) {
           ruleEl.appendChild(makeCard({
             title: "投 10 万 · " + rangePrefix + " " + dirTitle,
             tagText: focusEv.verdict.shortLabel || focusEv.verdict.label,
@@ -4277,7 +6388,7 @@
           }));
         }
 
-        // 卡片 2：不限期见红即卖（买点进 → 只要哪天收盘扣费真翻红就卖，不割肉、不设5天限制；Sell 单独视图下回退 5 天基准）
+        // 卡片 3（原卡片 2）：不限期见红即卖（买点进 → 只要哪天收盘扣费真翻红就卖，不割肉、不设5天限制；Sell 单独视图下回退 5 天基准）
         const ur = evAll.unlimitedRedExit;
         if (dirMode !== "sell" && ur) {
           const urTone = ur.verdict.tone === "pos" ? "pos" : ur.verdict.tone === "neg" ? "neg" : ur.verdict.tone === "warn" ? "warn" : "";
@@ -4313,6 +6424,7 @@
             : ["买点全仓进 → 不设时间上限，收盘扣费真翻红即全仓卖出"];
           ruleEl.appendChild(makeCard({
             title: "不限期见红即卖（不割肉·死扛解套）",
+            fitBadge: urFitBadge,
             tagText: ur.verdict.shortLabel,
             tagTone: urTone,
             bigText: ur.endWan != null ? "变 " + fmtWan(ur.endWan) : "区间无成交",
@@ -4352,7 +6464,7 @@
           }));
         }
 
-        // 卡片 3：5 天内见红即卖（5 天内首次真翻红尾盘卖，5 天都不红则第 5 天收盘强平，真实落袋收益）
+        // 卡片 3：5 天内见红即卖（5 天内首次真翻红尾盘卖，5 天都不红则第 5 天收盘强平，真实落袋收益；含末尾未满5天待结浮盈亏提示）
         const tp = evAll.firstRedExit;
         const tpAlphaTone = tp && tp.alphaEv != null ? (tp.alphaEv >= 0 ? "pos" : "neg") : "";
         const tpAlphaTag = tp && tp.alphaEv != null
@@ -4361,9 +6473,45 @@
         const tpProfTone = tp && tp.profitWan != null ? (tp.profitWan >= 0 ? "pos" : "neg") : "";
         const tpCardCls = tp && tp.trades >= 5
           ? (tp.netEv > 0 && (tp.alphaEv == null || tp.alphaEv > 0) ? "ev-pos" : (tp.netEv <= 0 ? "ev-neg" : "ev-warn"))
-          : "";
+          : (tp && tp.hasOpen && tp.profitWan != null && tp.profitWan < 0 ? "ev-warn" : "");
+        const tpLine1 = tp && tp.hasOpen
+          ? [
+              "每次均 ", { b: fmtSignedPct(tp.netEv) },
+              " · 已止盈 ", { b: tp.wins + "/" + tp.trades + " 笔" },
+              tp.avgHoldDays != null ? (" · 均持 " + tp.avgHoldDays.toFixed(1) + " 天") : "",
+            ].filter((x) => x !== "")
+          : [
+              tp && tp.netEv != null ? "每次均 " : "",
+              tp && tp.netEv != null ? { b: fmtSignedPct(tp.netEv) } : "",
+              tp && tp.netEv != null ? " · 止盈率 " : "见红止盈率 ",
+              { b: fmtR(tp ? tp.winRate : null) },
+              " · 共 ", { b: (tp ? tp.trades : 0) + " 次" },
+              tp && tp.avgHoldDays != null ? (" · 均持 " + tp.avgHoldDays.toFixed(1) + " 天") : "",
+            ].filter((x) => x !== "");
+        const tpLine2 = tp && tp.hasOpen
+          ? [
+              {
+                b: tp.openDays === 0
+                  ? " 今日开仓 (5天不红强平)"
+                  : (" 待结第" + tp.openDays + "天 " + fmtSignedPct(tp.openRet) + " (" + (tp.remainDays <= 0 ? "今日收盘未红强平" : ("剩" + tp.remainDays + "天不红强平")) + ")"),
+                cls: tp.openRet >= 0 ? "pos" : "neg",
+                icon: tp.openRet >= 0 ? "trend-up" : "alert",
+                iconCls: tp.openRet >= 0 ? "up" : "down",
+              },
+              tp.avgWin != null ? " · 止盈均赚 " : "",
+              tp.avgWin != null ? { b: fmtSignedPct(tp.avgWin) } : "",
+              tp.avgLoss != null ? " · 强平均亏 " : "",
+              tp.avgLoss != null ? { b: fmtSignedPct(tp.avgLoss) } : "",
+            ].filter((x) => x !== "")
+          : [
+              "止盈均赚 ", { b: fmtSignedPct(tp ? tp.avgWin : null) },
+              " · 第5天强平均亏 ", { b: fmtSignedPct(tp ? tp.avgLoss : null) },
+              tp && tp.profitFactor != null ? (" · 盈亏比 " + tp.profitFactor.toFixed(2)) : "",
+            ];
         ruleEl.appendChild(makeCard({
           title: "5天内见红即卖（不红第5天强平）",
+          fitBadge: tpFitBadge,
+          isRegimeFit: Boolean(dirMode !== "sell" && tpFitBadge),
           tagText: tpAlphaTag || lift15Tag,
           tagTone: tpAlphaTag ? tpAlphaTone : lift15Tone,
           bigText: tp && tp.endWan != null ? "变 " + fmtWan(tp.endWan) : "区间无成交",
@@ -4373,22 +6521,96 @@
           cardCls: tpCardCls,
           endWan: tp ? tp.endWan : null,
           bhEndWan: evAll.bhEndWan,
-          subLines: [
-            [
-              tp && tp.netEv != null ? "每次均 " : "",
-              tp && tp.netEv != null ? { b: fmtSignedPct(tp.netEv) } : "",
-              tp && tp.netEv != null ? " · 止盈率 " : "见红止盈率 ",
-              { b: fmtR(tp ? tp.winRate : null) },
-              " · 共 ", { b: (tp ? tp.trades : 0) + " 次" },
-              tp && tp.avgHoldDays != null ? (" · 均持 " + tp.avgHoldDays.toFixed(1) + " 天") : "",
-            ].filter((x) => x !== ""),
-            [
-              "止盈均赚 ", { b: fmtSignedPct(tp ? tp.avgWin : null) },
-              " · 第5天强平均亏 ", { b: fmtSignedPct(tp ? tp.avgLoss : null) },
-              tp && tp.profitFactor != null ? (" · 盈亏比 " + tp.profitFactor.toFixed(2)) : "",
-            ],
-          ],
+          subLines: [tpLine1, tpLine2],
         }));
+
+        // 卡片 5：T+1 见绿即跑（次日起一旦跌破阈值立马全清，不跌则一直拿到卖点；支持切换 见绿(0%) / -3% / -5%）
+        const qc = evAll.quickCutExit;
+        if (dirMode !== "sell" && qc) {
+          const qcTone = qc.verdict.tone === "pos" ? "pos" : qc.verdict.tone === "neg" ? "neg" : qc.verdict.tone === "warn" ? "warn" : "";
+          const qcCardCls = qc.verdict.tone === "pos" ? "ev-pos" : qc.verdict.tone === "neg" ? "ev-neg" : qc.verdict.tone === "warn" ? "ev-warn" : "";
+          const qcProfTone = qc.profitWan == null ? "" : (qc.profitWan >= 0 ? "pos" : "neg");
+          const qcTitleLabel = qc.thresholdPct === 0
+            ? "T+1见绿即跑（次日起跌就割）"
+            : ("T+1跌" + Math.abs(qc.thresholdPct) + "%即跑（破线即割）");
+          const qcCtrl = document.createElement("span");
+          qcCtrl.className = "hero-qc-pills";
+          qcCtrl.setAttribute("role", "group");
+          qcCtrl.setAttribute("aria-label", "T+1止损阈值切换");
+          [
+            { val: 0, label: "见绿" },
+            { val: -3, label: "-3%" },
+            { val: -5, label: "-5%" },
+          ].forEach((opt) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "hero-qc-pill" + (qc.thresholdPct === opt.val ? " active" : "");
+            btn.textContent = opt.label;
+            btn.setAttribute("aria-pressed", String(qc.thresholdPct === opt.val));
+            btn.title = opt.val === 0 ? "A股T+1：次日起收盘低于买入价立刻止损，不跌拿到卖点" : ("A股T+1：次日起收盘跌破 " + opt.val + "% 立刻止损，未破拿到卖点");
+            btn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              if (quickCutPct === opt.val) return;
+              quickCutPct = opt.val;
+              renderHeroMetricsGrid(ruleEl, data, flags, sellFlags, opts);
+              if (shown && shown.data) renderAside(shown.market, shown.data);
+            });
+            qcCtrl.appendChild(btn);
+          });
+          const qcLine1 = qc.trades > 0
+            ? [
+                "每轮均 ", { b: fmtSignedPct(qc.netEv) },
+                " · ", { b: qc.trades + " 轮" },
+                qc.es5Pct != null ? " · 最差5%(ES) " : "",
+                qc.es5Pct != null ? { b: fmtSignedPct(qc.es5Pct), cls: qc.es5Pct < -18 ? "neg" : "" } : "",
+                qc.avgHoldDays != null ? (" · 均持 " + qc.avgHoldDays.toFixed(1) + "天") : "",
+                qc.hasOpen ? " (含持仓)" : "",
+              ].filter((x) => x !== "")
+            : ["当前视野内无买卖信号（A股严格T+1，次日起跌破即割）"];
+          const qcLine2 = qc.trades > 0
+            ? [
+                "胜率 ", { b: fmtR(qc.winRate) },
+                " · PF ", { b: qc.profitFactor != null ? qc.profitFactor.toFixed(2) : "—" },
+                " · 止损 ", { b: qc.stopCount + "次" },
+                " / 卖点 ", { b: qc.sellCount + "次" },
+                evAll.bhEndWan != null ? " · 死拿 " : "",
+                evAll.bhEndWan != null ? { b: fmtWan(evAll.bhEndWan) } : "",
+              ].filter((x) => x !== "")
+            : ["买点进 → 次日起收盘跌破即割，不跌一直拿到卖点（跌停顺延）"];
+          ruleEl.appendChild(makeCard({
+            title: qcTitleLabel,
+            headCtrl: qcCtrl,
+            fitBadge: qcFitBadge,
+            isRegimeFit: Boolean(qcFitBadge),
+            tagText: qc.verdict.shortLabel,
+            tagTone: qcTone,
+            bigText: qc.endWan != null ? "变 " + fmtWan(qc.endWan) : "区间无成交",
+            bigTone: qcProfTone,
+            deltaText: qc.profitWan != null ? fmtSignedWan(qc.profitWan) : "",
+            deltaTone: qcProfTone,
+            cardCls: qcCardCls,
+            endWan: qc.endWan,
+            bhEndWan: evAll.bhEndWan,
+            subLines: [qcLine1, qcLine2],
+          }));
+        }
+
+        const heroCards = ruleEl.querySelectorAll(":scope > .hero-card");
+        const totalCards = heroCards.length;
+        heroCards.forEach((card, idx) => {
+          card.setAttribute("role", "group");
+          card.setAttribute("aria-roledescription", "slide");
+          const cardTitleEl = card.querySelector(".hero-card-title");
+          const cardTitle = cardTitleEl ? cardTitleEl.textContent.trim() : "";
+          card.setAttribute("aria-label", "第 " + (idx + 1) + " 项，共 " + totalCards + " 项" + (cardTitle ? "：" + cardTitle : ""));
+        });
+        ruleEl.dataset.cols = String(totalCards || 3);
+        if (prevScrollLeft > 0) {
+          ruleEl.scrollTo({ left: Math.min(prevScrollLeft, Math.max(0, ruleEl.scrollWidth - ruleEl.clientWidth)), behavior: "auto" });
+        }
+        if (typeof window.syncMetricsSlider === "function") {
+          window.syncMetricsSlider(true);
+        }
 
         const archEl = document.querySelector("#pane-arch-tag");
         if (archEl) {
@@ -4715,9 +6937,7 @@
         const fmtSigned = (v) => (v == null || !Number.isFinite(Number(v)) ? "—" : (Number(v) >= 0 ? "+" : "−") + Math.abs(Number(v)).toFixed(2) + "%");
         const toneCls = (v) => {
           if (v == null || !Number.isFinite(Number(v)) || Math.abs(Number(v)) < 0.005) return "";
-          const pos = Number(v) > 0;
-          if (isCn) return pos ? "stk-neg" : "stk-pos";
-          return pos ? "stk-pos" : "stk-neg";
+          return Number(v) > 0 ? "stk-pos" : "stk-neg";
         };
 
         // 1) 赚钱期望 (EV) 与范围命中率总览
@@ -4813,6 +7033,15 @@
         const fmtPf = (b) => (b.profitFactor != null ? b.profitFactor.toFixed(2) : "—");
         const fmtWL = (b) => (b.avgWin != null || b.avgLoss != null ? fmtSignedPct(b.avgWin) + " / −" + (b.avgLoss != null ? b.avgLoss.toFixed(2) + "%" : "—") : "—");
         const fmtHM = (b) => (b.hit15Net != null || b.miss15Net != null ? fmtSignedPct(b.hit15Net) + " / " + fmtSignedPct(b.miss15Net) : "—");
+        const adRowVal = curEv.adaptiveExit && curEv.adaptiveExit.trades > 0
+          ? ("10万→" + curEv.adaptiveExit.endWan.toFixed(1) + "万 (" + fmtSignedPct(curEv.adaptiveExit.netEv) + "/轮, " + curEv.adaptiveExit.trades + "轮)")
+          : "区间无买卖";
+        const adRowMeta = curEv.adaptiveExit && curEv.adaptiveExit.trades > 0
+          ? ("ES_5% " + fmtSignedPct(curEv.adaptiveExit.es5Pct) + " · PF " + (curEv.adaptiveExit.profitFactor != null ? curEv.adaptiveExit.profitFactor.toFixed(2) : "—"))
+          : "—";
+        const adRowCtrl = curEv.adaptiveExit && curEv.adaptiveExit.riskCtrlEndWan != null
+          ? ("控仓 " + curEv.adaptiveExit.riskCtrlEndWan.toFixed(1) + "万 (DD " + curEv.adaptiveExit.riskCtrlMaxDdPct.toFixed(0) + "%)")
+          : "—";
         const b2sRowVal = curEv.buyToSell && curEv.buyToSell.trades > 0
           ? ("10万→" + curEv.buyToSell.endWan.toFixed(1) + "万 (" + fmtSignedPct(curEv.buyToSell.netEv) + "/轮, " + curEv.buyToSell.trades + "轮)")
           : "区间无买卖";
@@ -4822,11 +7051,41 @@
         const urRowMeta = curEv.unlimitedRedExit && curEv.unlimitedRedExit.trades > 0
           ? ("均持 " + curEv.unlimitedRedExit.avgHoldDays.toFixed(1) + "d · 最长 " + curEv.unlimitedRedExit.maxHoldDays + "d" + (curEv.unlimitedRedExit.hasOpen ? " (套牢中 " + fmtSignedPct(curEv.unlimitedRedExit.openRet) + ")" : ""))
           : "—";
+        const tpRowVal = curEv.firstRedExit && curEv.firstRedExit.trades > 0
+          ? ("10万→" + curEv.firstRedExit.endWan.toFixed(1) + "万 (止盈" + curEv.firstRedExit.wins + "/" + curEv.firstRedExit.trades + "笔)")
+          : "区间无买点";
+        const tpRowMeta = curEv.firstRedExit && curEv.firstRedExit.trades > 0
+          ? ("均持 " + (curEv.firstRedExit.avgHoldDays != null ? curEv.firstRedExit.avgHoldDays.toFixed(1) + "d" : "—") + (curEv.firstRedExit.hasOpen ? " (待结第" + curEv.firstRedExit.openDays + "天 " + fmtSignedPct(curEv.firstRedExit.openRet) + ", 剩" + curEv.firstRedExit.remainDays + "天强平)" : " · 强平均亏 " + fmtSignedPct(curEv.firstRedExit.avgLoss)))
+          : "—";
+        const qcRowLbl = curEv.quickCutExit && curEv.quickCutExit.thresholdPct !== 0
+          ? ("T+1 跌" + Math.abs(curEv.quickCutExit.thresholdPct) + "%即跑 (等卖点)")
+          : "T+1 见绿即跑 (次日起跌就割)";
+        const qcRowVal = curEv.quickCutExit && curEv.quickCutExit.trades > 0
+          ? ("10万→" + curEv.quickCutExit.endWan.toFixed(1) + "万 (" + fmtSignedPct(curEv.quickCutExit.netEv) + "/轮, " + curEv.quickCutExit.trades + "轮)")
+          : "区间无买卖";
+        const qcRowMeta = curEv.quickCutExit && curEv.quickCutExit.trades > 0
+          ? ("ES_5% " + fmtSignedPct(curEv.quickCutExit.es5Pct) + " · PF " + (curEv.quickCutExit.profitFactor != null ? curEv.quickCutExit.profitFactor.toFixed(2) : "—"))
+          : "—";
+        const qcRowCtrl = curEv.quickCutExit && curEv.quickCutExit.trades > 0
+          ? ("止损 " + curEv.quickCutExit.stopCount + " / 卖点 " + curEv.quickCutExit.sellCount)
+          : "—";
+        const isMergedAside = Boolean(curEv.buyToSell && curEv.buyToSell.aiMerged);
+        const b2sRowMeta = "ES_5% " + fmtSignedPct(curEv.buyToSell.es5Pct) + " · PF " + (curEv.buyToSell.profitFactor != null ? curEv.buyToSell.profitFactor.toFixed(2) : "—");
+        const bhRowTxt = "死拿 " + (curEv.bhEndWan != null ? "10万→" + curEv.bhEndWan.toFixed(1) + "万" : "—");
+        const topStratRows = isMergedAside
+          ? [["按 AI 建议一买一卖 (信号已含分时段止损止盈)", b2sRowVal, b2sRowMeta, bhRowTxt]]
+          : [
+              ["分时段自适应止盈止损 (推荐)", adRowVal, adRowMeta, adRowCtrl],
+              ["原始一买一卖 (无止损对照)", b2sRowVal, b2sRowMeta, bhRowTxt],
+            ];
         bRange.appendChild(wrapScrollTable(makeTable([
-          ["按建议一买一卖 (不做空)", b2sRowVal, "胜率 " + fmtRate(curEv.buyToSell.winRate) + " · PF " + (curEv.buyToSell.profitFactor != null ? curEv.buyToSell.profitFactor.toFixed(2) : "—"), "死拿 " + (curEv.bhEndWan != null ? "10万→" + curEv.bhEndWan.toFixed(1) + "万" : "—")],
+          ...topStratRows,
           ["不限期见红即卖 (不割肉)", urRowVal, urRowMeta, "持股 " + (curEv.unlimitedRedExit ? curEv.unlimitedRedExit.timeInMarketPct.toFixed(0) + "%" : "—")],
+          ["5天内见红即卖 (第5天强平)", tpRowVal, tpRowMeta, curEv.firstRedExit && curEv.firstRedExit.alphaEv != null ? ("超瞎买 " + fmtSignedPct(curEv.firstRedExit.alphaEv)) : "—"],
+          [qcRowLbl, qcRowVal, qcRowMeta, qcRowCtrl],
           ["去重叠独立交易笔数", curEv.total.nIndep + " 笔", curEv.buy.nIndep + " 笔", curEv.sell.nIndep + " 笔"],
           ["5d 净期望 EV (扣0.2%费)", fmtSignedPct(curEv.total.netEv), fmtSignedPct(curEv.buy.netEv), fmtSignedPct(curEv.sell.netEv)],
+          ["5d 最差 5% 均收 (ES_5%)", fmtSignedPct(curEv.total.es5Pct), fmtSignedPct(curEv.buy.es5Pct), fmtSignedPct(curEv.sell.es5Pct)],
           ["随机基准 / 择时超额", fmtSignedPct(curEv.total.randNetEv) + " / " + fmtSignedPct(curEv.total.alphaEv), fmtSignedPct(curEv.buy.randNetEv) + " / " + fmtSignedPct(curEv.buy.alphaEv), fmtSignedPct(curEv.sell.randNetEv) + " / " + fmtSignedPct(curEv.sell.alphaEv)],
           ["第5天定点胜率 (c5) / PF", fmtRate(curEv.total.c5WinRate) + " / " + fmtPf(curEv.total), fmtRate(curEv.buy.c5WinRate) + " / " + fmtPf(curEv.buy), fmtRate(curEv.sell.c5WinRate) + " / " + fmtPf(curEv.sell)],
           ["盈利均赚 / 亏损均亏", fmtWL(curEv.total), fmtWL(curEv.buy), fmtWL(curEv.sell)],
@@ -4841,6 +7100,161 @@
         rNote.textContent = "赚钱期望 EV 按去 5 日重叠独立实盘交易（Open[T] 开盘买 → Close[T+4] 第 5 天收盘卖，每笔实扣 0.20% 双边佣金/印花税/滑点）计算；SELL 列为做空视角净期望，并注明发出卖点后 5 天原股实际均涨跌。1~5d 区间命中随机底分约 75.6%，请以「5d 净期望 EV」「超随机超额」与「盈亏比 PF」为准。";
         bRange.appendChild(rNote);
 
+        // 1.5) 当时盲选推荐策略（事前不知牛熊）vs 事后实际最优策略（5策略真冠军）逐波对账单
+        if (signalFilter !== "sell") {
+          const audit = computeExAnteVsExPostLedger(data, activeBuyFlags, activeSellFlags, {
+            entryMode,
+            mode: engineMode,
+            qcCutPct: quickCutPct,
+          });
+          if (audit) {
+            const bAudit = addBlock(aside, "5策略 · 当时盲选推荐 vs 事后真实最优 对账单" + visTag);
+            const fixedCandidates = [
+              ...(isMergedAside
+                ? [{ lbl: "①AI一买一卖", wan: curEv.buyToSell ? curEv.buyToSell.endWan : null }]
+                : [
+                    { lbl: "①自适应", wan: curEv.adaptiveExit ? curEv.adaptiveExit.endWan : null },
+                    { lbl: "②一买一卖", wan: curEv.buyToSell ? curEv.buyToSell.endWan : null },
+                  ]),
+              { lbl: "③死扛见红", wan: curEv.unlimitedRedExit ? curEv.unlimitedRedExit.endWan : null },
+              { lbl: "④5天见红", wan: curEv.firstRedExit ? curEv.firstRedExit.endWan : null },
+              { lbl: "⑤T+1快跑", wan: curEv.quickCutExit ? curEv.quickCutExit.endWan : null },
+            ].filter((x) => x.wan != null && Number.isFinite(x.wan));
+            fixedCandidates.sort((a, b) => b.wan - a.wan);
+            const topFixed = fixedCandidates[0] || null;
+
+            const auditGrid = document.createElement("div");
+            auditGrid.className = "stk-kpi-grid";
+            [
+              {
+                lbl: "★ 按当时预测动态选策 (不知未来牛熊)",
+                val: audit.exAnteEndWan != null ? ("10万→" + audit.exAnteEndWan.toFixed(1) + "万") : "无买点",
+                sub: audit.exAnteCumPct != null ? ("累计 " + fmtSignedPct(audit.exAnteCumPct, 1) + " · 仅用买点当日已知均线/风险分") : "当前视野暂无买点",
+                cardCls: audit.exAnteCumPct != null ? (audit.exAnteCumPct > 0 ? "ev-pos" : "ev-neg") : "",
+                valCls: audit.exAnteCumPct != null ? (audit.exAnteCumPct > 0 ? "pos" : "neg") : "",
+              },
+              {
+                lbl: "固定单策略最高" + (topFixed ? (" (" + topFixed.lbl + ")") : ""),
+                val: topFixed ? ("10万→" + topFixed.wan.toFixed(1) + "万") : "无买点",
+                sub: topFixed ? ("死守单一策略冠军 " + fmtSignedPct((topFixed.wan / 10 - 1) * 100, 1)) : "—",
+                cardCls: "",
+                valCls: topFixed ? (topFixed.wan >= 10 ? "pos" : "neg") : "",
+              },
+              {
+                lbl: "☆ 事后上帝视角每次选第1 (理论天花板)",
+                val: audit.oracleEndWan != null ? ("10万→" + audit.oracleEndWan.toFixed(1) + "万") : "无买点",
+                sub: audit.oracleCumPct != null ? ("每次事后挑最赚策略 " + fmtSignedPct(audit.oracleCumPct, 1)) : "—",
+                cardCls: "",
+                valCls: "pos",
+              },
+              {
+                lbl: "事前选策命中率 (" + audit.count + "波实战买点)",
+                val: audit.count > 0 ? ("前二优 " + ((audit.top2Cnt / audit.count) * 100).toFixed(0) + "%") : "—",
+                sub: audit.count > 0
+                  ? ("第1名 " + audit.top1Cnt + "/" + audit.count + " · 避开最差 " + audit.avoidWorstCnt + "/" + audit.count)
+                  : "切 1Y / 5Y / All 查看更多波段",
+                cardCls: "",
+                valCls: audit.count > 0 && (audit.top2Cnt / audit.count) >= 0.4 ? "pos" : "",
+              },
+            ].forEach((k) => {
+              const card = document.createElement("div");
+              card.className = "stk-kpi-card" + (k.cardCls ? " " + k.cardCls : "");
+              const lEl = document.createElement("div");
+              lEl.className = "stk-kpi-lbl";
+              lEl.textContent = k.lbl;
+              const vEl = document.createElement("div");
+              vEl.className = "stk-kpi-val" + (k.valCls ? " " + k.valCls : "");
+              vEl.textContent = k.val;
+              const sEl = document.createElement("div");
+              sEl.className = "stk-kpi-sub";
+              sEl.textContent = k.sub;
+              card.appendChild(lEl);
+              card.appendChild(vEl);
+              card.appendChild(sEl);
+              auditGrid.appendChild(card);
+            });
+            bAudit.appendChild(auditGrid);
+
+            if (audit.waves.length > 0) {
+              const wrap = document.createElement("div");
+              wrap.className = "stk-tbl-wrap exante-audit-wrap";
+              wrap.tabIndex = 0;
+              wrap.setAttribute("role", "region");
+              wrap.setAttribute("aria-label", "逐波买点当时推荐策略与事后真实最优策略对账表");
+
+              const tbl = document.createElement("table");
+              tbl.className = "stk-tbl";
+              const thead = document.createElement("thead");
+              const htr = document.createElement("tr");
+              ["买点 & 当时已知态", "当时算出的策略", "事后实际最优", "对账判定"].forEach((h, hi) => {
+                const th = document.createElement("th");
+                th.scope = "col";
+                if (hi === 0) th.style.textAlign = "left";
+                th.textContent = h;
+                htr.appendChild(th);
+              });
+              thead.appendChild(htr);
+              tbl.appendChild(thead);
+
+              const tbody = document.createElement("tbody");
+              audit.waves.slice().reverse().forEach((w) => {
+                const tr = document.createElement("tr");
+                const all5Summary = w.items.map((it) => it.short + " " + fmtSignedPct(it.ret, 1)).join(" | ");
+                tr.title = w.date + " (" + w.stateLabel + ") · 当时理由：" + w.chosenReason + "\n事后5策略实绩：" + all5Summary;
+
+                const th0 = document.createElement("th");
+                th0.scope = "row";
+                const dTxt = document.createTextNode(w.date.slice(2) + " ");
+                const stSpan = document.createElement("span");
+                stSpan.className = "exante-5line";
+                stSpan.textContent = w.stateLabel;
+                th0.appendChild(dTxt);
+                th0.appendChild(stSpan);
+                tr.appendChild(th0);
+
+                const tdPick = document.createElement("td");
+                const pVal = document.createElement("span");
+                pVal.className = toneCls(w.chosenRet);
+                pVal.textContent = w.chosenShort + " " + fmtSignedPct(w.chosenRet, 1);
+                const pSub = document.createElement("span");
+                pSub.className = "exante-5line";
+                pSub.textContent = "拿" + w.chosenHoldDays + "天";
+                tdPick.appendChild(pVal);
+                tdPick.appendChild(pSub);
+                tr.appendChild(tdPick);
+
+                const tdBest = document.createElement("td");
+                const bVal = document.createElement("span");
+                bVal.className = toneCls(w.bestRet);
+                bVal.textContent = w.bestShort + " " + fmtSignedPct(w.bestRet, 1);
+                const bSub = document.createElement("span");
+                bSub.className = "exante-5line";
+                bSub.textContent = "最差:" + w.worstShort + fmtSignedPct(w.worstRet, 0);
+                tdBest.appendChild(bVal);
+                tdBest.appendChild(bSub);
+                tr.appendChild(tdBest);
+
+                const tdVer = document.createElement("td");
+                const tag = document.createElement("span");
+                tag.className = "exante-tag " + w.matchTone;
+                tag.textContent = w.matchLabel;
+                tdVer.appendChild(tag);
+                tr.appendChild(tdVer);
+
+                tbody.appendChild(tr);
+              });
+              tbl.appendChild(tbody);
+              wrap.appendChild(tbl);
+              bAudit.appendChild(wrap);
+            }
+
+            const aNote = document.createElement("div");
+            aNote.className = "note";
+            aNote.textContent = "左列「当时算出的策略」严格只用买点当天已知的过去60日均线位置、斜率、低频狙击与宏观风险分（完全不知后续涨跌）；右列「事后实际最优」为走完后回头看5种策略里的真冠军（悬停任一行或K线▲买点可看5种策略完整实绩）。";
+            bAudit.appendChild(aNote);
+          }
+        }
+
         // 2) 所在板块景气与相对强弱分析
         const sa = data.sector_analysis;
         if (sa) {
@@ -4848,7 +7262,7 @@
           const pills = document.createElement("div");
           pills.className = "stk-badge-row";
           const pReg = document.createElement("span");
-          pReg.className = "stk-pill " + (sa.regime_tone === "bull" ? (isCn ? "bear" : "bull") : sa.regime_tone === "bear" ? (isCn ? "bull" : "bear") : "");
+          pReg.className = "stk-pill " + (sa.regime_tone === "bull" ? "bull" : sa.regime_tone === "bear" ? "bear" : "");
           pReg.textContent = sa.sector_regime || "区间轮动";
           pills.appendChild(pReg);
           const pPos = document.createElement("span");
@@ -5100,7 +7514,7 @@
               const td = document.createElement("td");
               td.textContent = txt;
               if (cIdx === 5 && h15 != null) {
-                td.className = h15 === 1 ? (isCn ? "stk-neg" : "stk-pos") : "";
+                td.className = h15 === 1 ? "stk-pos" : "";
               }
               tr.appendChild(td);
             });
@@ -6231,16 +8645,35 @@
 
         el.textContent = "";
         el.style.color = "";
-        el.dataset.state = buySig ? "buy" : sellSig ? "sell" : "hold";
+        const aiLive = flags && flags.aiMerged ? (flags.live || null) : null;
+        const aiSellKind = sellSig && sellFlags && sellFlags.kinds ? sellFlags.kinds[idx] : null;
+        const aiHolding = Boolean(!buySig && !sellSig && aiLive && aiLive.holding);
+        const aiNextOpenSell = aiHolding && aiLive.nextOpenExit ? aiLive.nextOpenExit : null;
+        el.dataset.state = buySig ? "buy" : (sellSig || aiNextOpenSell) ? "sell" : "hold";
 
         const act = document.createElement("span");
         act.className = "live-action";
         act.textContent = buySig
           ? "▲ 今日买入 BUY"
           : sellSig
-            ? "▼ 今日卖出 SELL"
-            : (engineMode === "low" ? "低频待机 HOLD" : "今日观望 HOLD");
+            ? ("▼ 今日卖出 SELL" + (aiSellKind ? "（" + (AI_EXIT_KIND_LABEL[aiSellKind] || aiSellKind) + "）" : ""))
+            : aiNextOpenSell
+              ? ("▼ 明日开盘卖出 SELL（" + (AI_EXIT_KIND_LABEL[aiNextOpenSell] || aiNextOpenSell) + "）")
+              : aiHolding
+                ? "持有中 HOLD"
+                : (engineMode === "low" ? "低频待机 空仓" : "今日观望 空仓");
         el.appendChild(act);
+
+        if (aiHolding) {
+          const hSpan = document.createElement("span");
+          hSpan.className = "live-meta";
+          const stopLbl = aiLive.stopKind === "trail" ? "止盈线 " : "止损线 ";
+          hSpan.textContent = aiLive.entryDate.slice(5) + " 买入 " + (aiLive.curRetPct >= 0 ? "+" : "−") + Math.abs(aiLive.curRetPct).toFixed(1) + "%" +
+            " · " + stopLbl + aiLive.stopPx.toFixed(2) +
+            (aiLive.stopDistPct != null ? " (" + aiLive.stopDistPct.toFixed(1) + "%)" : "");
+          hSpan.title = "AI 最终信号仍在持仓：收盘跌破该价位即发卖出（保本/吊灯移动止盈随最高价上移）；另模型卖点或横盘滞涨也会触发卖出";
+          el.appendChild(hSpan);
+        }
 
         const dt = document.createElement("span");
         dt.className = "live-meta";
@@ -6256,10 +8689,32 @@
           el.appendChild(pr);
         }
 
+        const regInfoLive = computeDataRegimeInfo(data);
+        const liveRegNow = (rw && rw.regime_code) || (regInfoLive ? regInfoLive.regimeCol[idx] : null);
+        const liveRegLbl = (rw && rw.regime_label) || (
+          liveRegNow === "bull" ? "多头主升期"
+            : liveRegNow === "bear" ? "空头防守期"
+              : liveRegNow === "dividend" ? "红利慢牛期"
+                : liveRegNow === "range" ? "震荡轮动期" : null
+        );
+        const liveRegPlay = (rw && rw.regime_playbook) || (
+          liveRegNow === "bull" ? "宽吊灯吃趋势"
+            : liveRegNow === "bear" ? "仅低频狙击+快锁反弹"
+              : liveRegNow === "dividend" ? "去15d横盘洗盘"
+                : liveRegNow === "range" ? "封顶防回吐" : ""
+        );
+        if (liveRegLbl) {
+          const regSpan = document.createElement("span");
+          regSpan.className = "live-meta";
+          regSpan.textContent = "【" + liveRegLbl + "】" + liveRegPlay;
+          el.appendChild(regSpan);
+        }
+
         if ((buySig || sellSig) && rw) {
           const rSpan = document.createElement("span");
           rSpan.className = "live-meta";
-          rSpan.textContent = "仓位≤" + Math.round(Number(rw.active_cap_if_triggered_pct || 0)) + "% 止损-" + Number(rw.stop_loss_pct || 0).toFixed(1) + "%";
+          const trailTxt = rw.chandelier_trail_pct != null ? (" 吊灯-" + Number(rw.chandelier_trail_pct).toFixed(1) + "%") : "";
+          rSpan.textContent = "仓位≤" + Math.round(Number(rw.active_cap_if_triggered_pct || 0)) + "% 止损-" + Number(rw.stop_loss_pct || 0).toFixed(1) + "%" + trailTxt;
           el.appendChild(rSpan);
         } else if (rw && rw.drift_tripped) {
           const dSpan = document.createElement("span");
@@ -6512,6 +8967,7 @@
         const cfg = MARKETS[marketKey] || MARKETS.spy;
         const seq = ++loadSeq;
         activeMarket = cfg.key;
+        syncColorConvention(cfg.key);
         closeSignalPopover();
         closeEventPopover();
 
@@ -6534,8 +8990,8 @@
           window.history.pushState({}, "", targetPath);
         } else if (window.location.pathname !== targetPath) {
           window.history.replaceState({}, "", targetPath);
-        if (I18N) I18N.refreshSwitcherLinks();
         }
+        if (I18N) I18N.refreshSwitcherLinks();
 
         document.title = cfg.docTitle;
         document.querySelector("#page-title").textContent = cfg.title;
@@ -6645,9 +9101,9 @@
       const asideTablist = document.querySelector("#aside-tablist");
       const asideTitleEl = document.querySelector("#aside-title");
       const asideTabDefs = [
-        { key: "chat", tab: document.querySelector("#tab-chat-btn"), panel: document.querySelector("#chat-view"), title: "AI 群聊研判 · DeepSeek × Qwen" },
-        { key: "news", tab: document.querySelector("#tab-news-btn"), panel: document.querySelector("#news-view"), title: "新闻与 5 日预测参考资料" },
-        { key: "stats", tab: document.querySelector("#tab-stats-btn"), panel: document.querySelector("#stats-view"), title: "历史回测统计" },
+        { key: "chat", tab: document.querySelector("#tab-chat-btn"), panel: document.querySelector("#chat-view"), title: tr("AI 群聊研判 · DeepSeek × Qwen", "AI group chat · DeepSeek × Qwen") },
+        { key: "news", tab: document.querySelector("#tab-news-btn"), panel: document.querySelector("#news-view"), title: tr("新闻与 5 日预测参考资料", "News & 5-day forecast context") },
+        { key: "stats", tab: document.querySelector("#tab-stats-btn"), panel: document.querySelector("#stats-view"), title: tr("历史回测统计", "Backtest statistics") },
       ];
 
       function switchAsideTab(targetKey, { moveFocus = false } = {}) {
@@ -6850,10 +9306,139 @@
           marketTabsScroller.scrollBy({ left: Math.max(220, marketTabsScroller.clientWidth * 0.65), behavior: "smooth" });
         });
       }
+
+      // 策略卡片单行横向滚动条：滚轮横滚 + 左右按钮 + 边缘渐隐兜底 + 按钮状态同步
+      const metricsSliderShell = document.querySelector("#metrics-slider-shell");
+      const metricsScroller = document.querySelector("#rule");
+      const metricsPrevBtn = document.querySelector("#metrics-prev");
+      const metricsNextBtn = document.querySelector("#metrics-next");
+      const metricsStatusEl = document.querySelector("#metrics-carousel-status");
+      let metricsEdgeObserver = null;
+      let metricsScrollRaf = 0;
+      let metricsSettleTimer = 0;
+      let metricsLastAnnounced = -1;
+      const metricsMotionQuery = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+
+      function bindMetricsOverflowHints(scroller) {
+        if (!scroller || CSS.supports("animation-timeline", "scroll()")) return;
+        if (metricsEdgeObserver) { metricsEdgeObserver.disconnect(); metricsEdgeObserver = null; }
+        const first = scroller.firstElementChild;
+        const last = scroller.lastElementChild;
+        if (!first || !last) return;
+        metricsEdgeObserver = new IntersectionObserver((entries) => {
+          for (const { target, intersectionRatio } of entries) {
+            scroller.classList.toggle(target === first ? "more-start" : "more-end", intersectionRatio < 1);
+          }
+        }, { root: scroller, threshold: 1, rootMargin: "1px" });
+        metricsEdgeObserver.observe(first);
+        metricsEdgeObserver.observe(last);
+      }
+
+      function updateMetricsNavState(announce = false) {
+        if (!metricsScroller || !metricsSliderShell) return;
+        const maxScroll = Math.max(0, metricsScroller.scrollWidth - metricsScroller.clientWidth);
+        const hasOverflow = maxScroll > 4;
+        metricsSliderShell.dataset.overflow = hasOverflow ? "true" : "false";
+        const canPrev = hasOverflow && metricsScroller.scrollLeft > 2;
+        const canNext = hasOverflow && metricsScroller.scrollLeft < maxScroll - 2;
+        if (metricsPrevBtn && metricsNextBtn) {
+          const prevWasFocused = document.activeElement === metricsPrevBtn;
+          const nextWasFocused = document.activeElement === metricsNextBtn;
+          metricsPrevBtn.disabled = !canPrev;
+          metricsNextBtn.disabled = !canNext;
+          if (prevWasFocused && metricsPrevBtn.disabled && !metricsNextBtn.disabled) {
+            metricsNextBtn.focus();
+          } else if (nextWasFocused && metricsNextBtn.disabled && !metricsPrevBtn.disabled) {
+            metricsPrevBtn.focus();
+          }
+        }
+        if (announce && metricsStatusEl) {
+          const cards = metricsScroller.querySelectorAll(":scope > .hero-card");
+          if (cards.length > 0) {
+            let nearestIdx = 0;
+            let bestDist = Infinity;
+            const viewLeft = metricsScroller.scrollLeft;
+            cards.forEach((c, idx) => {
+              const dist = Math.abs(c.offsetLeft - viewLeft);
+              if (dist < bestDist) { bestDist = dist; nearestIdx = idx; }
+            });
+            if (nearestIdx !== metricsLastAnnounced) {
+              metricsLastAnnounced = nearestIdx;
+              metricsStatusEl.textContent = "已定位到第 " + (nearestIdx + 1) + " 张策略卡片，共 " + cards.length + " 张";
+            }
+          }
+        }
+      }
+
+      function syncMetricsSlider(rebindObserver = false) {
+        if (!metricsScroller) return;
+        if (rebindObserver) bindMetricsOverflowHints(metricsScroller);
+        requestAnimationFrame(() => updateMetricsNavState(false));
+      }
+      window.syncMetricsSlider = syncMetricsSlider;
+
+      if (metricsScroller) {
+        const scrollMetricsByCard = (dir) => {
+          const firstCard = metricsScroller.querySelector(":scope > .hero-card");
+          const gap = parseFloat(getComputedStyle(metricsScroller).columnGap || getComputedStyle(metricsScroller).gap || "8") || 8;
+          const step = firstCard ? (firstCard.offsetWidth + gap) : Math.max(300, metricsScroller.clientWidth * 0.75);
+          const behavior = metricsMotionQuery && metricsMotionQuery.matches ? "auto" : "smooth";
+          metricsScroller.scrollBy({ left: dir * step, behavior });
+        };
+        if (metricsPrevBtn) {
+          metricsPrevBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            scrollMetricsByCard(-1);
+          });
+        }
+        if (metricsNextBtn) {
+          metricsNextBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            scrollMetricsByCard(1);
+          });
+        }
+        metricsScroller.addEventListener("wheel", (e) => {
+          if (metricsScroller.scrollWidth <= metricsScroller.clientWidth + 2) return;
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+            e.preventDefault();
+            metricsScroller.scrollBy({ left: e.deltaY, behavior: "auto" });
+          }
+        }, { passive: false });
+        const hasScrollEnd = "onscrollend" in window;
+        metricsScroller.addEventListener("scroll", () => {
+          if (!metricsScrollRaf) {
+            metricsScrollRaf = requestAnimationFrame(() => {
+              metricsScrollRaf = 0;
+              updateMetricsNavState(false);
+            });
+          }
+          if (!hasScrollEnd) {
+            clearTimeout(metricsSettleTimer);
+            metricsSettleTimer = setTimeout(() => updateMetricsNavState(true), 140);
+          }
+        }, { passive: true });
+        if (hasScrollEnd) {
+          metricsScroller.addEventListener("scrollend", () => updateMetricsNavState(true), { passive: true });
+        }
+        if (typeof ResizeObserver === "function") {
+          const ro = new ResizeObserver(() => updateMetricsNavState(false));
+          ro.observe(metricsScroller);
+        }
+      }
       const backIndexBtn = document.querySelector("#back-index-btn");
       if (backIndexBtn) {
         backIndexBtn.addEventListener("click", () => {
           loadMarket("qqq", { pushHistory: true });
+        });
+      }
+
+      const toggleRegimesBtn = document.querySelector("#toggle-regimes");
+      if (toggleRegimesBtn) {
+        toggleRegimesBtn.addEventListener("click", () => {
+          regimesEnabled = !regimesEnabled;
+          toggleRegimesBtn.classList.toggle("active", regimesEnabled);
+          toggleRegimesBtn.setAttribute("aria-pressed", String(regimesEnabled));
+          renderRegimeBackground();
         });
       }
 
@@ -6957,6 +9542,31 @@
         "/600584": "changdian",
         "/600584.ss": "changdian",
         "/jcet": "changdian",
+        "/saiwei": "saiwei",
+        "/300456": "saiwei",
+        "/300456.sz": "saiwei",
+        "/silex": "saiwei",
+        "/changshan": "changshan",
+        "/000158": "changshan",
+        "/000158.sz": "changshan",
+        "/csbm": "changshan",
+        "/wangsu": "wangsu",
+        "/300017": "wangsu",
+        "/300017.sz": "wangsu",
+        "/ws": "wangsu",
+        "/sanhua": "sanhua",
+        "/002050": "sanhua",
+        "/002050.sz": "sanhua",
+        "/shzk": "sanhua",
+        "/guojifucai": "guojifucai",
+        "/301526": "guojifucai",
+        "/301526.sz": "guojifucai",
+        "/cpic": "guojifucai",
+        "/gjfc": "guojifucai",
+        "/fenghua": "fenghua",
+        "/000636": "fenghua",
+        "/000636.sz": "fenghua",
+        "/fhgk": "fenghua",
       };
       const resolveMarketFromLocation = () => {
         const stripped = I18N ? I18N.stripPrefix(window.location.pathname) : window.location.pathname;
@@ -6971,7 +9581,180 @@
       });
       const initialMarket = resolveMarketFromLocation();
       loadMarket(MARKETS[initialMarket] ? initialMarket : "spy");
+
+      // Truncated single-line text hover/focus/tap full-text tooltip (popover="hint" + WCAG 1.4.13)
+      (() => {
+        const TRUNC_SEL = ".hero-card-title, .hero-legend-item, #question, #readout, .aside-title, .sig-pop-title";
+        const tip = document.getElementById("trunc-tooltip");
+        if (!tip) return;
+        const supportsPopover = typeof tip.showPopover === "function" && Object.hasOwn(HTMLElement.prototype, "popover");
+        let activeEl = null;
+        let hideTimer = 0;
+
+        const isTruncated = (el) => el && el.scrollWidth > el.clientWidth + 1;
+        const getFullText = (el) => (el.textContent || "").replace(/\s+/g, " ").trim();
+
+        const syncTruncState = (el) => {
+          if (!el || !el.isConnected) return;
+          const trunc = isTruncated(el);
+          el.classList.toggle("is-truncated", trunc);
+          if (trunc) {
+            if (!el.hasAttribute("tabindex") && !/^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) {
+              el.setAttribute("tabindex", "0");
+              el.dataset.truncTab = "1";
+            }
+          } else if (el.dataset.truncTab === "1") {
+            el.removeAttribute("tabindex");
+            delete el.dataset.truncTab;
+          }
+        };
+
+        const syncAllTrunc = () => {
+          document.querySelectorAll(TRUNC_SEL).forEach(syncTruncState);
+        };
+
+        const positionTip = (el) => {
+          const rect = el.getBoundingClientRect();
+          const tipRect = tip.getBoundingClientRect();
+          const pad = 8;
+          const gap = 6;
+          let top = rect.top - tipRect.height - gap;
+          if (top < pad) {
+            top = Math.min(window.innerHeight - tipRect.height - pad, rect.bottom + gap);
+          }
+          let left = rect.left + (rect.width - tipRect.width) / 2;
+          left = Math.max(pad, Math.min(window.innerWidth - tipRect.width - pad, left));
+          tip.style.top = Math.round(top) + "px";
+          tip.style.left = Math.round(left) + "px";
+        };
+
+        const hideTip = (immediate) => {
+          clearTimeout(hideTimer);
+          const doHide = () => {
+            if (supportsPopover) {
+              try {
+                if (tip.matches(":popover-open")) tip.hidePopover();
+              } catch (_) {}
+            }
+            tip.classList.remove("is-open");
+            activeEl = null;
+          };
+          if (immediate) doHide();
+          else hideTimer = setTimeout(doHide, 140);
+        };
+
+        const showTip = (el) => {
+          syncTruncState(el);
+          if (!isTruncated(el)) {
+            if (activeEl === el) hideTip(true);
+            return;
+          }
+          const text = getFullText(el);
+          if (!text) return;
+          clearTimeout(hideTimer);
+          activeEl = el;
+          tip.textContent = text;
+          tip.style.top = "-9999px";
+          tip.style.left = "-9999px";
+          if (supportsPopover) {
+            try {
+              if (!tip.matches(":popover-open")) tip.showPopover();
+            } catch (_) {
+              tip.classList.add("is-open");
+            }
+          } else {
+            tip.classList.add("is-open");
+          }
+          positionTip(el);
+        };
+
+        document.addEventListener("pointerover", (e) => {
+          if (e.pointerType === "touch") return;
+          const target = e.target && e.target.closest ? e.target.closest(TRUNC_SEL) : null;
+          if (target) {
+            showTip(target);
+          } else if (e.target === tip || tip.contains(e.target)) {
+            clearTimeout(hideTimer);
+          }
+        });
+
+        document.addEventListener("pointerout", (e) => {
+          if (e.pointerType === "touch") return;
+          const from = e.target && e.target.closest ? e.target.closest(TRUNC_SEL) : null;
+          const to = e.relatedTarget;
+          if (to && (to === tip || tip.contains(to))) return;
+          if (from && from === activeEl && (!to || !from.contains(to))) {
+            hideTip(false);
+          } else if ((e.target === tip || tip.contains(e.target)) && (!to || !tip.contains(to))) {
+            if (to && activeEl && (to === activeEl || activeEl.contains(to))) return;
+            hideTip(false);
+          }
+        });
+
+        document.addEventListener("focusin", (e) => {
+          const target = e.target && e.target.closest ? e.target.closest(TRUNC_SEL) : null;
+          if (target) showTip(target);
+        });
+
+        document.addEventListener("focusout", (e) => {
+          const target = e.target && e.target.closest ? e.target.closest(TRUNC_SEL) : null;
+          if (target && target === activeEl) hideTip(true);
+        });
+
+        document.addEventListener("click", (e) => {
+          const target = e.target && e.target.closest ? e.target.closest(TRUNC_SEL) : null;
+          if (target && isTruncated(target)) {
+            if (activeEl === target && (tip.classList.contains("is-open") || (supportsPopover && tip.matches(":popover-open")))) {
+              hideTip(true);
+            } else {
+              showTip(target);
+            }
+          } else if (activeEl && !tip.contains(e.target)) {
+            hideTip(true);
+          }
+        });
+
+        document.addEventListener("keydown", (e) => {
+          if (e.key === "Escape" && activeEl) hideTip(true);
+        });
+
+        window.addEventListener("scroll", () => { if (activeEl) hideTip(true); }, { passive: true, capture: true });
+        window.addEventListener("resize", () => {
+          syncAllTrunc();
+          if (activeEl) positionTip(activeEl);
+        }, { passive: true });
+
+        if (typeof ResizeObserver === "function") {
+          const ro = new ResizeObserver((entries) => {
+            for (const entry of entries) syncTruncState(entry.target);
+          });
+          const observeAll = () => {
+            document.querySelectorAll(TRUNC_SEL).forEach((el) => {
+              if (!el.dataset.truncObs) {
+                el.dataset.truncObs = "1";
+                ro.observe(el);
+              }
+              syncTruncState(el);
+            });
+          };
+          observeAll();
+          if (typeof MutationObserver === "function") {
+            let rafId = 0;
+            const mo = new MutationObserver(() => {
+              if (rafId) return;
+              rafId = requestAnimationFrame(() => {
+                rafId = 0;
+                observeAll();
+              });
+            });
+            mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+          }
+        } else {
+          syncAllTrunc();
+        }
+      })();
     });
   </script>
+  <div id="trunc-tooltip" class="trunc-tooltip" popover="hint" role="tooltip" aria-hidden="true"></div>
 </body>
 </html>

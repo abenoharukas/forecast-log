@@ -62,6 +62,8 @@ ARCHETYPE_ORDER: tuple[str, ...] = (
     "fiberglass_new_materials",
     "cash_defensive_medical",
     "apple_consumer_electronics",
+    "cn_ai_software_cloud",
+    "passive_components",
 )
 
 # Sector-specific loss profiles (grounded in economic horizon & volatility structure)
@@ -121,6 +123,22 @@ ARCHETYPE_LOSS_PROFILE: dict[str, dict[str, Any]] = {
         "w_swing": 0.45, "w_pnl": 0.75, "turn_pen": 0.16,
         "use_20d_embargo": True,
         "allowed_thresholds": [("q85_88", 0.85, 0.88), ("q85_93", 0.85, 0.93), ("q78_95", 0.78, 0.95)],
+    },
+    "cn_ai_software_cloud": {
+        "style": "cyclical_trend_20d",
+        "w_r5": 0.28, "w_r10": 0.37, "w_r20": 0.35,
+        "w_rank": 0.35, "rank_horizon": 10, "rank_thr": 0.018,
+        "w_swing": 0.38, "w_pnl": 0.85, "turn_pen": 0.20,
+        "use_20d_embargo": True,
+        "allowed_thresholds": [("q82_90", 0.82, 0.90), ("q85_88", 0.85, 0.88), ("q85_93", 0.85, 0.93), ("q78_95", 0.78, 0.95)],
+    },
+    "passive_components": {
+        "style": "balanced_swing_trend",
+        "w_r5": 0.40, "w_r10": 0.35, "w_r20": 0.25,
+        "w_rank": 0.40, "rank_horizon": 5, "rank_thr": 0.015,
+        "w_swing": 0.45, "w_pnl": 0.75, "turn_pen": 0.16,
+        "use_20d_embargo": True,
+        "allowed_thresholds": [("q82_90", 0.82, 0.90), ("q85_88", 0.85, 0.88), ("q85_93", 0.85, 0.93), ("q78_95", 0.78, 0.95)],
     },
 }
 

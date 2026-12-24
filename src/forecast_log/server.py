@@ -116,6 +116,12 @@ PAGES = {
     "/jiuan": "web/points.html",
     "/jingce": "web/points.html",
     "/changdian": "web/points.html",
+    "/saiwei": "web/points.html",
+    "/changshan": "web/points.html",
+    "/wangsu": "web/points.html",
+    "/sanhua": "web/points.html",
+    "/guojifucai": "web/points.html",
+    "/fenghua": "web/points.html",
 }
 
 # 路径本身携带市场，前端据此选中标签页
@@ -145,6 +151,12 @@ MARKET_PATHS = {
     "/jiuan": "jiuan",
     "/jingce": "jingce",
     "/changdian": "changdian",
+    "/saiwei": "saiwei",
+    "/changshan": "changshan",
+    "/wangsu": "wangsu",
+    "/sanhua": "sanhua",
+    "/guojifucai": "guojifucai",
+    "/fenghua": "fenghua",
 }
 
 LEGACY_MARKET = {"ndx": "/spy", "spy": "/spy", "qqq": "/qqq", "ssec": "/a-shares"}
@@ -308,6 +320,43 @@ LEGACY = {
     "/600584.ss": "/changdian",
     "/600584.sh": "/changdian",
     "/jcet": "/changdian",
+    "/stocks/saiwei": "/saiwei",
+    "/stocks/300456": "/saiwei",
+    "/stocks/300456.sz": "/saiwei",
+    "/300456": "/saiwei",
+    "/300456.sz": "/saiwei",
+    "/silex": "/saiwei",
+    "/stocks/changshan": "/changshan",
+    "/stocks/000158": "/changshan",
+    "/stocks/000158.sz": "/changshan",
+    "/000158": "/changshan",
+    "/000158.sz": "/changshan",
+    "/csbm": "/changshan",
+    "/stocks/wangsu": "/wangsu",
+    "/stocks/300017": "/wangsu",
+    "/stocks/300017.sz": "/wangsu",
+    "/300017": "/wangsu",
+    "/300017.sz": "/wangsu",
+    "/ws": "/wangsu",
+    "/stocks/sanhua": "/sanhua",
+    "/stocks/002050": "/sanhua",
+    "/stocks/002050.sz": "/sanhua",
+    "/002050": "/sanhua",
+    "/002050.sz": "/sanhua",
+    "/shzk": "/sanhua",
+    "/stocks/guojifucai": "/guojifucai",
+    "/stocks/301526": "/guojifucai",
+    "/stocks/301526.sz": "/guojifucai",
+    "/301526": "/guojifucai",
+    "/301526.sz": "/guojifucai",
+    "/cpic": "/guojifucai",
+    "/gjfc": "/guojifucai",
+    "/stocks/fenghua": "/fenghua",
+    "/stocks/000636": "/fenghua",
+    "/stocks/000636.sz": "/fenghua",
+    "/000636": "/fenghua",
+    "/000636.sz": "/fenghua",
+    "/fhgk": "/fenghua",
 }
 
 # 顶层静态资源：/theme.css → /web/theme.css
@@ -523,9 +572,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             self.close_connection = True
 
+    def end_headers(self) -> None:
         if getattr(self, "_content_lang", None):
             self.send_header("Content-Language", self._content_lang)
-    def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
         self.send_header("Pragma", "no-cache")
         self.send_header("Expires", "0")
@@ -574,10 +623,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _send_redirect(self, location: str, status: int = 301, vary_lang: bool = False) -> None:
         self.send_response(status)
+        self.send_header("Location", location)
         if vary_lang:
             self.send_header("Cache-Control", "no-store")
             self.send_header("Vary", "Cookie, Accept-Language")
-        self.send_header("Location", location)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -840,7 +889,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         clean = path.rstrip("/") or "/"
 
-        # 旧 /web/points.html?market=qqq 也要落到 /qqq
+        # 旧 /web/points.html?market=qqq 也要落到 /{lang}/qqq
         if clean in ("/web/points.html", "/points.html"):
             market = dict(p.split("=", 1) for p in query.split("&") if "=" in p).get("market")
             self._redirect_localized(self._detect_lang(), LEGACY_MARKET.get(market or "", "/spy"))

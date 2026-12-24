@@ -62,6 +62,12 @@ const MARKET_BY_SLUG = {
   jiuan: "jiuan",
   jingce: "jingce",
   changdian: "changdian",
+  saiwei: "saiwei",
+  changshan: "changshan",
+  wangsu: "wangsu",
+  sanhua: "sanhua",
+  guojifucai: "guojifucai",
+  fenghua: "fenghua",
 };
 const INSTRUMENT = {
   ndx: "^NDX",
@@ -87,6 +93,12 @@ const INSTRUMENT = {
   jiuan: "002432.SZ",
   jingce: "300567.SZ",
   changdian: "600584.SS",
+  saiwei: "300456.SZ",
+  changshan: "000158.SZ",
+  wangsu: "300017.SZ",
+  sanhua: "002050.SZ",
+  guojifucai: "301526.SZ",
+  fenghua: "000636.SZ",
 };
 const HORIZON = 5;
 const HOLDOUT = "2015-01-01";
@@ -120,6 +132,12 @@ const PAGES = {
   "/jiuan": "/web/points.html",
   "/jingce": "/web/points.html",
   "/changdian": "/web/points.html",
+  "/saiwei": "/web/points.html",
+  "/changshan": "/web/points.html",
+  "/wangsu": "/web/points.html",
+  "/sanhua": "/web/points.html",
+  "/guojifucai": "/web/points.html",
+  "/fenghua": "/web/points.html",
 };
 
 const LEGACY_MARKET = { ndx: "/spy", spy: "/spy", qqq: "/qqq", ssec: "/a-shares" };
@@ -282,9 +300,47 @@ const LEGACY = {
   "/600584.ss": "/changdian",
   "/600584.sh": "/changdian",
   "/jcet": "/changdian",
+  "/stocks/saiwei": "/saiwei",
+  "/stocks/300456": "/saiwei",
+  "/stocks/300456.sz": "/saiwei",
+  "/300456": "/saiwei",
+  "/300456.sz": "/saiwei",
+  "/silex": "/saiwei",
+  "/stocks/changshan": "/changshan",
+  "/stocks/000158": "/changshan",
+  "/stocks/000158.sz": "/changshan",
+  "/000158": "/changshan",
+  "/000158.sz": "/changshan",
+  "/csbm": "/changshan",
+  "/stocks/wangsu": "/wangsu",
+  "/stocks/300017": "/wangsu",
+  "/stocks/300017.sz": "/wangsu",
+  "/300017": "/wangsu",
+  "/300017.sz": "/wangsu",
+  "/ws": "/wangsu",
+  "/stocks/sanhua": "/sanhua",
+  "/stocks/002050": "/sanhua",
+  "/stocks/002050.sz": "/sanhua",
+  "/002050": "/sanhua",
+  "/002050.sz": "/sanhua",
+  "/shzk": "/sanhua",
+  "/stocks/guojifucai": "/guojifucai",
+  "/stocks/301526": "/guojifucai",
+  "/stocks/301526.sz": "/guojifucai",
+  "/301526": "/guojifucai",
+  "/301526.sz": "/guojifucai",
+  "/cpic": "/guojifucai",
+  "/gjfc": "/guojifucai",
+  "/stocks/fenghua": "/fenghua",
+  "/stocks/000636": "/fenghua",
+  "/stocks/000636.sz": "/fenghua",
+  "/000636": "/fenghua",
+  "/000636.sz": "/fenghua",
+  "/fhgk": "/fenghua",
 };
 
 const ASSET_FILES = new Set(["/theme.css", "/theme.js", "/i18n.js", "/ctxbar.js"]);
+const ASSET_DIRS = ["/fonts/", "/vendor/"];
 const LANGS = new Set(["zh", "en"]);
 
 function detectPreferredLang(request) {
@@ -312,7 +368,6 @@ function localizedRedirect(lang, targetPath, search) {
     },
   });
 }
-const ASSET_DIRS = ["/fonts/", "/vendor/"];
 
 const PRICE_COLUMNS = new Set(["open", "high", "low", "close"]);
 const ARRAY_COLUMNS = [
@@ -376,9 +431,12 @@ export default {
       return localizedRedirect(lang, LEGACY[routePath], url.search);
     }
 
-    const assetPath = ASSET_FILES.has(clean) || ASSET_DIRS.some((d) => clean.startsWith(d))
-      ? `/web${clean}`
-      : PAGES[clean];
+    if (ASSET_FILES.has(clean) || ASSET_DIRS.some((d) => clean.startsWith(d))) {
+      const res = await env.ASSETS.fetch(new Request(new URL(`/web${clean}`, url), request));
+      const headers = new Headers(res.headers);
+      headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
+      return new Response(res.body, { status: res.status, headers });
+    }
 
     if (PAGES[routePath]) {
       if (!pageLang) {
@@ -386,8 +444,8 @@ export default {
       }
       const res = await env.ASSETS.fetch(new Request(new URL(PAGES[routePath], url), request));
       const headers = new Headers(res.headers);
-      headers.set("Content-Language", pageLang === "zh" ? "zh-CN" : "en");
       headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
+      headers.set("Content-Language", pageLang === "zh" ? "zh-CN" : "en");
       return new Response(res.body, { status: res.status, headers });
     }
 
@@ -1307,7 +1365,7 @@ async function getDbState(db) {
                 MAX(s.fetched_at) AS fetched_at,
                 SUM(CASE WHEN COALESCE(b.is_closed, 1) = 0 THEN 1 ELSE 0 END) AS unclosed_count
          FROM signals s
-         LEFT JOIN bars b ON b.symbol = CASE s.market WHEN 'ndx' THEN '^NDX' WHEN 'spy' THEN 'SPY' WHEN 'qqq' THEN 'QQQ' WHEN 'minimax' THEN '0100.HK' WHEN 'changjiang' THEN '600900.SS' WHEN 'xiangnong' THEN '300475.SZ' WHEN 'haiguang' THEN '688041.SS' WHEN 'changxin' THEN '688825.SS' WHEN 'jushi' THEN '600176.SS' WHEN 'shuguang' THEN '603019.SS' WHEN 'hudian' THEN '002463.SZ' WHEN 'tongfu' THEN '002156.SZ' WHEN 'baiwei' THEN '688525.SS' WHEN 'zhaoshang' THEN '601872.SS' WHEN 'zhaoyi' THEN '603986.SS' WHEN 'dongshan' THEN '002384.SZ' WHEN 'lixun' THEN '002475.SZ' WHEN 'pengding' THEN '002938.SZ' WHEN 'shenghong' THEN '300476.SZ' WHEN 'jiuan' THEN '002432.SZ' WHEN 'jingce' THEN '300567.SZ' WHEN 'changdian' THEN '600584.SS' ELSE '000001.SS' END
+         LEFT JOIN bars b ON b.symbol = CASE s.market WHEN 'ndx' THEN '^NDX' WHEN 'spy' THEN 'SPY' WHEN 'qqq' THEN 'QQQ' WHEN 'minimax' THEN '0100.HK' WHEN 'changjiang' THEN '600900.SS' WHEN 'xiangnong' THEN '300475.SZ' WHEN 'haiguang' THEN '688041.SS' WHEN 'changxin' THEN '688825.SS' WHEN 'jushi' THEN '600176.SS' WHEN 'shuguang' THEN '603019.SS' WHEN 'hudian' THEN '002463.SZ' WHEN 'tongfu' THEN '002156.SZ' WHEN 'baiwei' THEN '688525.SS' WHEN 'zhaoshang' THEN '601872.SS' WHEN 'zhaoyi' THEN '603986.SS' WHEN 'dongshan' THEN '002384.SZ' WHEN 'lixun' THEN '002475.SZ' WHEN 'pengding' THEN '002938.SZ' WHEN 'shenghong' THEN '300476.SZ' WHEN 'jiuan' THEN '002432.SZ' WHEN 'jingce' THEN '300567.SZ' WHEN 'changdian' THEN '600584.SS' WHEN 'saiwei' THEN '300456.SZ' WHEN 'changshan' THEN '000158.SZ' WHEN 'wangsu' THEN '300017.SZ' WHEN 'sanhua' THEN '002050.SZ' WHEN 'guojifucai' THEN '301526.SZ' WHEN 'fenghua' THEN '000636.SZ' ELSE '000001.SS' END
                           AND b.date = s.date
          GROUP BY s.market`,
       },
@@ -1620,6 +1678,8 @@ const FUYAO_SYMBOL_MAP = {
   "512480.SS": ["etf", "512480.SH"],
   "515880.SS": ["etf", "515880.SH"],
   "512170.SS": ["etf", "512170.SH"],
+  "512720.SS": ["etf", "512720.SH"],
+  "515700.SS": ["etf", "515700.SH"],
   "159915.SZ": ["etf", "159915.SZ"],
   "159732.SZ": ["etf", "159732.SZ"],
 };

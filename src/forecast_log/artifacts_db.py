@@ -54,6 +54,12 @@ STOCK_INSTRUMENTS = {
     "jiuan": "002432.SZ",
     "jingce": "300567.SZ",
     "changdian": "600584.SS",
+    "saiwei": "300456.SZ",
+    "changshan": "000158.SZ",
+    "wangsu": "300017.SZ",
+    "sanhua": "002050.SZ",
+    "guojifucai": "301526.SZ",
+    "fenghua": "000636.SZ",
 }
 
 

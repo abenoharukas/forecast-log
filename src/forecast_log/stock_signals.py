@@ -595,6 +595,162 @@ STOCK_REGISTRY: dict[str, dict[str, Any]] = {
         "single_stock_max_weight": 0.20,
         "lockups": (),
     },
+    "saiwei": {
+        "slug": "saiwei",
+        "symbol": "300456.SZ",
+        "code": "300456",
+        "exchange": "SZSE",
+        "market_type": "cn",
+        "currency": "CNY",
+        "timezone": "Asia/Shanghai",
+        "short_name": "赛微电子",
+        "name": "赛微电子 (300456.SZ)",
+        "full_name": "赛微电子 · 北京赛微电子股份有限公司",
+        "holdout_from": "2022-01-01",
+        "bench_symbol": "512480.SS",
+        "bench_name": "半导体ETF (512480.SS)",
+        "broad_symbol": "000001.SS",
+        "broad_name": "上证综指 (000001.SS)",
+        "peers": ("688981.SS", "688396.SS", "002156.SZ", "600584.SS"),
+        "peer_labels": "688981 中芯 / 688396 华润微 / 002156 通富 / 600584 长电",
+        "us_lead_symbol": "SOXX",
+        "us_lead_label": "费城半导体 SOXX",
+        "local_symbols": ("300456.SZ", "688981.SS", "688396.SS", "002156.SZ", "600584.SS", "512480.SS", "510300.SS", "159915.SZ", "000001.SS"),
+        "macro_symbols": ("SOXX", "^TNX", "CNY=X", "SPY", "QQQ", "DX-Y.NYB", "HYG", "TLT", "^VIX"),
+        "target_portfolio_vol": 0.18,
+        "single_stock_max_weight": 0.18,
+        "lockups": (),
+    },
+    "changshan": {
+        "slug": "changshan",
+        "symbol": "000158.SZ",
+        "code": "000158",
+        "exchange": "SZSE",
+        "market_type": "cn",
+        "currency": "CNY",
+        "timezone": "Asia/Shanghai",
+        "short_name": "常山北明",
+        "name": "常山北明 (000158.SZ)",
+        "full_name": "常山北明 · 石家庄常山北明科技股份有限公司",
+        "holdout_from": "2022-01-01",
+        "bench_symbol": "512720.SS",
+        "bench_name": "计算机ETF (512720.SS)",
+        "broad_symbol": "000001.SS",
+        "broad_name": "上证综指 (000001.SS)",
+        "peers": ("300339.SZ", "002261.SZ", "301236.SZ", "600536.SS"),
+        "peer_labels": "300339 润和 / 002261 拓维 / 301236 软通 / 600536 中国软件",
+        "us_lead_symbol": "IGV",
+        "us_lead_label": "北美软件ETF IGV",
+        "local_symbols": ("000158.SZ", "300339.SZ", "002261.SZ", "301236.SZ", "600536.SS", "300017.SZ", "512720.SS", "510300.SS", "159915.SZ", "000001.SS"),
+        "macro_symbols": ("IGV", "QQQ", "^TNX", "CNY=X", "SPY", "DX-Y.NYB", "HYG", "TLT", "^VIX"),
+        "target_portfolio_vol": 0.18,
+        "single_stock_max_weight": 0.16,
+        "lockups": (),
+    },
+    "wangsu": {
+        "slug": "wangsu",
+        "symbol": "300017.SZ",
+        "code": "300017",
+        "exchange": "SZSE",
+        "market_type": "cn",
+        "currency": "CNY",
+        "timezone": "Asia/Shanghai",
+        "short_name": "网宿科技",
+        "name": "网宿科技 (300017.SZ)",
+        "full_name": "网宿科技 · 网宿科技股份有限公司",
+        "holdout_from": "2022-01-01",
+        "bench_symbol": "512720.SS",
+        "bench_name": "计算机ETF (512720.SS)",
+        "broad_symbol": "000001.SS",
+        "broad_name": "上证综指 (000001.SS)",
+        "peers": ("300383.SZ", "300738.SZ", "300442.SZ", "000158.SZ"),
+        "peer_labels": "300383 光环 / 300738 奥飞 / 300442 润泽 / 000158 常山",
+        "us_lead_symbol": "IGV",
+        "us_lead_label": "北美软件ETF IGV",
+        "local_symbols": ("300017.SZ", "300383.SZ", "300738.SZ", "300442.SZ", "000158.SZ", "512720.SS", "510300.SS", "159915.SZ", "000001.SS"),
+        "macro_symbols": ("IGV", "QQQ", "^TNX", "CNY=X", "SPY", "DX-Y.NYB", "HYG", "TLT", "^VIX"),
+        "target_portfolio_vol": 0.18,
+        "single_stock_max_weight": 0.18,
+        "lockups": (),
+    },
+    "sanhua": {
+        "slug": "sanhua",
+        "symbol": "002050.SZ",
+        "code": "002050",
+        "exchange": "SZSE",
+        "market_type": "cn",
+        "currency": "CNY",
+        "timezone": "Asia/Shanghai",
+        "short_name": "三花智控",
+        "name": "三花智控 (002050.SZ)",
+        "full_name": "三花智控 · 浙江三花智能控制股份有限公司",
+        "holdout_from": "2022-01-01",
+        "bench_symbol": "515700.SS",
+        "bench_name": "新能车ETF (515700.SS)",
+        "broad_symbol": "000001.SS",
+        "broad_name": "上证综指 (000001.SS)",
+        "peers": ("601689.SS", "002126.SZ", "300124.SZ", "603728.SS"),
+        "peer_labels": "601689 拓普 / 002126 银轮 / 300124 汇川 / 603728 鸣志",
+        "us_lead_symbol": "TSLA",
+        "us_lead_label": "特斯拉 TSLA",
+        "local_symbols": ("002050.SZ", "601689.SS", "002126.SZ", "300124.SZ", "603728.SS", "688017.SS", "515700.SS", "510300.SS", "159915.SZ", "000001.SS"),
+        "macro_symbols": ("TSLA", "QQQ", "^TNX", "CNY=X", "SPY", "DX-Y.NYB", "HYG", "TLT", "^VIX"),
+        "target_portfolio_vol": 0.18,
+        "single_stock_max_weight": 0.20,
+        "lockups": (),
+    },
+    "guojifucai": {
+        "slug": "guojifucai",
+        "symbol": "301526.SZ",
+        "code": "301526",
+        "exchange": "SZSE",
+        "market_type": "cn",
+        "currency": "CNY",
+        "timezone": "Asia/Shanghai",
+        "short_name": "国际复材",
+        "name": "国际复材 (301526.SZ)",
+        "full_name": "国际复材 · 重庆国际复合材料股份有限公司",
+        "holdout_from": "2024-01-01",
+        "bench_symbol": "510300.SS",
+        "bench_name": "沪深300ETF (510300.SS)",
+        "broad_symbol": "000001.SS",
+        "broad_name": "上证综指 (000001.SS)",
+        "peers": ("600176.SS", "002080.SZ", "600183.SS"),
+        "peer_labels": "600176 巨石 / 002080 中材 / 600183 生益",
+        "us_lead_symbol": "SOXX",
+        "us_lead_label": "费城半导体 SOXX",
+        "local_symbols": ("301526.SZ", "600176.SS", "002080.SZ", "600183.SS", "002463.SZ", "510300.SS", "159915.SZ", "000001.SS"),
+        "macro_symbols": ("SOXX", "^TNX", "CNY=X", "SPY", "QQQ", "DX-Y.NYB", "HYG", "TLT", "^VIX"),
+        "target_portfolio_vol": 0.17,
+        "single_stock_max_weight": 0.18,
+        "lockups": (),
+    },
+    "fenghua": {
+        "slug": "fenghua",
+        "symbol": "000636.SZ",
+        "code": "000636",
+        "exchange": "SZSE",
+        "market_type": "cn",
+        "currency": "CNY",
+        "timezone": "Asia/Shanghai",
+        "short_name": "风华高科",
+        "name": "风华高科 (000636.SZ)",
+        "full_name": "风华高科 · 广东风华高新科技股份有限公司",
+        "holdout_from": "2022-01-01",
+        "bench_symbol": "512480.SS",
+        "bench_name": "半导体ETF (512480.SS)",
+        "broad_symbol": "000001.SS",
+        "broad_name": "上证综指 (000001.SS)",
+        "peers": ("300408.SZ", "002138.SZ", "600563.SS", "002859.SZ"),
+        "peer_labels": "300408 三环 / 002138 顺络 / 600563 法拉 / 002859 洁美",
+        "us_lead_symbol": "SOXX",
+        "us_lead_label": "费城半导体 SOXX",
+        "local_symbols": ("000636.SZ", "300408.SZ", "002138.SZ", "600563.SS", "002859.SZ", "512480.SS", "510300.SS", "159915.SZ", "000001.SS"),
+        "macro_symbols": ("SOXX", "^TNX", "CNY=X", "SPY", "QQQ", "DX-Y.NYB", "HYG", "TLT", "^VIX"),
+        "target_portfolio_vol": 0.17,
+        "single_stock_max_weight": 0.18,
+        "lockups": (),
+    },
 }
 
 ALL_STOCK_ALIASES: dict[str, str] = {
@@ -682,6 +838,31 @@ ALL_STOCK_ALIASES: dict[str, str] = {
     "600584": "changdian",
     "600584.ss": "changdian",
     "600584.sh": "changdian",
+    "saiwei": "saiwei",
+    "silex": "saiwei",
+    "300456": "saiwei",
+    "300456.sz": "saiwei",
+    "changshan": "changshan",
+    "csbm": "changshan",
+    "000158": "changshan",
+    "000158.sz": "changshan",
+    "wangsu": "wangsu",
+    "ws": "wangsu",
+    "300017": "wangsu",
+    "300017.sz": "wangsu",
+    "sanhua": "sanhua",
+    "shzk": "sanhua",
+    "002050": "sanhua",
+    "002050.sz": "sanhua",
+    "guojifucai": "guojifucai",
+    "cpic": "guojifucai",
+    "gjfc": "guojifucai",
+    "301526": "guojifucai",
+    "301526.sz": "guojifucai",
+    "fenghua": "fenghua",
+    "fhgk": "fenghua",
+    "000636": "fenghua",
+    "000636.sz": "fenghua",
 }
 
 UNIFIED_FACTOR_SPECS: tuple[dict[str, Any], ...] = (
@@ -812,7 +993,7 @@ SECTOR_AND_PEER_SPECS: dict[str, dict[str, Any]] = {
         ),
         "peers": (
             {"symbol": "002080.SZ", "name": "中材科技", "relation": "泰山玻纤母公司 + Low-Dk 电子布龙头（直接同业）", "sub_tag": "全球第二大玻纤 + 风电叶片 + 特种电子布", "path": None},
-            {"symbol": "301526.SZ", "name": "国际复材", "relation": "全球前四玻纤及细纱电子布同业（直接同业）", "sub_tag": "风电高模玻纤 + 电子级细纱弹性标的", "path": None},
+            {"symbol": "301526.SZ", "name": "国际复材", "relation": "全球前四玻纤及细纱电子布同业（直接同业）", "sub_tag": "风电高模玻纤 + 电子级细纱弹性标的", "path": "/guojifucai"},
             {"symbol": "002463.SZ", "name": "沪电股份", "relation": "下游 AI 服务器高速 PCB 核心龙头", "sub_tag": "Low-Dk 电子布终端算力需求锚", "path": "/hudian"},
         ),
     },
@@ -1030,6 +1211,104 @@ SECTOR_AND_PEER_SPECS: dict[str, dict[str, Any]] = {
             {"symbol": "603986.SS", "name": "兆易创新", "relation": "上游国产存储与 MCU 芯片设计白马龙头", "sub_tag": "本土 Fabless 投片封测需求锚", "path": "/zhaoyi"},
         ),
     },
+    "saiwei": {
+        "sector_name": "A 股 MEMS 微机电芯片纯晶圆代工与氮化镓半导体",
+        "sub_industry": "全球领先 MEMS 纯代工 (Pure-Foundry) · 硅光子/BAW 滤波器/微振镜晶圆制造",
+        "chain_position": "北京亦庄 FAB3 本土稀缺 8 英寸 MEMS 特色工艺纯代工龙头（半导体晶圆制造核心层）",
+        "core_drivers": (
+            "北京 FAB3 产线在硅麦克风、BAW 射频滤波器、车载激光雷达微振镜与医疗生物芯片的良率爬坡放量",
+            "AI 数据中心光互连硅光子芯片与高频通信 MEMS 器件国产替代订单导入",
+            "全球半导体制造景气周期 (SOXX) 与本土晶圆代工/封测板块联动共振 (512480.SS)",
+        ),
+        "peers": (
+            {"symbol": "688981.SS", "name": "中芯国际", "relation": "国内晶圆代工总龙头（特色与先进工艺核心锚）", "sub_tag": "本土晶圆厂稼动率与定价风向标", "path": None},
+            {"symbol": "688396.SS", "name": "华润微", "relation": "本土 MEMS 传感器与功率半导体特色工艺 IDM/代工龙头", "sub_tag": "8英寸特色工艺代工直接对标", "path": None},
+            {"symbol": "002156.SZ", "name": "通富微电", "relation": "下游高端算力与 MEMS/SiP 先进封测龙头", "sub_tag": "晶圆制造与封测稼动率联动", "path": "/tongfu"},
+            {"symbol": "600584.SS", "name": "长电科技", "relation": "全球第三先进封测与 SiP 微系统集成巨头", "sub_tag": "传感器与射频微系统封测协同", "path": "/changdian"},
+        ),
+    },
+    "changshan": {
+        "sector_name": "A 股华为鸿蒙/鲲鹏/昇腾全栈生态与政企信创软件服务",
+        "sub_industry": "国产信创系统集成 · 华为原生鸿蒙与昇腾智算行业解决方案",
+        "chain_position": "剥离纺织聚焦软件主业的华为钻石级全栈合作伙伴与政务国资云核心实施商（信创软件应用层）",
+        "core_drivers": (
+            "华为鲲鹏/昇腾智算中心建设、原生鸿蒙政企应用迁移与央国企信创替代招标加速",
+            "北明软件在金融、政务、能源及智慧城市数字化综合解决方案的订单转化",
+            "全球云软件情绪映射 (IGV) 与 A 股国产软件/计算机信创板块资金抱团共振 (512720.SS)",
+        ),
+        "peers": (
+            {"symbol": "300339.SZ", "name": "润和软件", "relation": "开源鸿蒙 OpenHarmony 与欧拉操作系统核心龙头（最直接同业）", "sub_tag": "华为鸿蒙软件生态最强情绪共振锚", "path": None},
+            {"symbol": "002261.SZ", "name": "拓维信息", "relation": "华为昇腾 AI 服务器 + 开源鸿蒙软硬一体核心伙伴（直接同业）", "sub_tag": "昇腾算力+鸿蒙双主线直接对标", "path": None},
+            {"symbol": "301236.SZ", "name": "软通动力", "relation": "国内 IT 软件技术服务与鸿蒙生态总龙头", "sub_tag": "华为生态软件研发与信创整机联动", "path": None},
+            {"symbol": "600536.SS", "name": "中国软件", "relation": "麒麟国产操作系统与党政信创国家队核心旗舰", "sub_tag": "国产基础软件信创板块定价锚", "path": None},
+            {"symbol": "300017.SZ", "name": "网宿科技", "relation": "边缘云计算、CDN 安全与智算液冷 IDC 服务龙头", "sub_tag": "云计算与 AI 应用基础设施横向联动", "path": "/wangsu"},
+        ),
+    },
+    "wangsu": {
+        "sector_name": "A 股全球边缘云计算、CDN 安全与浸没式液冷智算中心",
+        "sub_industry": "CDN 及边缘计算平台 · 云安全零信任 · 绿色液冷 IDC 算力服务",
+        "chain_position": "拥有全球分布式边缘节点网络的 AI 边缘推理加速、出海分发与液冷算力服务龙头（云算力服务层）",
+        "core_drivers": (
+            "中国互联网短剧/游戏/电商与多模态 AI 应用出海带来的海外 CDN 分发、边缘计算及安全高毛利增长",
+            "子公司绿色云图浸没式液冷技术在智算中心节能改造及边缘 GPU 推理节点的商业化落地",
+            "北美云计算软件景气映射 (IGV) 与国内计算机/IDC 算力服务板块共振 (512720.SS)",
+        ),
+        "peers": (
+            {"symbol": "300383.SZ", "name": "光环新网", "relation": "一线城市核心 IDC 数据中心与 AWS 云计算运营龙头（直接同业）", "sub_tag": "云计算与算力中心上架率直接对标", "path": None},
+            {"symbol": "300738.SZ", "name": "奥飞数据", "relation": "高弹性 AI 智算 IDC 数据中心与海外云节点同业", "sub_tag": "智算租赁与出海网络基础设施共振", "path": None},
+            {"symbol": "300442.SZ", "name": "润泽科技", "relation": "园区级超大规模液冷智算中心 (AIDC) 龙头", "sub_tag": "液冷智算中心景气风向标", "path": None},
+            {"symbol": "000158.SZ", "name": "常山北明", "relation": "国产智算系统集成与信创云软件服务代表", "sub_tag": "计算机信创与算力应用情绪联动", "path": "/changshan"},
+        ),
+    },
+    "sanhua": {
+        "sector_name": "A 股全球新能源汽车热管理与人形机器人机电执行器总龙头",
+        "sub_industry": "车规热管理阀泵集成组件 · 人形机器人旋转/直线机电执行器 · 制冷智控部件",
+        "chain_position": "深度绑定北美电动车与人形机器人巨头的全球热管理流体控制霸主（特斯拉链精密制造核心层）",
+        "core_drivers": (
+            "北美新能源车大客户全球排产交付与人形机器人 Optimus 机电执行器定点量产推进 (TSLA)",
+            "全球变频空调/热泵能效升级及储能/智算中心液冷温控阀门出海高确定性现金流 (USD/CNY)",
+            "新能源汽车热管理与人形机器人核心零部件板块机构资金共振 (515700.SS)",
+        ),
+        "peers": (
+            {"symbol": "601689.SS", "name": "拓普集团", "relation": "特斯拉汽车底盘热管理 + 人形机器人执行器双寡头（最直接同业）", "sub_tag": "T链汽零+机器人执行器最强双生锚", "path": None},
+            {"symbol": "002126.SZ", "name": "银轮股份", "relation": "新能源汽车热管理与数据中心算力液冷龙头（直接同业）", "sub_tag": "车规与储能/算力热管理直接对标", "path": None},
+            {"symbol": "300124.SZ", "name": "汇川技术", "relation": "国内工业伺服系统、新能源车电控与机器人核心部件总龙头", "sub_tag": "高端机电控制与自动化制造业定价锚", "path": None},
+            {"symbol": "603728.SS", "name": "鸣志电器", "relation": "人形机器人灵巧手空心杯电机与精密运动控制核心龙头", "sub_tag": "人形机器人板块高弹性共振标的", "path": None},
+            {"symbol": "002475.SZ", "name": "立讯精密", "relation": "北美科技大客户全球精密制造出海白马龙头", "sub_tag": "出海精密制造大白马跨链估值参考", "path": "/lixun"},
+        ),
+    },
+    "guojifucai": {
+        "sector_name": "A 股玻璃纤维新材料、风电高模纱与 AI 电子级细纱电子布",
+        "sub_industry": "无碱玻纤粗纱 · LD 低介电特种电子细纱与超薄电子布",
+        "chain_position": "全球前四玻璃纤维制造商 + 风电高模玻纤与 AI 高频高速 PCB 电子布高弹性供应商（新材料上游层）",
+        "core_drivers": (
+            "行业池窑冷修控产与粗纱/电子纱多轮复价提价带来的吨净利底部反转弹性",
+            "5G/AI 高速服务器 PCB/CCL 用 LD 低介电电子细纱与超薄电子布国产替代放量 (SOXX)",
+            "大型海陆风电装机高模玻纤需求与玻纤新材料龙头联动修复 (600176.SS / 510300.SS)",
+        ),
+        "peers": (
+            {"symbol": "600176.SS", "name": "中国巨石", "relation": "全球第一大玻璃纤维与电子布绝对龙头（最直接同业）", "sub_tag": "玻纤行业提价周期与成本定价总锚", "path": "/jushi"},
+            {"symbol": "002080.SZ", "name": "中材科技", "relation": "全球第二大玻纤 + Low-Dk 特种电子布核心龙头（直接同业）", "sub_tag": "风电玻纤与 AI 特种电子布直接对标", "path": None},
+            {"symbol": "600183.SS", "name": "生益科技", "relation": "下游高频高速覆铜板 (CCL) 核心客户代表", "sub_tag": "电子级玻纤布下游稼动率需求锚", "path": None},
+            {"symbol": "002463.SZ", "name": "沪电股份", "relation": "终端 AI 服务器高速 PCB 核心龙头", "sub_tag": "AI 算力硬板上游电子布景气映射", "path": "/hudian"},
+        ),
+    },
+    "fenghua": {
+        "sector_name": "A 股高端被动电子元器件与车规/AI 服务器高容 MLCC 龙头",
+        "sub_industry": "片式多层陶瓷电容器 (MLCC) · 片式电阻器 · 电感与电子功能材料",
+        "chain_position": "广晟控股旗下大陆第一大 MLCC 制造商，突破高端车规、工控与 AI 算力高容阻容元件（电子元器件基础层）",
+        "core_drivers": (
+            "全球被动元件库存出清后的稼动率回升、MLCC/片式电阻结构性涨价周期与村田/三星高端份额替代",
+            "AI 服务器主板/电源单机 MLCC 用量翻倍及新能源汽车三电/智驾车规级高可靠阻容放量",
+            "全球半导体电子硬件周期 (SOXX) 与国内被动元件同业景气共振 (512480.SS)",
+        ),
+        "peers": (
+            {"symbol": "300408.SZ", "name": "三环集团", "relation": "国内高容 MLCC 与电子陶瓷劈刀/基座龙头（最直接同业）", "sub_tag": "国产高容 MLCC 扩产与涨价最强共振锚", "path": None},
+            {"symbol": "002138.SZ", "name": "顺络电子", "relation": "国内片式电感与 AI 服务器一体成型电感龙头（直接同业）", "sub_tag": "被动元器件稼动率与端侧/算力需求对标", "path": None},
+            {"symbol": "600563.SS", "name": "法拉电子", "relation": "全球新能源车与光伏风电薄膜电容器绝对龙头", "sub_tag": "电容元器件细分白马估值锚", "path": None},
+            {"symbol": "002859.SZ", "name": "洁美科技", "relation": "上游 MLCC 纸质载带与高端离型膜全球龙头", "sub_tag": "MLCC 行业下游开工率高频先行指标", "path": None},
+        ),
+    },
 }
 
 
@@ -1045,6 +1324,10 @@ SECTOR_ARCHETYPE_EXTRA_SYMBOLS: tuple[str, ...] = (
     "CNY=X",
     "510880.SS",
     "512480.SS",
+    "512720.SS",
+    "515700.SS",
+    "IGV",
+    "TSLA",
 )
 
 _ARCHETYPE_MODEL_CACHE: dict[str, Any] | None = None
@@ -1139,6 +1422,290 @@ def _limit_pct_ashare(sym: str) -> float | None:
     if code.startswith(("300", "301", "688", "689")):
         return 0.195
     return 0.095
+
+
+ADAPTIVE_EXIT_POLICY: dict[str, Any] = {
+    "version": "adaptive-regime-v2",
+    "init_stop_atr_mult": 2.8,
+    "init_stop_min_pct": 6.0,
+    "init_stop_max_pct": 14.0,
+    "be_trigger_atr_mult": 2.2,
+    "be_trigger_max_pct": 11.0,
+    "be_lock_pct": 0.8,
+    "trail_trigger_atr_mult": 3.2,
+    "trail_trigger_max_pct": 15.5,
+    "trail_atr_mult": 3.2,
+    "trail_min_pct": 8.5,
+    "trail_max_pct": 17.0,
+    "stagnation_days": 15,
+    "bear_init_stop_atr_mult": 2.4,
+    "bear_init_stop_min_pct": 5.5,
+    "bear_init_stop_max_pct": 11.0,
+    "bear_be_trigger_atr_mult": 1.5,
+    "bear_be_trigger_min_pct": 3.5,
+    "bear_be_trigger_max_pct": 7.0,
+    "bear_trail_trigger_atr_mult": 2.2,
+    "bear_trail_trigger_min_pct": 6.5,
+    "bear_trail_trigger_max_pct": 11.5,
+    "bear_trail_atr_mult": 2.2,
+    "bear_trail_min_pct": 6.0,
+    "bear_trail_max_pct": 12.0,
+    "bear_stagnation_days": 10,
+    "bear_require_sniper_buy": True,
+    "dividend_disable_stagnation": True,
+    "risk_budget_pct": 1.6,
+    "sector_cap_pct": 45.0,
+}
+
+
+def _compute_stock_regime_col(closes: list[float], is_dividend_stock: bool = False) -> tuple[list[str], list[float], list[float]]:
+    n = len(closes)
+    ma20_c = [0.0] * n
+    ma60_c = [0.0] * n
+    m60_slp = [0.0] * n
+    reg_col = ["range"] * n
+    for i in range(n):
+        lo20 = 0 if i < 19 else (i - 19)
+        acc20 = 0.0
+        cnt20 = 0
+        for j in range(lo20, i + 1):
+            if closes[j] > 0:
+                acc20 += closes[j]
+                cnt20 += 1
+        ma20_c[i] = acc20 / cnt20 if cnt20 > 0 else closes[i]
+
+        lo60 = 0 if i < 59 else (i - 59)
+        acc60 = 0.0
+        cnt60 = 0
+        for j in range(lo60, i + 1):
+            if closes[j] > 0:
+                acc60 += closes[j]
+                cnt60 += 1
+        ma60_c[i] = acc60 / cnt60 if cnt60 > 0 else closes[i]
+        if i >= 10 and ma60_c[i - 10] > 0:
+            m60_slp[i] = ma60_c[i] / ma60_c[i - 10] - 1.0
+
+        c_r = closes[i]
+        m20_r = ma20_c[i]
+        m60_r = ma60_c[i]
+        slp_r = m60_slp[i]
+        if c_r > 0 and m60_r > 0 and c_r < m60_r and m20_r < m60_r and slp_r < -0.005:
+            reg_col[i] = "bear"
+        elif is_dividend_stock:
+            reg_col[i] = "dividend"
+        elif c_r >= m60_r and (m20_r >= m60_r or slp_r >= 0.0):
+            reg_col[i] = "bull"
+        else:
+            reg_col[i] = "range"
+    return reg_col, ma20_c, ma60_c
+
+
+def _compute_adaptive_exit_series(
+    *,
+    target_sym: str,
+    opens: list[float],
+    highs: list[float],
+    lows: list[float],
+    closes: list[float],
+    tr_raw_arr: list[float],
+    buy_flags: list[int],
+    sell_flags: list[int],
+    vol20_ann_col: list[float | None],
+    crash_risk_z_col: list[float | None],
+    max_cap: float,
+    risk_vol_target: float,
+    crash_damp_z: float,
+    start_idx: int,
+    at_open: bool,
+    sniper_buy_flags: list[int] | None = None,
+    is_dividend_stock: bool = False,
+) -> tuple[list[int], list[str | None], list[float], list[float]]:
+    n = len(closes)
+    exit_flags = [0] * n
+    exit_reasons: list[str | None] = [None] * n
+    dyn_w_col = [0.0] * n
+    port_w_col = [0.0] * n
+
+    atr20_c = [0.025] * n
+    for i in range(n):
+        if i >= 1:
+            lo_a = 1 if i < 20 else (i - 19)
+            acc_a = 0.0
+            cnt_a = i - lo_a + 1
+            for j in range(lo_a, i + 1):
+                acc_a += tr_raw_arr[j]
+            atr20_c[i] = acc_a / cnt_a if cnt_a > 0 else 0.025
+    reg_col, ma20_c, _ = _compute_stock_regime_col(closes, is_dividend_stock)
+
+    is_ashare = target_sym.endswith(".SS") or target_sym.endswith(".SZ")
+    lim_base = _limit_pct_ashare(target_sym)
+    lim_exec = (0.197 if lim_base > 0.15 else 0.097) if lim_base is not None else None
+
+    def _is_lim_up(idx: int) -> bool:
+        if lim_exec is None or idx <= 0 or closes[idx - 1] <= 0:
+            return False
+        pc = closes[idx - 1]
+        if at_open:
+            o_v = opens[idx] if opens[idx] > 0 else pc
+            return bool(o_v >= pc * (1.0 + lim_exec))
+        c_v = closes[idx]
+        h_v = highs[idx] if highs[idx] > 0 else c_v
+        l_v = lows[idx] if lows[idx] > 0 else c_v
+        return bool(
+            c_v >= pc * (1.0 + lim_exec)
+            or (abs(h_v - l_v) <= 1e-6 * max(c_v, 1.0) and c_v > pc * (1.0 + float(lim_base) * 0.95))
+        )
+
+    def _is_lim_dn(idx: int) -> bool:
+        if lim_exec is None or idx <= 0 or closes[idx - 1] <= 0:
+            return False
+        pc = closes[idx - 1]
+        if at_open:
+            o_v = opens[idx] if opens[idx] > 0 else pc
+            return bool(o_v <= pc * (1.0 - lim_exec))
+        c_v = closes[idx]
+        h_v = highs[idx] if highs[idx] > 0 else c_v
+        l_v = lows[idx] if lows[idx] > 0 else c_v
+        return bool(
+            c_v <= pc * (1.0 - lim_exec)
+            or (abs(h_v - l_v) <= 1e-6 * max(c_v, 1.0) and c_v < pc * (1.0 - float(lim_base) * 0.95))
+        )
+
+    in_pos = False
+    entry_i = -1
+    entry_px = 0.0
+    entry_atr = 0.025
+    entry_reg = "bull"
+    peak_px = 0.0
+    pending_reason: str | None = None
+
+    for i in range(start_idx, n):
+        c_i = closes[i]
+        if c_i <= 0:
+            continue
+        o_i = opens[i] if opens[i] > 0 else c_i
+        ref_px = o_i if at_open else c_i
+        fi = (i - 1) if (at_open and i > 0) else i
+        cur_reg = reg_col[fi] if (not at_open or i > 0) else ("dividend" if is_dividend_stock else "bull")
+        is_hf_b = buy_flags[i] == 1
+        is_lf_b = (sniper_buy_flags[i] == 1) if sniper_buy_flags is not None else is_hf_b
+        is_b = is_lf_b if cur_reg == "bear" else is_hf_b
+        is_s = (not is_hf_b) and (sell_flags[i] == 1)
+        can_sell = (i > entry_i) if is_ashare else (i > entry_i or (i == entry_i and at_open))
+
+        if in_pos and can_sell:
+            if at_open and i > entry_i and closes[i - 1] > peak_px:
+                peak_px = closes[i - 1]
+            hold_len = i - entry_i
+            check_px = (closes[i - 1] if (i > 0 and closes[i - 1] > 0) else o_i) if at_open else c_i
+            check_ma20 = (ma20_c[i - 1] if i > 0 else o_i) if at_open else ma20_c[i]
+            cur_atr = (atr20_c[i - 1] if i > 0 else 0.025) if at_open else atr20_c[i]
+            eff_atr = max(entry_atr, cur_atr, 0.008)
+
+            if entry_reg == "dividend":
+                init_d = min(0.140, max(0.065, 3.0 * entry_atr))
+                be_trig = min(0.120, 2.5 * entry_atr)
+                tr_trig = min(0.160, 3.5 * entry_atr)
+                tr_d = min(0.170, max(0.090, 3.4 * eff_atr))
+                stag_days = 0
+            elif entry_reg == "bear":
+                init_d = min(0.110, max(0.055, 2.4 * entry_atr))
+                be_trig = min(0.070, max(0.035, 1.5 * entry_atr))
+                tr_trig = min(0.115, max(0.065, 2.2 * entry_atr))
+                tr_d = min(0.120, max(0.060, 2.2 * eff_atr))
+                stag_days = 10
+            else:
+                init_d = min(0.140, max(0.060, 2.8 * entry_atr))
+                be_trig = min(0.110, 2.2 * entry_atr)
+                tr_trig = min(0.155, 3.2 * entry_atr)
+                tr_d = min(0.170, max(0.085, 3.2 * eff_atr))
+                stag_days = 15
+
+            stop_px = entry_px * (1.0 - init_d)
+            stop_tag = "stop_init_atr"
+
+            peak_gain = (peak_px / entry_px - 1.0) if entry_px > 0 else 0.0
+            if peak_gain >= be_trig:
+                be_px = entry_px * 1.008
+                if be_px > stop_px:
+                    stop_px = be_px
+                    stop_tag = "stop_breakeven_lock"
+            if peak_gain >= tr_trig:
+                tr_px = peak_px * (1.0 - tr_d)
+                if tr_px > stop_px:
+                    stop_px = tr_px
+                    stop_tag = "stop_chandelier_trail"
+
+            exit_now = False
+            reason = ""
+            if pending_reason is not None:
+                if not _is_lim_dn(i):
+                    exit_now = True
+                    reason = pending_reason + "_deferred"
+            else:
+                if check_px <= stop_px:
+                    if _is_lim_dn(i):
+                        pending_reason = stop_tag
+                    else:
+                        exit_now = True
+                        reason = stop_tag
+                elif stag_days > 0 and hold_len >= stag_days and check_px <= entry_px and check_px < check_ma20:
+                    if _is_lim_dn(i):
+                        pending_reason = "time_stagnation"
+                    else:
+                        exit_now = True
+                        reason = "time_stagnation"
+                elif is_s:
+                    if _is_lim_dn(i):
+                        pending_reason = "signal_sell"
+                    else:
+                        exit_now = True
+                        reason = "signal_sell"
+
+            if exit_now:
+                exit_flags[i] = 1
+                exit_reasons[i] = reason
+                in_pos = False
+                pending_reason = None
+                peak_px = 0.0
+            elif (not at_open) and c_i > peak_px:
+                peak_px = c_i
+        elif (not in_pos) and is_b:
+            if not _is_lim_up(i):
+                in_pos = True
+                entry_i = i
+                entry_px = ref_px
+                entry_atr = (atr20_c[i - 1] if i > 0 else 0.025) if at_open else atr20_c[i]
+                entry_reg = cur_reg
+                peak_px = o_i if at_open else c_i
+                pending_reason = None
+
+        if in_pos:
+            v20_i = float(vol20_ann_col[i]) if (vol20_ann_col[i] is not None and float(vol20_ann_col[i]) > 0) else 0.25
+            cz_i = float(crash_risk_z_col[i]) if crash_risk_z_col[i] is not None else None
+            if entry_reg == "dividend":
+                stop_d_w = min(0.140, max(0.065, 3.0 * entry_atr))
+            elif entry_reg == "bear":
+                stop_d_w = min(0.110, max(0.055, 2.4 * entry_atr))
+            else:
+                stop_d_w = min(0.140, max(0.060, 2.8 * entry_atr))
+            vt_w = min(1.0, max(0.35, risk_vol_target / max(v20_i, 0.08)))
+            slot_rb_w = min(1.0, 0.080 / stop_d_w)
+            w_slot = min(vt_w, slot_rb_w)
+            if entry_reg == "bear":
+                w_slot = min(w_slot, 0.55)
+            if cz_i is not None and cz_i >= crash_damp_z:
+                w_slot = min(w_slot, 0.25)
+            dyn_w_col[i] = round(w_slot, 3)
+
+            w_port = min(max_cap, 0.016 / stop_d_w)
+            if entry_reg == "bear":
+                w_port *= 0.75
+            if cz_i is not None and cz_i >= crash_damp_z:
+                w_port *= 0.65
+            port_w_col[i] = round(w_port, 4)
+
+    return exit_flags, exit_reasons, dyn_w_col, port_w_col
 
 
 def _eval_global_tail_alpha(tail_bundle: dict[str, Any], x12: list[float], date_iso: str) -> float:
@@ -3086,30 +3653,6 @@ def compute_stock_signals_from_rows(
                     tail_hf_sell_flags[i] = hf_sell_flags[i]
                     tail_lf_sell_flags[i] = lf_sell_flags[i]
 
-            if not in_pos_risk and hf_buy_flags[i] == 1:
-                in_pos_risk = True
-            elif in_pos_risk and hf_sell_flags[i] == 1:
-                in_pos_risk = False
-            if in_pos_risk:
-                vt_w = min(1.0, max(0.35, risk_vol_target / max(vol20_ann_i, 0.08)))
-                if crash_risk_z_col[i] is not None and c_risk_z >= crash_damp_z:
-                    vt_w = min(vt_w, 0.25)
-                dyn_weight_col[i] = round(vt_w, 3)
-            else:
-                dyn_weight_col[i] = 0.0
-
-            if not tail_in_pos and tail_hf_buy_flags[i] == 1:
-                tail_in_pos = True
-            elif tail_in_pos and tail_hf_sell_flags[i] == 1:
-                tail_in_pos = False
-            if tail_in_pos:
-                vt_wt = min(1.0, max(0.35, risk_vol_target / max(vol20_ann_i, 0.08)))
-                if crash_risk_z_col[i] is not None and c_risk_z >= crash_damp_z:
-                    vt_wt = min(vt_wt, 0.25)
-                tail_dyn_weight_col[i] = round(vt_wt, 3)
-            else:
-                tail_dyn_weight_col[i] = 0.0
-
     last_i = n - 1
     last_closed_ord = int(closed_rows[-1]["ord"])
     if reference_date_iso:
@@ -3144,6 +3687,48 @@ def compute_stock_signals_from_rows(
         p_up_5d[last_i] = None
         p_tp_5d[last_i] = None
         p_sniper_buy[last_i] = None
+
+    max_cap_cfg = float(cfg["single_stock_max_weight"])
+    is_div_stock = ("dividend" in (arch_name or "")) or (target_sym in ("600900.SS", "601872.SS"))
+    regime_code_col, _, _ = _compute_stock_regime_col(closes, is_div_stock)
+    hf_exit_flags, hf_exit_reasons, dyn_weight_col, port_weight_col = _compute_adaptive_exit_series(
+        target_sym=target_sym,
+        opens=opens,
+        highs=highs,
+        lows=lows,
+        closes=closes,
+        tr_raw_arr=tr_raw_arr,
+        buy_flags=hf_buy_flags,
+        sell_flags=hf_sell_flags,
+        vol20_ann_col=vol20_ann_col,
+        crash_risk_z_col=crash_risk_z_col,
+        max_cap=max_cap_cfg,
+        risk_vol_target=risk_vol_target,
+        crash_damp_z=crash_damp_z,
+        start_idx=warmup,
+        at_open=True,
+        sniper_buy_flags=lf_buy_flags,
+        is_dividend_stock=is_div_stock,
+    )
+    tail_exit_flags, tail_exit_reasons, tail_dyn_weight_col, tail_port_weight_col = _compute_adaptive_exit_series(
+        target_sym=target_sym,
+        opens=opens,
+        highs=highs,
+        lows=lows,
+        closes=closes,
+        tr_raw_arr=tr_raw_arr,
+        buy_flags=tail_hf_buy_flags,
+        sell_flags=tail_hf_sell_flags,
+        vol20_ann_col=vol20_ann_col,
+        crash_risk_z_col=crash_risk_z_col,
+        max_cap=max_cap_cfg,
+        risk_vol_target=risk_vol_target,
+        crash_damp_z=crash_damp_z,
+        start_idx=warmup,
+        at_open=False,
+        sniper_buy_flags=tail_lf_buy_flags,
+        is_dividend_stock=is_div_stock,
+    )
 
     degraded_factors = [factor_keys[j] for j in range(5) if not math.isfinite(z_cols[j][last_i])]
 
@@ -3427,12 +4012,52 @@ def compute_stock_signals_from_rows(
     vol_cap = min(max_cap, tgt_vol / max(ann_vol, 0.14))
     p5_live = float(p_up_5d[last_i]) if p_up_5d[last_i] is not None else 0.50
     q_kelly = 0.25 * max(0.0, p5_live - (1.0 - p5_live) / 1.15)
-    active_cap = 0.0 if blind_live else min(vol_cap, max(0.04, q_kelly if p5_live > 0.51 else vol_cap * 0.5))
+    atr_last = atr20_pct[last_i] if (math.isfinite(atr20_pct[last_i]) and atr20_pct[last_i] > 0) else sig_last * 1.25
+    live_reg = regime_code_col[last_i]
+    if live_reg == "dividend":
+        stop_dist_last = min(0.140, max(0.065, 3.0 * atr_last))
+        breakeven_trigger_pct = round(min(12.0, 2.5 * atr_last * 100.0), 1)
+        chandelier_trail_pct = round(min(17.0, max(9.0, 3.4 * atr_last * 100.0)), 1)
+        stag_days_last = 0
+        regime_label = "红利慢牛期"
+        regime_playbook = "慢牛波段持有（去15d横盘洗盘）"
+    elif live_reg == "bear":
+        stop_dist_last = min(0.110, max(0.055, 2.4 * atr_last))
+        breakeven_trigger_pct = round(min(7.0, max(3.5, 1.5 * atr_last * 100.0)), 1)
+        chandelier_trail_pct = round(min(12.0, max(6.0, 2.2 * atr_last * 100.0)), 1)
+        stag_days_last = 10
+        regime_label = "空头防守期"
+        regime_playbook = "仅接低频狙击 · 反弹快锁止盈"
+    elif live_reg == "bull":
+        stop_dist_last = min(0.140, max(0.060, 2.8 * atr_last))
+        breakeven_trigger_pct = round(min(11.0, 2.2 * atr_last * 100.0), 1)
+        chandelier_trail_pct = round(min(17.0, max(8.5, 3.2 * atr_last * 100.0)), 1)
+        stag_days_last = 15
+        regime_label = "多头主升期"
+        regime_playbook = "高频宽吊灯吃趋势"
+    else:
+        stop_dist_last = min(0.140, max(0.060, 2.8 * atr_last))
+        breakeven_trigger_pct = round(min(11.0, 2.2 * atr_last * 100.0), 1)
+        chandelier_trail_pct = round(min(17.0, max(8.5, 3.2 * atr_last * 100.0)), 1)
+        stag_days_last = 15
+        regime_label = "震荡轮动期"
+        regime_playbook = "封顶快锁 · 防冲高回吐"
+    stop_loss_pct = round(stop_dist_last * 100.0, 1)
+    risk_budget_cap = min(max_cap, 0.016 / stop_dist_last)
+    cz_last = float(crash_risk_z_col[last_i]) if crash_risk_z_col[last_i] is not None else None
+    active_cap = 0.0 if blind_live else min(vol_cap, risk_budget_cap)
+    if (not blind_live) and live_reg == "bear":
+        active_cap *= 0.75
+    if (not blind_live) and cz_last is not None and cz_last >= crash_damp_z:
+        active_cap *= 0.65
     if degraded_factors and active_cap > 0:
         active_cap = min(active_cap, 0.08)
-    rec_pos = active_cap if (not blind_live and hf_buy_flags[last_i] == 1) else 0.0
-    atr_last = atr20_pct[last_i] if (math.isfinite(atr20_pct[last_i]) and atr20_pct[last_i] > 0) else sig_last * 1.25
-    stop_loss_pct = round(min(12.0, max(2.2, 2.0 * atr_last * 100.0)), 1)
+    live_buy_active = (
+        (lf_buy_flags[last_i] == 1 or tail_lf_buy_flags[last_i] == 1)
+        if live_reg == "bear"
+        else (hf_buy_flags[last_i] == 1 or tail_hf_buy_flags[last_i] == 1)
+    )
+    rec_pos = active_cap if (not blind_live and live_buy_active) else 0.0
 
     _, next_lk = _lockup_active_at(ords[last_i], cfg["lockups"])
 
@@ -3547,16 +4172,29 @@ def compute_stock_signals_from_rows(
     contexts = _stock_contexts(cfg, first_day)
     score_col = [round(us_comp_aligned[i] if math.isfinite(us_comp_aligned[i]) else composite[i], 4) if math.isfinite(composite[i]) else None for i in range(n)]
 
+    stag_txt_last = "无横盘强退" if stag_days_last == 0 else f"{stag_days_last}d滞涨退"
     rw_summary = {
         "target_portfolio_vol_pct": round(tgt_vol * 100.0, 1),
         "single_stock_hard_cap_pct": round(max_cap * 100.0, 1),
         "vol_budget_cap_pct": round(vol_cap * 100.0, 1),
+        "risk_budget_cap_pct": round(risk_budget_cap * 100.0, 1),
         "quarter_kelly_pct": round(q_kelly * 100.0, 1),
         "active_cap_if_triggered_pct": round(active_cap * 100.0, 1),
         "recommended_max_position_pct": round(rec_pos * 100.0, 1),
         "stop_loss_pct": stop_loss_pct,
+        "breakeven_trigger_pct": breakeven_trigger_pct,
+        "chandelier_trail_pct": chandelier_trail_pct,
+        "stagnation_exit_days": stag_days_last,
+        "regime_code": live_reg,
+        "regime_label": regime_label,
+        "regime_playbook": regime_playbook,
+        "risk_budget_pct": 1.6,
+        "sector_cap_pct": 45.0,
         "drift_tripped": False,
-        "summary_cn": f"风控仓位上限 ≤{round(active_cap * 100.0)}%（止损 -{stop_loss_pct:.1f}%）",
+        "summary_cn": (
+            f"【{regime_label}】风控仓位上限 ≤{round(active_cap * 100.0)}%（止损 -{stop_loss_pct:.1f}% · "
+            f"吊灯止盈 -{chandelier_trail_pct:.1f}% · {stag_txt_last}）"
+        ),
     }
 
     hf_sig_now = "BUY" if hf_buy_flags[last_i] else ("SELL" if hf_sell_flags[last_i] else "HOLD")
@@ -3695,22 +4333,33 @@ def compute_stock_signals_from_rows(
             "p_sniper_buy": p_sniper_buy,
             "buy_flag": hf_buy_flags,
             "sell_flag": hf_sell_flags,
+            "exit_flag": hf_exit_flags,
+            "exit_reason": hf_exit_reasons,
+            "portfolio_weight": port_weight_col,
             "sniper_buy_flag": lf_buy_flags,
             "sniper_sell_flag": lf_sell_flags,
             "tail_model_version": (tail_bundle.get("model_version") if (tail_bundle and not is_hk) else None),
             "tail_buy_flag": tail_hf_buy_flags,
             "tail_sell_flag": tail_hf_sell_flags,
+            "tail_exit_flag": tail_exit_flags,
+            "tail_exit_reason": tail_exit_reasons,
+            "tail_portfolio_weight": tail_port_weight_col,
             "tail_sniper_buy_flag": tail_lf_buy_flags,
             "tail_sniper_sell_flag": tail_lf_sell_flags,
             "tail_micro_z": tail_micro_z_col,
             "tail_limit_up_skip": tail_lim_up_col,
             "tail_dyn_weight": tail_dyn_weight_col,
+            "regime_code": regime_code_col,
+            "exit_policy": dict(ADAPTIVE_EXIT_POLICY),
             "tail_latest": {
                 "signal": tail_hf_sig_now,
                 "sniper_signal": tail_lf_sig_now,
+                "exit_flag": tail_exit_flags[last_i],
+                "exit_reason": tail_exit_reasons[last_i],
                 "tail_micro_z": tail_micro_z_col[last_i],
                 "limit_up_skip": tail_lim_up_col[last_i],
                 "dyn_weight": tail_dyn_weight_col[last_i],
+                "portfolio_weight": tail_port_weight_col[last_i],
                 "model_version": (tail_bundle.get("model_version") if (tail_bundle and not is_hk) else None),
             },
             "crash_risk_z": crash_risk_z_col,

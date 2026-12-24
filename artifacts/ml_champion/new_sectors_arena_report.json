@@ -1,0 +1,4968 @@
+{
+  "trained_at": "2026-12-23T15:33:42+00:00",
+  "trained_on": "Tesla T4",
+  "decisions": {
+    "saiwei": {
+      "assigned_archetype": "tech_high_beta",
+      "mode": "reuse_existing"
+    },
+    "guojifucai": {
+      "assigned_archetype": "fiberglass_new_materials",
+      "mode": "reuse_existing"
+    },
+    "changshan": {
+      "assigned_archetype": "cn_ai_software_cloud",
+      "mode": "new_archetype",
+      "us_lead": "IGV",
+      "bench": "512720.SS"
+    },
+    "wangsu": {
+      "assigned_archetype": "cn_ai_software_cloud",
+      "mode": "new_archetype",
+      "us_lead": "IGV",
+      "bench": "512720.SS"
+    },
+    "sanhua": {
+      "assigned_archetype": "apple_consumer_electronics",
+      "mode": "fallback_existing",
+      "us_lead": "TSLA",
+      "bench": "515700.SS"
+    },
+    "fenghua": {
+      "assigned_archetype": "passive_components",
+      "mode": "new_archetype",
+      "us_lead": "SOXX",
+      "bench": "512480.SS"
+    }
+  },
+  "reuse_audit": {
+    "saiwei": {
+      "archetype": "tech_high_beta",
+      "buy_q": 0.85,
+      "sell_q": 0.93,
+      "dev": {
+        "n_obs": 726,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": 0.0572,
+        "money_score": 118.91,
+        "swing_pooled": {
+          "trades": 37,
+          "ev_pct": 2.069,
+          "rand_ev_pct": -0.181,
+          "alpha_pct": 2.249,
+          "t_vs_rand": 1.62,
+          "c5_wr_pct": 62.2,
+          "pf": 1.98,
+          "mean_stock_cagr_pct": 23.71
+        },
+        "b2s_mean": {
+          "mean_end_wan": 20.02,
+          "mean_cagr_pct": 26.14,
+          "mean_bh_cagr_pct": -11.79,
+          "mean_excess_vs_bh_pct": 37.93,
+          "mean_sharpe": 0.76
+        },
+        "per_stock": {
+          "saiwei": {
+            "n_obs": 726,
+            "yr_span": 2.99,
+            "bh": {
+              "end_wan": 6.87,
+              "cagr_pct": -11.79
+            },
+            "swing": {
+              "trades": 37,
+              "ev_pct": 2.069,
+              "rand_ev_pct": -0.181,
+              "alpha_pct": 2.249,
+              "t_vs_rand": 1.62,
+              "c5_wr_pct": 62.2,
+              "pf": 1.98,
+              "end_wan": 18.89,
+              "cagr_pct": 23.71
+            },
+            "b2s": {
+              "trades": 13,
+              "win_rate_pct": 69.2,
+              "end_wan": 20.02,
+              "cagr_pct": 26.14,
+              "excess_vs_bh_cagr": 37.93,
+              "sharpe": 0.76,
+              "mdd_pct": -46.7,
+              "hold_ratio_pct": 57.0
+            }
+          }
+        }
+      },
+      "blind_oos": {
+        "n_obs": 474,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": 0.0138,
+        "money_score": 57.46,
+        "swing_pooled": {
+          "trades": 24,
+          "ev_pct": 0.888,
+          "rand_ev_pct": 0.804,
+          "alpha_pct": 0.085,
+          "t_vs_rand": 0.05,
+          "c5_wr_pct": 58.3,
+          "pf": 1.32,
+          "mean_stock_cagr_pct": 7.21
+        },
+        "b2s_mean": {
+          "mean_end_wan": 19.61,
+          "mean_cagr_pct": 41.19,
+          "mean_bh_cagr_pct": 25.85,
+          "mean_excess_vs_bh_pct": 15.34,
+          "mean_sharpe": 0.9
+        },
+        "per_stock": {
+          "saiwei": {
+            "n_obs": 474,
+            "yr_span": 1.95,
+            "bh": {
+              "end_wan": 15.66,
+              "cagr_pct": 25.85
+            },
+            "swing": {
+              "trades": 24,
+              "ev_pct": 0.888,
+              "rand_ev_pct": 0.804,
+              "alpha_pct": 0.085,
+              "t_vs_rand": 0.05,
+              "c5_wr_pct": 58.3,
+              "pf": 1.32,
+              "end_wan": 11.46,
+              "cagr_pct": 7.21
+            },
+            "b2s": {
+              "trades": 9,
+              "win_rate_pct": 55.6,
+              "end_wan": 19.61,
+              "cagr_pct": 41.19,
+              "excess_vs_bh_cagr": 15.34,
+              "sharpe": 0.9,
+              "mdd_pct": -64.6,
+              "hold_ratio_pct": 76.2
+            }
+          }
+        }
+      },
+      "full_oos": {
+        "n_obs": 1200,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": 0.0379,
+        "money_score": 94.02,
+        "swing_pooled": {
+          "trades": 61,
+          "ev_pct": 1.604,
+          "rand_ev_pct": 0.208,
+          "alpha_pct": 1.396,
+          "t_vs_rand": 1.32,
+          "c5_wr_pct": 60.7,
+          "pf": 1.67,
+          "mean_stock_cagr_pct": 16.89
+        },
+        "b2s_mean": {
+          "mean_end_wan": 37.11,
+          "mean_cagr_pct": 30.35,
+          "mean_bh_cagr_pct": 0.73,
+          "mean_excess_vs_bh_pct": 29.62,
+          "mean_sharpe": 0.79
+        },
+        "per_stock": {
+          "saiwei": {
+            "n_obs": 1200,
+            "yr_span": 4.95,
+            "bh": {
+              "end_wan": 10.37,
+              "cagr_pct": 0.73
+            },
+            "swing": {
+              "trades": 61,
+              "ev_pct": 1.604,
+              "rand_ev_pct": 0.208,
+              "alpha_pct": 1.396,
+              "t_vs_rand": 1.32,
+              "c5_wr_pct": 60.7,
+              "pf": 1.67,
+              "end_wan": 21.64,
+              "cagr_pct": 16.89
+            },
+            "b2s": {
+              "trades": 21,
+              "win_rate_pct": 61.9,
+              "end_wan": 37.11,
+              "cagr_pct": 30.35,
+              "excess_vs_bh_cagr": 29.62,
+              "sharpe": 0.79,
+              "mdd_pct": -64.6,
+              "hold_ratio_pct": 64.8
+            }
+          }
+        }
+      }
+    },
+    "guojifucai": {
+      "archetype": "fiberglass_new_materials",
+      "buy_q": 0.78,
+      "sell_q": 0.95,
+      "dev": {
+        "n_obs": 201,
+        "buy_q": 0.78,
+        "sell_q": 0.95,
+        "ic_ret5_close": 0.0998,
+        "money_score": 63.02,
+        "swing_pooled": {
+          "trades": 13,
+          "ev_pct": 1.272,
+          "rand_ev_pct": -0.847,
+          "alpha_pct": 2.119,
+          "t_vs_rand": 0.79,
+          "c5_wr_pct": 53.8,
+          "pf": 1.51,
+          "mean_stock_cagr_pct": 14.95
+        },
+        "b2s_mean": {
+          "mean_end_wan": 9.02,
+          "mean_cagr_pct": -11.79,
+          "mean_bh_cagr_pct": -26.79,
+          "mean_excess_vs_bh_pct": 14.99,
+          "mean_sharpe": -0.06
+        },
+        "per_stock": {
+          "guojifucai": {
+            "n_obs": 201,
+            "yr_span": 0.82,
+            "bh": {
+              "end_wan": 7.75,
+              "cagr_pct": -26.79
+            },
+            "swing": {
+              "trades": 13,
+              "ev_pct": 1.272,
+              "rand_ev_pct": -0.847,
+              "alpha_pct": 2.119,
+              "t_vs_rand": 0.79,
+              "c5_wr_pct": 53.8,
+              "pf": 1.51,
+              "end_wan": 11.21,
+              "cagr_pct": 14.95
+            },
+            "b2s": {
+              "trades": 1,
+              "win_rate_pct": 0.0,
+              "end_wan": 9.02,
+              "cagr_pct": -11.79,
+              "excess_vs_bh_cagr": 14.99,
+              "sharpe": -0.06,
+              "mdd_pct": -33.1,
+              "hold_ratio_pct": 77.1
+            }
+          }
+        }
+      },
+      "blind_oos": {
+        "n_obs": 474,
+        "buy_q": 0.78,
+        "sell_q": 0.95,
+        "ic_ret5_close": 0.0536,
+        "money_score": 176.97,
+        "swing_pooled": {
+          "trades": 40,
+          "ev_pct": 3.855,
+          "rand_ev_pct": 2.279,
+          "alpha_pct": 1.576,
+          "t_vs_rand": 0.85,
+          "c5_wr_pct": 57.5,
+          "pf": 2.62,
+          "mean_stock_cagr_pct": 91.85
+        },
+        "b2s_mean": {
+          "mean_end_wan": 32.22,
+          "mean_cagr_pct": 82.09,
+          "mean_bh_cagr_pct": 134.62,
+          "mean_excess_vs_bh_pct": -52.53,
+          "mean_sharpe": 1.28
+        },
+        "per_stock": {
+          "guojifucai": {
+            "n_obs": 474,
+            "yr_span": 1.95,
+            "bh": {
+              "end_wan": 52.84,
+              "cagr_pct": 134.62
+            },
+            "swing": {
+              "trades": 40,
+              "ev_pct": 3.855,
+              "rand_ev_pct": 2.279,
+              "alpha_pct": 1.576,
+              "t_vs_rand": 0.85,
+              "c5_wr_pct": 57.5,
+              "pf": 2.62,
+              "end_wan": 35.67,
+              "cagr_pct": 91.85
+            },
+            "b2s": {
+              "trades": 5,
+              "win_rate_pct": 60.0,
+              "end_wan": 32.22,
+              "cagr_pct": 82.09,
+              "excess_vs_bh_cagr": -52.53,
+              "sharpe": 1.28,
+              "mdd_pct": -51.3,
+              "hold_ratio_pct": 65.2
+            }
+          }
+        }
+      },
+      "full_oos": {
+        "n_obs": 675,
+        "buy_q": 0.78,
+        "sell_q": 0.95,
+        "ic_ret5_close": 0.0654,
+        "money_score": 142.59,
+        "swing_pooled": {
+          "trades": 53,
+          "ev_pct": 3.221,
+          "rand_ev_pct": 1.348,
+          "alpha_pct": 1.873,
+          "t_vs_rand": 1.22,
+          "c5_wr_pct": 56.6,
+          "pf": 2.34,
+          "mean_stock_cagr_pct": 64.74
+        },
+        "b2s_mean": {
+          "mean_end_wan": 26.52,
+          "mean_cagr_pct": 42.09,
+          "mean_bh_cagr_pct": 62.33,
+          "mean_excess_vs_bh_pct": -20.24,
+          "mean_sharpe": 0.9
+        },
+        "per_stock": {
+          "guojifucai": {
+            "n_obs": 675,
+            "yr_span": 2.78,
+            "bh": {
+              "end_wan": 38.38,
+              "cagr_pct": 62.33
+            },
+            "swing": {
+              "trades": 53,
+              "ev_pct": 3.221,
+              "rand_ev_pct": 1.348,
+              "alpha_pct": 1.873,
+              "t_vs_rand": 1.22,
+              "c5_wr_pct": 56.6,
+              "pf": 2.34,
+              "end_wan": 39.98,
+              "cagr_pct": 64.74
+            },
+            "b2s": {
+              "trades": 5,
+              "win_rate_pct": 60.0,
+              "end_wan": 26.52,
+              "cagr_pct": 42.09,
+              "excess_vs_bh_cagr": -20.24,
+              "sharpe": 0.9,
+              "mdd_pct": -51.3,
+              "hold_ratio_pct": 69.2
+            }
+          }
+        }
+      }
+    }
+  },
+  "arena_H_software_cloud": {
+    "adopted_new": true,
+    "baseline_tech": {
+      "archetype": "tech_high_beta",
+      "buy_q": 0.85,
+      "sell_q": 0.93,
+      "dev": {
+        "n_obs": 1452,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": -0.0315,
+        "money_score": 50.01,
+        "swing_pooled": {
+          "trades": 77,
+          "ev_pct": 0.882,
+          "rand_ev_pct": 0.63,
+          "alpha_pct": 0.251,
+          "t_vs_rand": 0.29,
+          "c5_wr_pct": 51.9,
+          "pf": 1.36,
+          "mean_stock_cagr_pct": 7.99
+        },
+        "b2s_mean": {
+          "mean_end_wan": 20.41,
+          "mean_cagr_pct": 26.69,
+          "mean_bh_cagr_pct": 30.02,
+          "mean_excess_vs_bh_pct": -3.33,
+          "mean_sharpe": 0.78
+        },
+        "per_stock": {
+          "changshan": {
+            "n_obs": 726,
+            "yr_span": 2.99,
+            "bh": {
+              "end_wan": 27.96,
+              "cagr_pct": 41.05
+            },
+            "swing": {
+              "trades": 38,
+              "ev_pct": 1.388,
+              "rand_ev_pct": 0.934,
+              "alpha_pct": 0.454,
+              "t_vs_rand": 0.31,
+              "c5_wr_pct": 47.4,
+              "pf": 1.52,
+              "end_wan": 14.49,
+              "cagr_pct": 13.19
+            },
+            "b2s": {
+              "trades": 10,
+              "win_rate_pct": 70.0,
+              "end_wan": 17.67,
+              "cagr_pct": 20.98,
+              "excess_vs_bh_cagr": -20.07,
+              "sharpe": 0.65,
+              "mdd_pct": -49.2,
+              "hold_ratio_pct": 65.7
+            }
+          },
+          "wangsu": {
+            "n_obs": 726,
+            "yr_span": 2.99,
+            "bh": {
+              "end_wan": 16.82,
+              "cagr_pct": 18.99
+            },
+            "swing": {
+              "trades": 39,
+              "ev_pct": 0.388,
+              "rand_ev_pct": 0.326,
+              "alpha_pct": 0.062,
+              "t_vs_rand": 0.06,
+              "c5_wr_pct": 56.4,
+              "pf": 1.17,
+              "end_wan": 10.86,
+              "cagr_pct": 2.8
+            },
+            "b2s": {
+              "trades": 10,
+              "win_rate_pct": 80.0,
+              "end_wan": 23.14,
+              "cagr_pct": 32.4,
+              "excess_vs_bh_cagr": 13.41,
+              "sharpe": 0.91,
+              "mdd_pct": -34.4,
+              "hold_ratio_pct": 61.3
+            }
+          }
+        }
+      },
+      "blind_oos": {
+        "n_obs": 948,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": 0.0342,
+        "money_score": 61.24,
+        "swing_pooled": {
+          "trades": 50,
+          "ev_pct": 1.216,
+          "rand_ev_pct": 0.612,
+          "alpha_pct": 0.604,
+          "t_vs_rand": 0.59,
+          "c5_wr_pct": 54.0,
+          "pf": 1.74,
+          "mean_stock_cagr_pct": 13.56
+        },
+        "b2s_mean": {
+          "mean_end_wan": 15.73,
+          "mean_cagr_pct": 22.83,
+          "mean_bh_cagr_pct": 19.7,
+          "mean_excess_vs_bh_pct": 3.13,
+          "mean_sharpe": 0.54
+        },
+        "per_stock": {
+          "changshan": {
+            "n_obs": 474,
+            "yr_span": 1.95,
+            "bh": {
+              "end_wan": 10.24,
+              "cagr_pct": 1.22
+            },
+            "swing": {
+              "trades": 26,
+              "ev_pct": 1.722,
+              "rand_ev_pct": 0.222,
+              "alpha_pct": 1.501,
+              "t_vs_rand": 0.88,
+              "c5_wr_pct": 53.8,
+              "pf": 2.1,
+              "end_wan": 14.37,
+              "cagr_pct": 20.4
+            },
+            "b2s": {
+              "trades": 4,
+              "win_rate_pct": 25.0,
+              "end_wan": 8.77,
+              "cagr_pct": -6.49,
+              "excess_vs_bh_cagr": -7.71,
+              "sharpe": 0.04,
+              "mdd_pct": -55.3,
+              "hold_ratio_pct": 82.5
+            }
+          },
+          "wangsu": {
+            "n_obs": 474,
+            "yr_span": 1.95,
+            "bh": {
+              "end_wan": 18.8,
+              "cagr_pct": 38.18
+            },
+            "swing": {
+              "trades": 24,
+              "ev_pct": 0.667,
+              "rand_ev_pct": 1.002,
+              "alpha_pct": -0.335,
+              "t_vs_rand": -0.31,
+              "c5_wr_pct": 54.2,
+              "pf": 1.39,
+              "end_wan": 11.36,
+              "cagr_pct": 6.73
+            },
+            "b2s": {
+              "trades": 5,
+              "win_rate_pct": 100.0,
+              "end_wan": 22.69,
+              "cagr_pct": 52.15,
+              "excess_vs_bh_cagr": 13.97,
+              "sharpe": 1.03,
+              "mdd_pct": -45.3,
+              "hold_ratio_pct": 77.6
+            }
+          }
+        }
+      },
+      "full_oos": {
+        "n_obs": 2400,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": -0.0091,
+        "money_score": 54.36,
+        "swing_pooled": {
+          "trades": 126,
+          "ev_pct": 1.053,
+          "rand_ev_pct": 0.623,
+          "alpha_pct": 0.43,
+          "t_vs_rand": 0.65,
+          "c5_wr_pct": 53.2,
+          "pf": 1.49,
+          "mean_stock_cagr_pct": 10.58
+        },
+        "b2s_mean": {
+          "mean_end_wan": 30.02,
+          "mean_cagr_pct": 22.27,
+          "mean_bh_cagr_pct": 23.84,
+          "mean_excess_vs_bh_pct": -1.58,
+          "mean_sharpe": 0.66
+        },
+        "per_stock": {
+          "changshan": {
+            "n_obs": 1200,
+            "yr_span": 4.95,
+            "bh": {
+              "end_wan": 28.35,
+              "cagr_pct": 23.44
+            },
+            "swing": {
+              "trades": 64,
+              "ev_pct": 1.524,
+              "rand_ev_pct": 0.653,
+              "alpha_pct": 0.871,
+              "t_vs_rand": 0.79,
+              "c5_wr_pct": 50.0,
+              "pf": 1.68,
+              "end_wan": 20.81,
+              "cagr_pct": 15.97
+            },
+            "b2s": {
+              "trades": 14,
+              "win_rate_pct": 57.1,
+              "end_wan": 15.5,
+              "cagr_pct": 9.27,
+              "excess_vs_bh_cagr": -14.18,
+              "sharpe": 0.43,
+              "mdd_pct": -55.3,
+              "hold_ratio_pct": 72.3
+            }
+          },
+          "wangsu": {
+            "n_obs": 1200,
+            "yr_span": 4.95,
+            "bh": {
+              "end_wan": 29.28,
+              "cagr_pct": 24.25
+            },
+            "swing": {
+              "trades": 62,
+              "ev_pct": 0.567,
+              "rand_ev_pct": 0.593,
+              "alpha_pct": -0.026,
+              "t_vs_rand": -0.04,
+              "c5_wr_pct": 56.5,
+              "pf": 1.28,
+              "end_wan": 12.85,
+              "cagr_pct": 5.19
+            },
+            "b2s": {
+              "trades": 14,
+              "win_rate_pct": 92.9,
+              "end_wan": 44.55,
+              "cagr_pct": 35.26,
+              "excess_vs_bh_cagr": 11.01,
+              "sharpe": 0.88,
+              "mdd_pct": -45.3,
+              "hold_ratio_pct": 67.9
+            }
+          }
+        }
+      }
+    },
+    "winner": {
+      "panel": "cn_sw_igv",
+      "prof_name": "cyclical_trend_20d",
+      "family": "v21_hybrid_30_70",
+      "th_tag": "q85_93",
+      "buy_q": 0.85,
+      "sell_q": 0.93,
+      "dev": {
+        "n_obs": 1452,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": -0.0739,
+        "money_score": 75.83,
+        "swing_pooled": {
+          "trades": 52,
+          "ev_pct": 1.422,
+          "rand_ev_pct": 0.63,
+          "alpha_pct": 0.792,
+          "t_vs_rand": 0.85,
+          "c5_wr_pct": 59.6,
+          "pf": 1.77,
+          "mean_stock_cagr_pct": 11.13
+        },
+        "b2s_mean": {
+          "mean_end_wan": 21.04,
+          "mean_cagr_pct": 28.21,
+          "mean_bh_cagr_pct": 30.02,
+          "mean_excess_vs_bh_pct": -1.82,
+          "mean_sharpe": 0.91
+        },
+        "per_stock": {
+          "changshan": {
+            "n_obs": 726,
+            "yr_span": 2.99,
+            "bh": {
+              "end_wan": 27.96,
+              "cagr_pct": 41.05
+            },
+            "swing": {
+              "trades": 29,
+              "ev_pct": 1.81,
+              "rand_ev_pct": 0.934,
+              "alpha_pct": 0.876,
+              "t_vs_rand": 0.69,
+              "c5_wr_pct": 58.6,
+              "pf": 2.02,
+              "end_wan": 15.81,
+              "cagr_pct": 16.56
+            },
+            "b2s": {
+              "trades": 7,
+              "win_rate_pct": 71.4,
+              "end_wan": 20.15,
+              "cagr_pct": 26.4,
+              "excess_vs_bh_cagr": -14.65,
+              "sharpe": 0.83,
+              "mdd_pct": -36.8,
+              "hold_ratio_pct": 47.1
+            }
+          },
+          "wangsu": {
+            "n_obs": 726,
+            "yr_span": 2.99,
+            "bh": {
+              "end_wan": 16.82,
+              "cagr_pct": 18.99
+            },
+            "swing": {
+              "trades": 23,
+              "ev_pct": 0.934,
+              "rand_ev_pct": 0.326,
+              "alpha_pct": 0.608,
+              "t_vs_rand": 0.44,
+              "c5_wr_pct": 60.9,
+              "pf": 1.47,
+              "end_wan": 11.8,
+              "cagr_pct": 5.7
+            },
+            "b2s": {
+              "trades": 8,
+              "win_rate_pct": 87.5,
+              "end_wan": 21.92,
+              "cagr_pct": 30.02,
+              "excess_vs_bh_cagr": 11.02,
+              "sharpe": 0.98,
+              "mdd_pct": -38.3,
+              "hold_ratio_pct": 36.4
+            }
+          }
+        }
+      },
+      "blind_oos": {
+        "n_obs": 948,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": 0.0873,
+        "money_score": 188.56,
+        "swing_pooled": {
+          "trades": 36,
+          "ev_pct": 3.929,
+          "rand_ev_pct": 0.612,
+          "alpha_pct": 3.317,
+          "t_vs_rand": 1.68,
+          "c5_wr_pct": 58.3,
+          "pf": 2.71,
+          "mean_stock_cagr_pct": 35.31
+        },
+        "b2s_mean": {
+          "mean_end_wan": 20.04,
+          "mean_cagr_pct": 42.53,
+          "mean_bh_cagr_pct": 19.7,
+          "mean_excess_vs_bh_pct": 22.83,
+          "mean_sharpe": 0.97
+        },
+        "per_stock": {
+          "changshan": {
+            "n_obs": 474,
+            "yr_span": 1.95,
+            "bh": {
+              "end_wan": 10.24,
+              "cagr_pct": 1.22
+            },
+            "swing": {
+              "trades": 20,
+              "ev_pct": 4.329,
+              "rand_ev_pct": 0.222,
+              "alpha_pct": 4.108,
+              "t_vs_rand": 1.33,
+              "c5_wr_pct": 55.0,
+              "pf": 2.85,
+              "end_wan": 20.05,
+              "cagr_pct": 42.81
+            },
+            "b2s": {
+              "trades": 6,
+              "win_rate_pct": 50.0,
+              "end_wan": 17.75,
+              "cagr_pct": 34.17,
+              "excess_vs_bh_cagr": 32.95,
+              "sharpe": 0.88,
+              "mdd_pct": -41.8,
+              "hold_ratio_pct": 71.7
+            }
+          },
+          "wangsu": {
+            "n_obs": 474,
+            "yr_span": 1.95,
+            "bh": {
+              "end_wan": 18.8,
+              "cagr_pct": 38.18
+            },
+            "swing": {
+              "trades": 16,
+              "ev_pct": 3.428,
+              "rand_ev_pct": 1.002,
+              "alpha_pct": 2.427,
+              "t_vs_rand": 1.06,
+              "c5_wr_pct": 62.5,
+              "pf": 2.52,
+              "end_wan": 16.15,
+              "cagr_pct": 27.82
+            },
+            "b2s": {
+              "trades": 5,
+              "win_rate_pct": 80.0,
+              "end_wan": 22.32,
+              "cagr_pct": 50.89,
+              "excess_vs_bh_cagr": 12.71,
+              "sharpe": 1.06,
+              "mdd_pct": -40.9,
+              "hold_ratio_pct": 59.7
+            }
+          }
+        }
+      },
+      "full_oos": {
+        "n_obs": 2400,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": -0.013,
+        "money_score": 125.12,
+        "swing_pooled": {
+          "trades": 87,
+          "ev_pct": 2.522,
+          "rand_ev_pct": 0.623,
+          "alpha_pct": 1.899,
+          "t_vs_rand": 1.92,
+          "c5_wr_pct": 59.8,
+          "pf": 2.25,
+          "mean_stock_cagr_pct": 20.57
+        },
+        "b2s_mean": {
+          "mean_end_wan": 38.64,
+          "mean_cagr_pct": 31.36,
+          "mean_bh_cagr_pct": 23.84,
+          "mean_excess_vs_bh_pct": 7.51,
+          "mean_sharpe": 0.88
+        },
+        "per_stock": {
+          "changshan": {
+            "n_obs": 1200,
+            "yr_span": 4.95,
+            "bh": {
+              "end_wan": 28.35,
+              "cagr_pct": 23.44
+            },
+            "swing": {
+              "trades": 49,
+              "ev_pct": 2.838,
+              "rand_ev_pct": 0.653,
+              "alpha_pct": 2.186,
+              "t_vs_rand": 1.5,
+              "c5_wr_pct": 57.1,
+              "pf": 2.42,
+              "end_wan": 31.7,
+              "cagr_pct": 26.27
+            },
+            "b2s": {
+              "trades": 13,
+              "win_rate_pct": 61.5,
+              "end_wan": 35.76,
+              "cagr_pct": 29.38,
+              "excess_vs_bh_cagr": 5.93,
+              "sharpe": 0.84,
+              "mdd_pct": -41.8,
+              "hold_ratio_pct": 56.8
+            }
+          },
+          "wangsu": {
+            "n_obs": 1200,
+            "yr_span": 4.95,
+            "bh": {
+              "end_wan": 29.28,
+              "cagr_pct": 24.25
+            },
+            "swing": {
+              "trades": 38,
+              "ev_pct": 2.114,
+              "rand_ev_pct": 0.593,
+              "alpha_pct": 1.52,
+              "t_vs_rand": 1.2,
+              "c5_wr_pct": 63.2,
+              "pf": 2.04,
+              "end_wan": 19.85,
+              "cagr_pct": 14.87
+            },
+            "b2s": {
+              "trades": 12,
+              "win_rate_pct": 83.3,
+              "end_wan": 41.52,
+              "cagr_pct": 33.34,
+              "excess_vs_bh_cagr": 9.09,
+              "sharpe": 0.91,
+              "mdd_pct": -40.9,
+              "hold_ratio_pct": 45.8
+            }
+          }
+        }
+      }
+    },
+    "top_5_dev": [
+      {
+        "panel": "cn_sw_igv",
+        "prof_name": "cyclical_trend_20d",
+        "family": "v21_hybrid_30_70",
+        "th_tag": "q85_93",
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "dev": {
+          "n_obs": 1452,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": -0.0739,
+          "money_score": 75.83,
+          "swing_pooled": {
+            "trades": 52,
+            "ev_pct": 1.422,
+            "rand_ev_pct": 0.63,
+            "alpha_pct": 0.792,
+            "t_vs_rand": 0.85,
+            "c5_wr_pct": 59.6,
+            "pf": 1.77,
+            "mean_stock_cagr_pct": 11.13
+          },
+          "b2s_mean": {
+            "mean_end_wan": 21.04,
+            "mean_cagr_pct": 28.21,
+            "mean_bh_cagr_pct": 30.02,
+            "mean_excess_vs_bh_pct": -1.82,
+            "mean_sharpe": 0.91
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 27.96,
+                "cagr_pct": 41.05
+              },
+              "swing": {
+                "trades": 29,
+                "ev_pct": 1.81,
+                "rand_ev_pct": 0.934,
+                "alpha_pct": 0.876,
+                "t_vs_rand": 0.69,
+                "c5_wr_pct": 58.6,
+                "pf": 2.02,
+                "end_wan": 15.81,
+                "cagr_pct": 16.56
+              },
+              "b2s": {
+                "trades": 7,
+                "win_rate_pct": 71.4,
+                "end_wan": 20.15,
+                "cagr_pct": 26.4,
+                "excess_vs_bh_cagr": -14.65,
+                "sharpe": 0.83,
+                "mdd_pct": -36.8,
+                "hold_ratio_pct": 47.1
+              }
+            },
+            "wangsu": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 16.82,
+                "cagr_pct": 18.99
+              },
+              "swing": {
+                "trades": 23,
+                "ev_pct": 0.934,
+                "rand_ev_pct": 0.326,
+                "alpha_pct": 0.608,
+                "t_vs_rand": 0.44,
+                "c5_wr_pct": 60.9,
+                "pf": 1.47,
+                "end_wan": 11.8,
+                "cagr_pct": 5.7
+              },
+              "b2s": {
+                "trades": 8,
+                "win_rate_pct": 87.5,
+                "end_wan": 21.92,
+                "cagr_pct": 30.02,
+                "excess_vs_bh_cagr": 11.02,
+                "sharpe": 0.98,
+                "mdd_pct": -38.3,
+                "hold_ratio_pct": 36.4
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 948,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": 0.0873,
+          "money_score": 188.56,
+          "swing_pooled": {
+            "trades": 36,
+            "ev_pct": 3.929,
+            "rand_ev_pct": 0.612,
+            "alpha_pct": 3.317,
+            "t_vs_rand": 1.68,
+            "c5_wr_pct": 58.3,
+            "pf": 2.71,
+            "mean_stock_cagr_pct": 35.31
+          },
+          "b2s_mean": {
+            "mean_end_wan": 20.04,
+            "mean_cagr_pct": 42.53,
+            "mean_bh_cagr_pct": 19.7,
+            "mean_excess_vs_bh_pct": 22.83,
+            "mean_sharpe": 0.97
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 10.24,
+                "cagr_pct": 1.22
+              },
+              "swing": {
+                "trades": 20,
+                "ev_pct": 4.329,
+                "rand_ev_pct": 0.222,
+                "alpha_pct": 4.108,
+                "t_vs_rand": 1.33,
+                "c5_wr_pct": 55.0,
+                "pf": 2.85,
+                "end_wan": 20.05,
+                "cagr_pct": 42.81
+              },
+              "b2s": {
+                "trades": 6,
+                "win_rate_pct": 50.0,
+                "end_wan": 17.75,
+                "cagr_pct": 34.17,
+                "excess_vs_bh_cagr": 32.95,
+                "sharpe": 0.88,
+                "mdd_pct": -41.8,
+                "hold_ratio_pct": 71.7
+              }
+            },
+            "wangsu": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 18.8,
+                "cagr_pct": 38.18
+              },
+              "swing": {
+                "trades": 16,
+                "ev_pct": 3.428,
+                "rand_ev_pct": 1.002,
+                "alpha_pct": 2.427,
+                "t_vs_rand": 1.06,
+                "c5_wr_pct": 62.5,
+                "pf": 2.52,
+                "end_wan": 16.15,
+                "cagr_pct": 27.82
+              },
+              "b2s": {
+                "trades": 5,
+                "win_rate_pct": 80.0,
+                "end_wan": 22.32,
+                "cagr_pct": 50.89,
+                "excess_vs_bh_cagr": 12.71,
+                "sharpe": 1.06,
+                "mdd_pct": -40.9,
+                "hold_ratio_pct": 59.7
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 2400,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": -0.013,
+          "money_score": 125.12,
+          "swing_pooled": {
+            "trades": 87,
+            "ev_pct": 2.522,
+            "rand_ev_pct": 0.623,
+            "alpha_pct": 1.899,
+            "t_vs_rand": 1.92,
+            "c5_wr_pct": 59.8,
+            "pf": 2.25,
+            "mean_stock_cagr_pct": 20.57
+          },
+          "b2s_mean": {
+            "mean_end_wan": 38.64,
+            "mean_cagr_pct": 31.36,
+            "mean_bh_cagr_pct": 23.84,
+            "mean_excess_vs_bh_pct": 7.51,
+            "mean_sharpe": 0.88
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 28.35,
+                "cagr_pct": 23.44
+              },
+              "swing": {
+                "trades": 49,
+                "ev_pct": 2.838,
+                "rand_ev_pct": 0.653,
+                "alpha_pct": 2.186,
+                "t_vs_rand": 1.5,
+                "c5_wr_pct": 57.1,
+                "pf": 2.42,
+                "end_wan": 31.7,
+                "cagr_pct": 26.27
+              },
+              "b2s": {
+                "trades": 13,
+                "win_rate_pct": 61.5,
+                "end_wan": 35.76,
+                "cagr_pct": 29.38,
+                "excess_vs_bh_cagr": 5.93,
+                "sharpe": 0.84,
+                "mdd_pct": -41.8,
+                "hold_ratio_pct": 56.8
+              }
+            },
+            "wangsu": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 29.28,
+                "cagr_pct": 24.25
+              },
+              "swing": {
+                "trades": 38,
+                "ev_pct": 2.114,
+                "rand_ev_pct": 0.593,
+                "alpha_pct": 1.52,
+                "t_vs_rand": 1.2,
+                "c5_wr_pct": 63.2,
+                "pf": 2.04,
+                "end_wan": 19.85,
+                "cagr_pct": 14.87
+              },
+              "b2s": {
+                "trades": 12,
+                "win_rate_pct": 83.3,
+                "end_wan": 41.52,
+                "cagr_pct": 33.34,
+                "excess_vs_bh_cagr": 9.09,
+                "sharpe": 0.91,
+                "mdd_pct": -40.9,
+                "hold_ratio_pct": 45.8
+              }
+            }
+          }
+        }
+      },
+      {
+        "panel": "cn_sw_igv",
+        "prof_name": "cyclical_trend_20d",
+        "family": "v21_hybrid_30_70",
+        "th_tag": "q85_88",
+        "buy_q": 0.85,
+        "sell_q": 0.88,
+        "dev": {
+          "n_obs": 1452,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": -0.0739,
+          "money_score": 66.87,
+          "swing_pooled": {
+            "trades": 52,
+            "ev_pct": 1.422,
+            "rand_ev_pct": 0.63,
+            "alpha_pct": 0.792,
+            "t_vs_rand": 0.85,
+            "c5_wr_pct": 59.6,
+            "pf": 1.77,
+            "mean_stock_cagr_pct": 11.13
+          },
+          "b2s_mean": {
+            "mean_end_wan": 16.7,
+            "mean_cagr_pct": 18.62,
+            "mean_bh_cagr_pct": 30.02,
+            "mean_excess_vs_bh_pct": -11.41,
+            "mean_sharpe": 0.71
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 27.96,
+                "cagr_pct": 41.05
+              },
+              "swing": {
+                "trades": 29,
+                "ev_pct": 1.81,
+                "rand_ev_pct": 0.934,
+                "alpha_pct": 0.876,
+                "t_vs_rand": 0.69,
+                "c5_wr_pct": 58.6,
+                "pf": 2.02,
+                "end_wan": 15.81,
+                "cagr_pct": 16.56
+              },
+              "b2s": {
+                "trades": 11,
+                "win_rate_pct": 54.5,
+                "end_wan": 18.18,
+                "cagr_pct": 22.12,
+                "excess_vs_bh_cagr": -18.92,
+                "sharpe": 0.76,
+                "mdd_pct": -34.2,
+                "hold_ratio_pct": 41.9
+              }
+            },
+            "wangsu": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 16.82,
+                "cagr_pct": 18.99
+              },
+              "swing": {
+                "trades": 23,
+                "ev_pct": 0.934,
+                "rand_ev_pct": 0.326,
+                "alpha_pct": 0.608,
+                "t_vs_rand": 0.44,
+                "c5_wr_pct": 60.9,
+                "pf": 1.47,
+                "end_wan": 11.8,
+                "cagr_pct": 5.7
+              },
+              "b2s": {
+                "trades": 9,
+                "win_rate_pct": 77.8,
+                "end_wan": 15.23,
+                "cagr_pct": 15.11,
+                "excess_vs_bh_cagr": -3.89,
+                "sharpe": 0.65,
+                "mdd_pct": -36.4,
+                "hold_ratio_pct": 33.9
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 948,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": 0.0873,
+          "money_score": 200.91,
+          "swing_pooled": {
+            "trades": 36,
+            "ev_pct": 3.929,
+            "rand_ev_pct": 0.612,
+            "alpha_pct": 3.317,
+            "t_vs_rand": 1.68,
+            "c5_wr_pct": 58.3,
+            "pf": 2.71,
+            "mean_stock_cagr_pct": 35.31
+          },
+          "b2s_mean": {
+            "mean_end_wan": 23.7,
+            "mean_cagr_pct": 55.11,
+            "mean_bh_cagr_pct": 19.7,
+            "mean_excess_vs_bh_pct": 35.4,
+            "mean_sharpe": 1.27
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 10.24,
+                "cagr_pct": 1.22
+              },
+              "swing": {
+                "trades": 20,
+                "ev_pct": 4.329,
+                "rand_ev_pct": 0.222,
+                "alpha_pct": 4.108,
+                "t_vs_rand": 1.33,
+                "c5_wr_pct": 55.0,
+                "pf": 2.85,
+                "end_wan": 20.05,
+                "cagr_pct": 42.81
+              },
+              "b2s": {
+                "trades": 9,
+                "win_rate_pct": 66.7,
+                "end_wan": 27.43,
+                "cagr_pct": 67.68,
+                "excess_vs_bh_cagr": 66.46,
+                "sharpe": 1.47,
+                "mdd_pct": -41.9,
+                "hold_ratio_pct": 48.3
+              }
+            },
+            "wangsu": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 18.8,
+                "cagr_pct": 38.18
+              },
+              "swing": {
+                "trades": 16,
+                "ev_pct": 3.428,
+                "rand_ev_pct": 1.002,
+                "alpha_pct": 2.427,
+                "t_vs_rand": 1.06,
+                "c5_wr_pct": 62.5,
+                "pf": 2.52,
+                "end_wan": 16.15,
+                "cagr_pct": 27.82
+              },
+              "b2s": {
+                "trades": 7,
+                "win_rate_pct": 57.1,
+                "end_wan": 19.97,
+                "cagr_pct": 42.53,
+                "excess_vs_bh_cagr": 4.35,
+                "sharpe": 1.08,
+                "mdd_pct": -22.2,
+                "hold_ratio_pct": 42.0
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 2400,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": -0.013,
+          "money_score": 124.47,
+          "swing_pooled": {
+            "trades": 87,
+            "ev_pct": 2.522,
+            "rand_ev_pct": 0.623,
+            "alpha_pct": 1.899,
+            "t_vs_rand": 1.92,
+            "c5_wr_pct": 59.8,
+            "pf": 2.25,
+            "mean_stock_cagr_pct": 20.57
+          },
+          "b2s_mean": {
+            "mean_end_wan": 37.84,
+            "mean_cagr_pct": 29.74,
+            "mean_bh_cagr_pct": 23.84,
+            "mean_excess_vs_bh_pct": 5.89,
+            "mean_sharpe": 0.9
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 28.35,
+                "cagr_pct": 23.44
+              },
+              "swing": {
+                "trades": 49,
+                "ev_pct": 2.838,
+                "rand_ev_pct": 0.653,
+                "alpha_pct": 2.186,
+                "t_vs_rand": 1.5,
+                "c5_wr_pct": 57.1,
+                "pf": 2.42,
+                "end_wan": 31.7,
+                "cagr_pct": 26.27
+              },
+              "b2s": {
+                "trades": 20,
+                "win_rate_pct": 60.0,
+                "end_wan": 49.86,
+                "cagr_pct": 38.37,
+                "excess_vs_bh_cagr": 14.92,
+                "sharpe": 1.06,
+                "mdd_pct": -41.9,
+                "hold_ratio_pct": 44.4
+              }
+            },
+            "wangsu": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 29.28,
+                "cagr_pct": 24.25
+              },
+              "swing": {
+                "trades": 38,
+                "ev_pct": 2.114,
+                "rand_ev_pct": 0.593,
+                "alpha_pct": 1.52,
+                "t_vs_rand": 1.2,
+                "c5_wr_pct": 63.2,
+                "pf": 2.04,
+                "end_wan": 19.85,
+                "cagr_pct": 14.87
+              },
+              "b2s": {
+                "trades": 15,
+                "win_rate_pct": 66.7,
+                "end_wan": 25.81,
+                "cagr_pct": 21.12,
+                "excess_vs_bh_cagr": -3.13,
+                "sharpe": 0.74,
+                "mdd_pct": -39.3,
+                "hold_ratio_pct": 37.2
+              }
+            }
+          }
+        }
+      },
+      {
+        "panel": "cn_sw_igv",
+        "prof_name": "cyclical_trend_20d",
+        "family": "v21_hybrid_50_50",
+        "th_tag": "q85_93",
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "dev": {
+          "n_obs": 1452,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": -0.081,
+          "money_score": 65.51,
+          "swing_pooled": {
+            "trades": 44,
+            "ev_pct": 1.575,
+            "rand_ev_pct": 0.63,
+            "alpha_pct": 0.944,
+            "t_vs_rand": 0.99,
+            "c5_wr_pct": 59.1,
+            "pf": 1.97,
+            "mean_stock_cagr_pct": 10.87
+          },
+          "b2s_mean": {
+            "mean_end_wan": 13.77,
+            "mean_cagr_pct": 11.09,
+            "mean_bh_cagr_pct": 30.02,
+            "mean_excess_vs_bh_pct": -18.93,
+            "mean_sharpe": 0.47
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 27.96,
+                "cagr_pct": 41.05
+              },
+              "swing": {
+                "trades": 24,
+                "ev_pct": 2.246,
+                "rand_ev_pct": 0.934,
+                "alpha_pct": 1.312,
+                "t_vs_rand": 1.05,
+                "c5_wr_pct": 62.5,
+                "pf": 2.64,
+                "end_wan": 16.35,
+                "cagr_pct": 17.88
+              },
+              "b2s": {
+                "trades": 5,
+                "win_rate_pct": 60.0,
+                "end_wan": 15.49,
+                "cagr_pct": 15.77,
+                "excess_vs_bh_cagr": -25.28,
+                "sharpe": 0.59,
+                "mdd_pct": -49.0,
+                "hold_ratio_pct": 45.0
+              }
+            },
+            "wangsu": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 16.82,
+                "cagr_pct": 18.99
+              },
+              "swing": {
+                "trades": 20,
+                "ev_pct": 0.769,
+                "rand_ev_pct": 0.326,
+                "alpha_pct": 0.443,
+                "t_vs_rand": 0.3,
+                "c5_wr_pct": 55.0,
+                "pf": 1.4,
+                "end_wan": 11.2,
+                "cagr_pct": 3.85
+              },
+              "b2s": {
+                "trades": 6,
+                "win_rate_pct": 66.7,
+                "end_wan": 12.04,
+                "cagr_pct": 6.41,
+                "excess_vs_bh_cagr": -12.58,
+                "sharpe": 0.36,
+                "mdd_pct": -41.6,
+                "hold_ratio_pct": 40.1
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 948,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": 0.1048,
+          "money_score": 157.22,
+          "swing_pooled": {
+            "trades": 38,
+            "ev_pct": 3.386,
+            "rand_ev_pct": 0.612,
+            "alpha_pct": 2.774,
+            "t_vs_rand": 1.24,
+            "c5_wr_pct": 52.6,
+            "pf": 2.26,
+            "mean_stock_cagr_pct": 29.95
+          },
+          "b2s_mean": {
+            "mean_end_wan": 17.45,
+            "mean_cagr_pct": 32.95,
+            "mean_bh_cagr_pct": 19.7,
+            "mean_excess_vs_bh_pct": 13.25,
+            "mean_sharpe": 0.83
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 10.24,
+                "cagr_pct": 1.22
+              },
+              "swing": {
+                "trades": 20,
+                "ev_pct": 5.065,
+                "rand_ev_pct": 0.222,
+                "alpha_pct": 4.844,
+                "t_vs_rand": 1.27,
+                "c5_wr_pct": 50.0,
+                "pf": 3.09,
+                "end_wan": 21.73,
+                "cagr_pct": 48.83
+              },
+              "b2s": {
+                "trades": 5,
+                "win_rate_pct": 60.0,
+                "end_wan": 18.65,
+                "cagr_pct": 37.6,
+                "excess_vs_bh_cagr": 36.38,
+                "sharpe": 0.93,
+                "mdd_pct": -38.9,
+                "hold_ratio_pct": 73.2
+              }
+            },
+            "wangsu": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 18.8,
+                "cagr_pct": 38.18
+              },
+              "swing": {
+                "trades": 18,
+                "ev_pct": 1.519,
+                "rand_ev_pct": 1.002,
+                "alpha_pct": 0.518,
+                "t_vs_rand": 0.25,
+                "c5_wr_pct": 55.6,
+                "pf": 1.51,
+                "end_wan": 12.28,
+                "cagr_pct": 11.07
+              },
+              "b2s": {
+                "trades": 5,
+                "win_rate_pct": 60.0,
+                "end_wan": 16.26,
+                "cagr_pct": 28.29,
+                "excess_vs_bh_cagr": -9.89,
+                "sharpe": 0.74,
+                "mdd_pct": -42.3,
+                "hold_ratio_pct": 61.8
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 2400,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": -0.0114,
+          "money_score": 109.79,
+          "swing_pooled": {
+            "trades": 81,
+            "ev_pct": 2.493,
+            "rand_ev_pct": 0.623,
+            "alpha_pct": 1.87,
+            "t_vs_rand": 1.61,
+            "c5_wr_pct": 56.8,
+            "pf": 2.19,
+            "mean_stock_cagr_pct": 18.37
+          },
+          "b2s_mean": {
+            "mean_end_wan": 22.76,
+            "mean_cagr_pct": 17.36,
+            "mean_bh_cagr_pct": 23.84,
+            "mean_excess_vs_bh_pct": -6.48,
+            "mean_sharpe": 0.6
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 28.35,
+                "cagr_pct": 23.44
+              },
+              "swing": {
+                "trades": 44,
+                "ev_pct": 3.528,
+                "rand_ev_pct": 0.653,
+                "alpha_pct": 2.875,
+                "t_vs_rand": 1.55,
+                "c5_wr_pct": 56.8,
+                "pf": 2.91,
+                "end_wan": 35.54,
+                "cagr_pct": 29.22
+              },
+              "b2s": {
+                "trades": 10,
+                "win_rate_pct": 60.0,
+                "end_wan": 28.89,
+                "cagr_pct": 23.91,
+                "excess_vs_bh_cagr": 0.47,
+                "sharpe": 0.74,
+                "mdd_pct": -49.0,
+                "hold_ratio_pct": 56.2
+              }
+            },
+            "wangsu": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 29.28,
+                "cagr_pct": 24.25
+              },
+              "swing": {
+                "trades": 37,
+                "ev_pct": 1.262,
+                "rand_ev_pct": 0.593,
+                "alpha_pct": 0.669,
+                "t_vs_rand": 0.53,
+                "c5_wr_pct": 56.8,
+                "pf": 1.53,
+                "end_wan": 14.31,
+                "cagr_pct": 7.52
+              },
+              "b2s": {
+                "trades": 10,
+                "win_rate_pct": 60.0,
+                "end_wan": 16.62,
+                "cagr_pct": 10.81,
+                "excess_vs_bh_cagr": -13.44,
+                "sharpe": 0.46,
+                "mdd_pct": -48.3,
+                "hold_ratio_pct": 48.8
+              }
+            }
+          }
+        }
+      },
+      {
+        "panel": "cn_sw_igv",
+        "prof_name": "cyclical_trend_20d",
+        "family": "v21_hybrid_50_50",
+        "th_tag": "q85_88",
+        "buy_q": 0.85,
+        "sell_q": 0.88,
+        "dev": {
+          "n_obs": 1452,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": -0.081,
+          "money_score": 60.96,
+          "swing_pooled": {
+            "trades": 44,
+            "ev_pct": 1.575,
+            "rand_ev_pct": 0.63,
+            "alpha_pct": 0.944,
+            "t_vs_rand": 0.99,
+            "c5_wr_pct": 59.1,
+            "pf": 1.97,
+            "mean_stock_cagr_pct": 10.87
+          },
+          "b2s_mean": {
+            "mean_end_wan": 12.05,
+            "mean_cagr_pct": 6.44,
+            "mean_bh_cagr_pct": 30.02,
+            "mean_excess_vs_bh_pct": -23.58,
+            "mean_sharpe": 0.36
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 27.96,
+                "cagr_pct": 41.05
+              },
+              "swing": {
+                "trades": 24,
+                "ev_pct": 2.246,
+                "rand_ev_pct": 0.934,
+                "alpha_pct": 1.312,
+                "t_vs_rand": 1.05,
+                "c5_wr_pct": 62.5,
+                "pf": 2.64,
+                "end_wan": 16.35,
+                "cagr_pct": 17.88
+              },
+              "b2s": {
+                "trades": 8,
+                "win_rate_pct": 50.0,
+                "end_wan": 11.75,
+                "cagr_pct": 5.55,
+                "excess_vs_bh_cagr": -35.5,
+                "sharpe": 0.33,
+                "mdd_pct": -46.9,
+                "hold_ratio_pct": 40.4
+              }
+            },
+            "wangsu": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 16.82,
+                "cagr_pct": 18.99
+              },
+              "swing": {
+                "trades": 20,
+                "ev_pct": 0.769,
+                "rand_ev_pct": 0.326,
+                "alpha_pct": 0.443,
+                "t_vs_rand": 0.3,
+                "c5_wr_pct": 55.0,
+                "pf": 1.4,
+                "end_wan": 11.2,
+                "cagr_pct": 3.85
+              },
+              "b2s": {
+                "trades": 8,
+                "win_rate_pct": 75.0,
+                "end_wan": 12.36,
+                "cagr_pct": 7.33,
+                "excess_vs_bh_cagr": -11.66,
+                "sharpe": 0.39,
+                "mdd_pct": -40.2,
+                "hold_ratio_pct": 36.9
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 948,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": 0.1048,
+          "money_score": 153.21,
+          "swing_pooled": {
+            "trades": 38,
+            "ev_pct": 3.386,
+            "rand_ev_pct": 0.612,
+            "alpha_pct": 2.774,
+            "t_vs_rand": 1.24,
+            "c5_wr_pct": 52.6,
+            "pf": 2.26,
+            "mean_stock_cagr_pct": 29.95
+          },
+          "b2s_mean": {
+            "mean_end_wan": 16.23,
+            "mean_cagr_pct": 28.13,
+            "mean_bh_cagr_pct": 19.7,
+            "mean_excess_vs_bh_pct": 8.43,
+            "mean_sharpe": 0.76
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 10.24,
+                "cagr_pct": 1.22
+              },
+              "swing": {
+                "trades": 20,
+                "ev_pct": 5.065,
+                "rand_ev_pct": 0.222,
+                "alpha_pct": 4.844,
+                "t_vs_rand": 1.27,
+                "c5_wr_pct": 50.0,
+                "pf": 3.09,
+                "end_wan": 21.73,
+                "cagr_pct": 48.83
+              },
+              "b2s": {
+                "trades": 7,
+                "win_rate_pct": 57.1,
+                "end_wan": 15.79,
+                "cagr_pct": 26.37,
+                "excess_vs_bh_cagr": 25.15,
+                "sharpe": 0.76,
+                "mdd_pct": -48.3,
+                "hold_ratio_pct": 55.5
+              }
+            },
+            "wangsu": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 18.8,
+                "cagr_pct": 38.18
+              },
+              "swing": {
+                "trades": 18,
+                "ev_pct": 1.519,
+                "rand_ev_pct": 1.002,
+                "alpha_pct": 0.518,
+                "t_vs_rand": 0.25,
+                "c5_wr_pct": 55.6,
+                "pf": 1.51,
+                "end_wan": 12.28,
+                "cagr_pct": 11.07
+              },
+              "b2s": {
+                "trades": 6,
+                "win_rate_pct": 66.7,
+                "end_wan": 16.66,
+                "cagr_pct": 29.9,
+                "excess_vs_bh_cagr": -8.28,
+                "sharpe": 0.76,
+                "mdd_pct": -43.8,
+                "hold_ratio_pct": 52.1
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 2400,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": -0.0114,
+          "money_score": 105.51,
+          "swing_pooled": {
+            "trades": 81,
+            "ev_pct": 2.493,
+            "rand_ev_pct": 0.623,
+            "alpha_pct": 1.87,
+            "t_vs_rand": 1.61,
+            "c5_wr_pct": 56.8,
+            "pf": 2.19,
+            "mean_stock_cagr_pct": 18.37
+          },
+          "b2s_mean": {
+            "mean_end_wan": 18.02,
+            "mean_cagr_pct": 12.62,
+            "mean_bh_cagr_pct": 23.84,
+            "mean_excess_vs_bh_pct": -11.22,
+            "mean_sharpe": 0.51
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 28.35,
+                "cagr_pct": 23.44
+              },
+              "swing": {
+                "trades": 44,
+                "ev_pct": 3.528,
+                "rand_ev_pct": 0.653,
+                "alpha_pct": 2.875,
+                "t_vs_rand": 1.55,
+                "c5_wr_pct": 56.8,
+                "pf": 2.91,
+                "end_wan": 35.54,
+                "cagr_pct": 29.22
+              },
+              "b2s": {
+                "trades": 15,
+                "win_rate_pct": 53.3,
+                "end_wan": 18.56,
+                "cagr_pct": 13.31,
+                "excess_vs_bh_cagr": -10.13,
+                "sharpe": 0.53,
+                "mdd_pct": -48.3,
+                "hold_ratio_pct": 46.3
+              }
+            },
+            "wangsu": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 29.28,
+                "cagr_pct": 24.25
+              },
+              "swing": {
+                "trades": 37,
+                "ev_pct": 1.262,
+                "rand_ev_pct": 0.593,
+                "alpha_pct": 0.669,
+                "t_vs_rand": 0.53,
+                "c5_wr_pct": 56.8,
+                "pf": 1.53,
+                "end_wan": 14.31,
+                "cagr_pct": 7.52
+              },
+              "b2s": {
+                "trades": 13,
+                "win_rate_pct": 69.2,
+                "end_wan": 17.47,
+                "cagr_pct": 11.94,
+                "excess_vs_bh_cagr": -12.31,
+                "sharpe": 0.48,
+                "mdd_pct": -47.1,
+                "hold_ratio_pct": 43.1
+              }
+            }
+          }
+        }
+      },
+      {
+        "panel": "cn_sw_qqq",
+        "prof_name": "cyclical_trend_20d",
+        "family": "v21_hybrid_50_50",
+        "th_tag": "q85_93",
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "dev": {
+          "n_obs": 1452,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": -0.0689,
+          "money_score": 54.34,
+          "swing_pooled": {
+            "trades": 50,
+            "ev_pct": 1.067,
+            "rand_ev_pct": 0.63,
+            "alpha_pct": 0.437,
+            "t_vs_rand": 0.42,
+            "c5_wr_pct": 54.0,
+            "pf": 1.46,
+            "mean_stock_cagr_pct": 7.69
+          },
+          "b2s_mean": {
+            "mean_end_wan": 18.51,
+            "mean_cagr_pct": 22.84,
+            "mean_bh_cagr_pct": 30.02,
+            "mean_excess_vs_bh_pct": -7.17,
+            "mean_sharpe": 0.77
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 27.96,
+                "cagr_pct": 41.05
+              },
+              "swing": {
+                "trades": 25,
+                "ev_pct": 2.437,
+                "rand_ev_pct": 0.934,
+                "alpha_pct": 1.503,
+                "t_vs_rand": 1.05,
+                "c5_wr_pct": 60.0,
+                "pf": 2.37,
+                "end_wan": 17.23,
+                "cagr_pct": 19.96
+              },
+              "b2s": {
+                "trades": 6,
+                "win_rate_pct": 66.7,
+                "end_wan": 19.23,
+                "cagr_pct": 24.44,
+                "excess_vs_bh_cagr": -16.61,
+                "sharpe": 0.79,
+                "mdd_pct": -39.7,
+                "hold_ratio_pct": 45.7
+              }
+            },
+            "wangsu": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 16.82,
+                "cagr_pct": 18.99
+              },
+              "swing": {
+                "trades": 25,
+                "ev_pct": -0.303,
+                "rand_ev_pct": 0.326,
+                "alpha_pct": -0.629,
+                "t_vs_rand": -0.43,
+                "c5_wr_pct": 48.0,
+                "pf": 0.9,
+                "end_wan": 8.69,
+                "cagr_pct": -4.59
+              },
+              "b2s": {
+                "trades": 8,
+                "win_rate_pct": 62.5,
+                "end_wan": 17.79,
+                "cagr_pct": 21.25,
+                "excess_vs_bh_cagr": 2.26,
+                "sharpe": 0.74,
+                "mdd_pct": -41.6,
+                "hold_ratio_pct": 43.3
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 948,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": 0.1286,
+          "money_score": 150.19,
+          "swing_pooled": {
+            "trades": 39,
+            "ev_pct": 3.566,
+            "rand_ev_pct": 0.612,
+            "alpha_pct": 2.954,
+            "t_vs_rand": 1.32,
+            "c5_wr_pct": 59.0,
+            "pf": 2.53,
+            "mean_stock_cagr_pct": 31.99
+          },
+          "b2s_mean": {
+            "mean_end_wan": 13.06,
+            "mean_cagr_pct": 14.53,
+            "mean_bh_cagr_pct": 19.7,
+            "mean_excess_vs_bh_pct": -5.17,
+            "mean_sharpe": 0.52
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 10.24,
+                "cagr_pct": 1.22
+              },
+              "swing": {
+                "trades": 21,
+                "ev_pct": 4.59,
+                "rand_ev_pct": 0.222,
+                "alpha_pct": 4.368,
+                "t_vs_rand": 1.17,
+                "c5_wr_pct": 52.4,
+                "pf": 2.86,
+                "end_wan": 20.46,
+                "cagr_pct": 44.32
+              },
+              "b2s": {
+                "trades": 6,
+                "win_rate_pct": 33.3,
+                "end_wan": 11.89,
+                "cagr_pct": 9.27,
+                "excess_vs_bh_cagr": 8.05,
+                "sharpe": 0.43,
+                "mdd_pct": -57.5,
+                "hold_ratio_pct": 67.5
+              }
+            },
+            "wangsu": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 18.8,
+                "cagr_pct": 38.18
+              },
+              "swing": {
+                "trades": 18,
+                "ev_pct": 2.372,
+                "rand_ev_pct": 1.002,
+                "alpha_pct": 1.37,
+                "t_vs_rand": 0.61,
+                "c5_wr_pct": 66.7,
+                "pf": 2.09,
+                "end_wan": 14.2,
+                "cagr_pct": 19.66
+              },
+              "b2s": {
+                "trades": 6,
+                "win_rate_pct": 66.7,
+                "end_wan": 14.23,
+                "cagr_pct": 19.79,
+                "excess_vs_bh_cagr": -18.39,
+                "sharpe": 0.61,
+                "mdd_pct": -45.8,
+                "hold_ratio_pct": 54.9
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 2400,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": 0.0033,
+          "money_score": 99.76,
+          "swing_pooled": {
+            "trades": 89,
+            "ev_pct": 2.229,
+            "rand_ev_pct": 0.623,
+            "alpha_pct": 1.607,
+            "t_vs_rand": 1.42,
+            "c5_wr_pct": 56.2,
+            "pf": 1.98,
+            "mean_stock_cagr_pct": 17.34
+          },
+          "b2s_mean": {
+            "mean_end_wan": 23.17,
+            "mean_cagr_pct": 18.51,
+            "mean_bh_cagr_pct": 23.84,
+            "mean_excess_vs_bh_pct": -5.34,
+            "mean_sharpe": 0.62
+          },
+          "per_stock": {
+            "changshan": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 28.35,
+                "cagr_pct": 23.44
+              },
+              "swing": {
+                "trades": 46,
+                "ev_pct": 3.42,
+                "rand_ev_pct": 0.653,
+                "alpha_pct": 2.767,
+                "t_vs_rand": 1.5,
+                "c5_wr_pct": 56.5,
+                "pf": 2.63,
+                "end_wan": 35.26,
+                "cagr_pct": 29.01
+              },
+              "b2s": {
+                "trades": 12,
+                "win_rate_pct": 50.0,
+                "end_wan": 22.86,
+                "cagr_pct": 18.19,
+                "excess_vs_bh_cagr": -5.26,
+                "sharpe": 0.62,
+                "mdd_pct": -57.5,
+                "hold_ratio_pct": 54.3
+              }
+            },
+            "wangsu": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 29.28,
+                "cagr_pct": 24.25
+              },
+              "swing": {
+                "trades": 43,
+                "ev_pct": 0.956,
+                "rand_ev_pct": 0.593,
+                "alpha_pct": 0.363,
+                "t_vs_rand": 0.29,
+                "c5_wr_pct": 55.8,
+                "pf": 1.39,
+                "end_wan": 13.13,
+                "cagr_pct": 5.66
+              },
+              "b2s": {
+                "trades": 13,
+                "win_rate_pct": 61.5,
+                "end_wan": 23.48,
+                "cagr_pct": 18.83,
+                "excess_vs_bh_cagr": -5.42,
+                "sharpe": 0.62,
+                "mdd_pct": -45.8,
+                "hold_ratio_pct": 47.9
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "arena_I_ev_robotics": {
+    "adopted_new": false,
+    "baseline_tech": {
+      "archetype": "tech_high_beta",
+      "buy_q": 0.85,
+      "sell_q": 0.93,
+      "dev": {
+        "n_obs": 726,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": 0.019,
+        "money_score": 17.13,
+        "swing_pooled": {
+          "trades": 39,
+          "ev_pct": 0.081,
+          "rand_ev_pct": 0.019,
+          "alpha_pct": 0.062,
+          "t_vs_rand": 0.06,
+          "c5_wr_pct": 41.0,
+          "pf": 1.03,
+          "mean_stock_cagr_pct": -1.41
+        },
+        "b2s_mean": {
+          "mean_end_wan": 13.52,
+          "mean_cagr_pct": 10.61,
+          "mean_bh_cagr_pct": -1.87,
+          "mean_excess_vs_bh_pct": 12.48,
+          "mean_sharpe": 0.46
+        },
+        "per_stock": {
+          "sanhua": {
+            "n_obs": 726,
+            "yr_span": 2.99,
+            "bh": {
+              "end_wan": 9.45,
+              "cagr_pct": -1.87
+            },
+            "swing": {
+              "trades": 39,
+              "ev_pct": 0.081,
+              "rand_ev_pct": 0.019,
+              "alpha_pct": 0.062,
+              "t_vs_rand": 0.06,
+              "c5_wr_pct": 41.0,
+              "pf": 1.03,
+              "end_wan": 9.58,
+              "cagr_pct": -1.41
+            },
+            "b2s": {
+              "trades": 9,
+              "win_rate_pct": 55.6,
+              "end_wan": 13.52,
+              "cagr_pct": 10.61,
+              "excess_vs_bh_cagr": 12.48,
+              "sharpe": 0.46,
+              "mdd_pct": -44.4,
+              "hold_ratio_pct": 64.0
+            }
+          }
+        }
+      },
+      "blind_oos": {
+        "n_obs": 474,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": 0.1091,
+        "money_score": 99.55,
+        "swing_pooled": {
+          "trades": 21,
+          "ev_pct": 1.516,
+          "rand_ev_pct": 0.571,
+          "alpha_pct": 0.945,
+          "t_vs_rand": 0.62,
+          "c5_wr_pct": 52.4,
+          "pf": 1.92,
+          "mean_stock_cagr_pct": 14.86
+        },
+        "b2s_mean": {
+          "mean_end_wan": 21.37,
+          "mean_cagr_pct": 47.56,
+          "mean_bh_cagr_pct": 28.1,
+          "mean_excess_vs_bh_pct": 19.46,
+          "mean_sharpe": 1.09
+        },
+        "per_stock": {
+          "sanhua": {
+            "n_obs": 474,
+            "yr_span": 1.95,
+            "bh": {
+              "end_wan": 16.22,
+              "cagr_pct": 28.1
+            },
+            "swing": {
+              "trades": 21,
+              "ev_pct": 1.516,
+              "rand_ev_pct": 0.571,
+              "alpha_pct": 0.945,
+              "t_vs_rand": 0.62,
+              "c5_wr_pct": 52.4,
+              "pf": 1.92,
+              "end_wan": 13.11,
+              "cagr_pct": 14.86
+            },
+            "b2s": {
+              "trades": 5,
+              "win_rate_pct": 80.0,
+              "end_wan": 21.37,
+              "cagr_pct": 47.56,
+              "excess_vs_bh_cagr": 19.46,
+              "sharpe": 1.09,
+              "mdd_pct": -40.5,
+              "hold_ratio_pct": 74.1
+            }
+          }
+        }
+      },
+      "full_oos": {
+        "n_obs": 1200,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": 0.0473,
+        "money_score": 45.02,
+        "swing_pooled": {
+          "trades": 60,
+          "ev_pct": 0.583,
+          "rand_ev_pct": 0.237,
+          "alpha_pct": 0.346,
+          "t_vs_rand": 0.41,
+          "c5_wr_pct": 45.0,
+          "pf": 1.26,
+          "mean_stock_cagr_pct": 4.72
+        },
+        "b2s_mean": {
+          "mean_end_wan": 27.11,
+          "mean_cagr_pct": 22.33,
+          "mean_bh_cagr_pct": 8.36,
+          "mean_excess_vs_bh_pct": 13.97,
+          "mean_sharpe": 0.7
+        },
+        "per_stock": {
+          "sanhua": {
+            "n_obs": 1200,
+            "yr_span": 4.95,
+            "bh": {
+              "end_wan": 14.88,
+              "cagr_pct": 8.36
+            },
+            "swing": {
+              "trades": 60,
+              "ev_pct": 0.583,
+              "rand_ev_pct": 0.237,
+              "alpha_pct": 0.346,
+              "t_vs_rand": 0.41,
+              "c5_wr_pct": 45.0,
+              "pf": 1.26,
+              "end_wan": 12.56,
+              "cagr_pct": 4.72
+            },
+            "b2s": {
+              "trades": 13,
+              "win_rate_pct": 69.2,
+              "end_wan": 27.11,
+              "cagr_pct": 22.33,
+              "excess_vs_bh_cagr": 13.97,
+              "sharpe": 0.7,
+              "mdd_pct": -44.4,
+              "hold_ratio_pct": 68.2
+            }
+          }
+        }
+      }
+    },
+    "baseline_apple": {
+      "archetype": "apple_consumer_electronics",
+      "buy_q": 0.82,
+      "sell_q": 0.9,
+      "dev": {
+        "n_obs": 726,
+        "buy_q": 0.82,
+        "sell_q": 0.9,
+        "ic_ret5_close": 0.0034,
+        "money_score": 42.02,
+        "swing_pooled": {
+          "trades": 58,
+          "ev_pct": 0.68,
+          "rand_ev_pct": 0.019,
+          "alpha_pct": 0.661,
+          "t_vs_rand": 0.62,
+          "c5_wr_pct": 50.0,
+          "pf": 1.25,
+          "mean_stock_cagr_pct": 7.54
+        },
+        "b2s_mean": {
+          "mean_end_wan": 13.69,
+          "mean_cagr_pct": 11.07,
+          "mean_bh_cagr_pct": -1.87,
+          "mean_excess_vs_bh_pct": 12.94,
+          "mean_sharpe": 0.47
+        },
+        "per_stock": {
+          "sanhua": {
+            "n_obs": 726,
+            "yr_span": 2.99,
+            "bh": {
+              "end_wan": 9.45,
+              "cagr_pct": -1.87
+            },
+            "swing": {
+              "trades": 58,
+              "ev_pct": 0.68,
+              "rand_ev_pct": 0.019,
+              "alpha_pct": 0.661,
+              "t_vs_rand": 0.62,
+              "c5_wr_pct": 50.0,
+              "pf": 1.25,
+              "end_wan": 12.43,
+              "cagr_pct": 7.54
+            },
+            "b2s": {
+              "trades": 12,
+              "win_rate_pct": 41.7,
+              "end_wan": 13.69,
+              "cagr_pct": 11.07,
+              "excess_vs_bh_cagr": 12.94,
+              "sharpe": 0.47,
+              "mdd_pct": -55.2,
+              "hold_ratio_pct": 71.3
+            }
+          }
+        }
+      },
+      "blind_oos": {
+        "n_obs": 474,
+        "buy_q": 0.82,
+        "sell_q": 0.9,
+        "ic_ret5_close": 0.2031,
+        "money_score": 84.51,
+        "swing_pooled": {
+          "trades": 26,
+          "ev_pct": 0.882,
+          "rand_ev_pct": 0.571,
+          "alpha_pct": 0.311,
+          "t_vs_rand": 0.23,
+          "c5_wr_pct": 65.4,
+          "pf": 1.39,
+          "mean_stock_cagr_pct": 8.86
+        },
+        "b2s_mean": {
+          "mean_end_wan": 25.01,
+          "mean_cagr_pct": 59.92,
+          "mean_bh_cagr_pct": 28.1,
+          "mean_excess_vs_bh_pct": 31.82,
+          "mean_sharpe": 1.25
+        },
+        "per_stock": {
+          "sanhua": {
+            "n_obs": 474,
+            "yr_span": 1.95,
+            "bh": {
+              "end_wan": 16.22,
+              "cagr_pct": 28.1
+            },
+            "swing": {
+              "trades": 26,
+              "ev_pct": 0.882,
+              "rand_ev_pct": 0.571,
+              "alpha_pct": 0.311,
+              "t_vs_rand": 0.23,
+              "c5_wr_pct": 65.4,
+              "pf": 1.39,
+              "end_wan": 11.8,
+              "cagr_pct": 8.86
+            },
+            "b2s": {
+              "trades": 8,
+              "win_rate_pct": 50.0,
+              "end_wan": 25.01,
+              "cagr_pct": 59.92,
+              "excess_vs_bh_cagr": 31.82,
+              "sharpe": 1.25,
+              "mdd_pct": -39.4,
+              "hold_ratio_pct": 81.4
+            }
+          }
+        }
+      },
+      "full_oos": {
+        "n_obs": 1200,
+        "buy_q": 0.82,
+        "sell_q": 0.9,
+        "ic_ret5_close": 0.0787,
+        "money_score": 52.06,
+        "swing_pooled": {
+          "trades": 83,
+          "ev_pct": 0.632,
+          "rand_ev_pct": 0.237,
+          "alpha_pct": 0.395,
+          "t_vs_rand": 0.47,
+          "c5_wr_pct": 54.2,
+          "pf": 1.24,
+          "mean_stock_cagr_pct": 6.0
+        },
+        "b2s_mean": {
+          "mean_end_wan": 33.29,
+          "mean_cagr_pct": 27.52,
+          "mean_bh_cagr_pct": 8.36,
+          "mean_excess_vs_bh_pct": 19.16,
+          "mean_sharpe": 0.78
+        },
+        "per_stock": {
+          "sanhua": {
+            "n_obs": 1200,
+            "yr_span": 4.95,
+            "bh": {
+              "end_wan": 14.88,
+              "cagr_pct": 8.36
+            },
+            "swing": {
+              "trades": 83,
+              "ev_pct": 0.632,
+              "rand_ev_pct": 0.237,
+              "alpha_pct": 0.395,
+              "t_vs_rand": 0.47,
+              "c5_wr_pct": 54.2,
+              "pf": 1.24,
+              "end_wan": 13.34,
+              "cagr_pct": 6.0
+            },
+            "b2s": {
+              "trades": 19,
+              "win_rate_pct": 42.1,
+              "end_wan": 33.29,
+              "cagr_pct": 27.52,
+              "excess_vs_bh_cagr": 19.16,
+              "sharpe": 0.78,
+              "mdd_pct": -55.2,
+              "hold_ratio_pct": 75.4
+            }
+          }
+        }
+      }
+    },
+    "winner": {
+      "panel": "ev_robo_tsla",
+      "prof_name": "cyclical_trend_20d",
+      "family": "v21_ridge",
+      "th_tag": "q85_88",
+      "buy_q": 0.85,
+      "sell_q": 0.88,
+      "dev": {
+        "n_obs": 726,
+        "buy_q": 0.85,
+        "sell_q": 0.88,
+        "ic_ret5_close": -0.0412,
+        "money_score": 39.3,
+        "swing_pooled": {
+          "trades": 24,
+          "ev_pct": 0.978,
+          "rand_ev_pct": 0.019,
+          "alpha_pct": 0.959,
+          "t_vs_rand": 0.51,
+          "c5_wr_pct": 45.8,
+          "pf": 1.35,
+          "mean_stock_cagr_pct": 4.85
+        },
+        "b2s_mean": {
+          "mean_end_wan": 9.77,
+          "mean_cagr_pct": -0.77,
+          "mean_bh_cagr_pct": -1.87,
+          "mean_excess_vs_bh_pct": 1.1,
+          "mean_sharpe": 0.13
+        },
+        "per_stock": {
+          "sanhua": {
+            "n_obs": 726,
+            "yr_span": 2.99,
+            "bh": {
+              "end_wan": 9.45,
+              "cagr_pct": -1.87
+            },
+            "swing": {
+              "trades": 24,
+              "ev_pct": 0.978,
+              "rand_ev_pct": 0.019,
+              "alpha_pct": 0.959,
+              "t_vs_rand": 0.51,
+              "c5_wr_pct": 45.8,
+              "pf": 1.35,
+              "end_wan": 11.52,
+              "cagr_pct": 4.85
+            },
+            "b2s": {
+              "trades": 6,
+              "win_rate_pct": 50.0,
+              "end_wan": 9.77,
+              "cagr_pct": -0.77,
+              "excess_vs_bh_cagr": 1.1,
+              "sharpe": 0.13,
+              "mdd_pct": -58.7,
+              "hold_ratio_pct": 33.9
+            }
+          }
+        }
+      },
+      "blind_oos": {
+        "n_obs": 474,
+        "buy_q": 0.85,
+        "sell_q": 0.88,
+        "ic_ret5_close": 0.0455,
+        "money_score": -37.43,
+        "swing_pooled": {
+          "trades": 28,
+          "ev_pct": -0.476,
+          "rand_ev_pct": 0.571,
+          "alpha_pct": -1.047,
+          "t_vs_rand": -1.08,
+          "c5_wr_pct": 50.0,
+          "pf": 0.78,
+          "mean_stock_cagr_pct": -8.33
+        },
+        "b2s_mean": {
+          "mean_end_wan": 8.61,
+          "mean_cagr_pct": -7.38,
+          "mean_bh_cagr_pct": 28.1,
+          "mean_excess_vs_bh_pct": -35.48,
+          "mean_sharpe": -0.03
+        },
+        "per_stock": {
+          "sanhua": {
+            "n_obs": 474,
+            "yr_span": 1.95,
+            "bh": {
+              "end_wan": 16.22,
+              "cagr_pct": 28.1
+            },
+            "swing": {
+              "trades": 28,
+              "ev_pct": -0.476,
+              "rand_ev_pct": 0.571,
+              "alpha_pct": -1.047,
+              "t_vs_rand": -1.08,
+              "c5_wr_pct": 50.0,
+              "pf": 0.78,
+              "end_wan": 8.44,
+              "cagr_pct": -8.33
+            },
+            "b2s": {
+              "trades": 8,
+              "win_rate_pct": 50.0,
+              "end_wan": 8.61,
+              "cagr_pct": -7.38,
+              "excess_vs_bh_cagr": -35.48,
+              "sharpe": -0.03,
+              "mdd_pct": -37.4,
+              "hold_ratio_pct": 57.8
+            }
+          }
+        }
+      },
+      "full_oos": {
+        "n_obs": 1200,
+        "buy_q": 0.85,
+        "sell_q": 0.88,
+        "ic_ret5_close": -0.0042,
+        "money_score": 1.42,
+        "swing_pooled": {
+          "trades": 52,
+          "ev_pct": 0.195,
+          "rand_ev_pct": 0.237,
+          "alpha_pct": -0.042,
+          "t_vs_rand": -0.04,
+          "c5_wr_pct": 48.1,
+          "pf": 1.08,
+          "mean_stock_cagr_pct": -0.57
+        },
+        "b2s_mean": {
+          "mean_end_wan": 8.41,
+          "mean_cagr_pct": -3.43,
+          "mean_bh_cagr_pct": 8.36,
+          "mean_excess_vs_bh_pct": -11.79,
+          "mean_sharpe": 0.06
+        },
+        "per_stock": {
+          "sanhua": {
+            "n_obs": 1200,
+            "yr_span": 4.95,
+            "bh": {
+              "end_wan": 14.88,
+              "cagr_pct": 8.36
+            },
+            "swing": {
+              "trades": 52,
+              "ev_pct": 0.195,
+              "rand_ev_pct": 0.237,
+              "alpha_pct": -0.042,
+              "t_vs_rand": -0.04,
+              "c5_wr_pct": 48.1,
+              "pf": 1.08,
+              "end_wan": 9.72,
+              "cagr_pct": -0.57
+            },
+            "b2s": {
+              "trades": 14,
+              "win_rate_pct": 50.0,
+              "end_wan": 8.41,
+              "cagr_pct": -3.43,
+              "excess_vs_bh_cagr": -11.79,
+              "sharpe": 0.06,
+              "mdd_pct": -58.7,
+              "hold_ratio_pct": 43.3
+            }
+          }
+        }
+      }
+    },
+    "top_5_dev": [
+      {
+        "panel": "ev_robo_tsla",
+        "prof_name": "cyclical_trend_20d",
+        "family": "v21_ridge",
+        "th_tag": "q85_88",
+        "buy_q": 0.85,
+        "sell_q": 0.88,
+        "dev": {
+          "n_obs": 726,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": -0.0412,
+          "money_score": 39.3,
+          "swing_pooled": {
+            "trades": 24,
+            "ev_pct": 0.978,
+            "rand_ev_pct": 0.019,
+            "alpha_pct": 0.959,
+            "t_vs_rand": 0.51,
+            "c5_wr_pct": 45.8,
+            "pf": 1.35,
+            "mean_stock_cagr_pct": 4.85
+          },
+          "b2s_mean": {
+            "mean_end_wan": 9.77,
+            "mean_cagr_pct": -0.77,
+            "mean_bh_cagr_pct": -1.87,
+            "mean_excess_vs_bh_pct": 1.1,
+            "mean_sharpe": 0.13
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 9.45,
+                "cagr_pct": -1.87
+              },
+              "swing": {
+                "trades": 24,
+                "ev_pct": 0.978,
+                "rand_ev_pct": 0.019,
+                "alpha_pct": 0.959,
+                "t_vs_rand": 0.51,
+                "c5_wr_pct": 45.8,
+                "pf": 1.35,
+                "end_wan": 11.52,
+                "cagr_pct": 4.85
+              },
+              "b2s": {
+                "trades": 6,
+                "win_rate_pct": 50.0,
+                "end_wan": 9.77,
+                "cagr_pct": -0.77,
+                "excess_vs_bh_cagr": 1.1,
+                "sharpe": 0.13,
+                "mdd_pct": -58.7,
+                "hold_ratio_pct": 33.9
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 474,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": 0.0455,
+          "money_score": -37.43,
+          "swing_pooled": {
+            "trades": 28,
+            "ev_pct": -0.476,
+            "rand_ev_pct": 0.571,
+            "alpha_pct": -1.047,
+            "t_vs_rand": -1.08,
+            "c5_wr_pct": 50.0,
+            "pf": 0.78,
+            "mean_stock_cagr_pct": -8.33
+          },
+          "b2s_mean": {
+            "mean_end_wan": 8.61,
+            "mean_cagr_pct": -7.38,
+            "mean_bh_cagr_pct": 28.1,
+            "mean_excess_vs_bh_pct": -35.48,
+            "mean_sharpe": -0.03
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 16.22,
+                "cagr_pct": 28.1
+              },
+              "swing": {
+                "trades": 28,
+                "ev_pct": -0.476,
+                "rand_ev_pct": 0.571,
+                "alpha_pct": -1.047,
+                "t_vs_rand": -1.08,
+                "c5_wr_pct": 50.0,
+                "pf": 0.78,
+                "end_wan": 8.44,
+                "cagr_pct": -8.33
+              },
+              "b2s": {
+                "trades": 8,
+                "win_rate_pct": 50.0,
+                "end_wan": 8.61,
+                "cagr_pct": -7.38,
+                "excess_vs_bh_cagr": -35.48,
+                "sharpe": -0.03,
+                "mdd_pct": -37.4,
+                "hold_ratio_pct": 57.8
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 1200,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": -0.0042,
+          "money_score": 1.42,
+          "swing_pooled": {
+            "trades": 52,
+            "ev_pct": 0.195,
+            "rand_ev_pct": 0.237,
+            "alpha_pct": -0.042,
+            "t_vs_rand": -0.04,
+            "c5_wr_pct": 48.1,
+            "pf": 1.08,
+            "mean_stock_cagr_pct": -0.57
+          },
+          "b2s_mean": {
+            "mean_end_wan": 8.41,
+            "mean_cagr_pct": -3.43,
+            "mean_bh_cagr_pct": 8.36,
+            "mean_excess_vs_bh_pct": -11.79,
+            "mean_sharpe": 0.06
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 14.88,
+                "cagr_pct": 8.36
+              },
+              "swing": {
+                "trades": 52,
+                "ev_pct": 0.195,
+                "rand_ev_pct": 0.237,
+                "alpha_pct": -0.042,
+                "t_vs_rand": -0.04,
+                "c5_wr_pct": 48.1,
+                "pf": 1.08,
+                "end_wan": 9.72,
+                "cagr_pct": -0.57
+              },
+              "b2s": {
+                "trades": 14,
+                "win_rate_pct": 50.0,
+                "end_wan": 8.41,
+                "cagr_pct": -3.43,
+                "excess_vs_bh_cagr": -11.79,
+                "sharpe": 0.06,
+                "mdd_pct": -58.7,
+                "hold_ratio_pct": 43.3
+              }
+            }
+          }
+        }
+      },
+      {
+        "panel": "ev_robo_tsla",
+        "prof_name": "cyclical_trend_20d",
+        "family": "v21_ridge",
+        "th_tag": "q85_93",
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "dev": {
+          "n_obs": 726,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": -0.0412,
+          "money_score": 38.52,
+          "swing_pooled": {
+            "trades": 24,
+            "ev_pct": 0.978,
+            "rand_ev_pct": 0.019,
+            "alpha_pct": 0.959,
+            "t_vs_rand": 0.51,
+            "c5_wr_pct": 45.8,
+            "pf": 1.35,
+            "mean_stock_cagr_pct": 4.85
+          },
+          "b2s_mean": {
+            "mean_end_wan": 9.55,
+            "mean_cagr_pct": -1.53,
+            "mean_bh_cagr_pct": -1.87,
+            "mean_excess_vs_bh_pct": 0.34,
+            "mean_sharpe": 0.11
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 9.45,
+                "cagr_pct": -1.87
+              },
+              "swing": {
+                "trades": 24,
+                "ev_pct": 0.978,
+                "rand_ev_pct": 0.019,
+                "alpha_pct": 0.959,
+                "t_vs_rand": 0.51,
+                "c5_wr_pct": 45.8,
+                "pf": 1.35,
+                "end_wan": 11.52,
+                "cagr_pct": 4.85
+              },
+              "b2s": {
+                "trades": 6,
+                "win_rate_pct": 50.0,
+                "end_wan": 9.55,
+                "cagr_pct": -1.53,
+                "excess_vs_bh_cagr": 0.34,
+                "sharpe": 0.11,
+                "mdd_pct": -58.3,
+                "hold_ratio_pct": 34.3
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 474,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": 0.0455,
+          "money_score": -1.18,
+          "swing_pooled": {
+            "trades": 28,
+            "ev_pct": -0.476,
+            "rand_ev_pct": 0.571,
+            "alpha_pct": -1.047,
+            "t_vs_rand": -1.08,
+            "c5_wr_pct": 50.0,
+            "pf": 0.78,
+            "mean_stock_cagr_pct": -8.33
+          },
+          "b2s_mean": {
+            "mean_end_wan": 16.78,
+            "mean_cagr_pct": 30.37,
+            "mean_bh_cagr_pct": 28.1,
+            "mean_excess_vs_bh_pct": 2.27,
+            "mean_sharpe": 0.82
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 16.22,
+                "cagr_pct": 28.1
+              },
+              "swing": {
+                "trades": 28,
+                "ev_pct": -0.476,
+                "rand_ev_pct": 0.571,
+                "alpha_pct": -1.047,
+                "t_vs_rand": -1.08,
+                "c5_wr_pct": 50.0,
+                "pf": 0.78,
+                "end_wan": 8.44,
+                "cagr_pct": -8.33
+              },
+              "b2s": {
+                "trades": 5,
+                "win_rate_pct": 60.0,
+                "end_wan": 16.78,
+                "cagr_pct": 30.37,
+                "excess_vs_bh_cagr": 2.27,
+                "sharpe": 0.82,
+                "mdd_pct": -36.1,
+                "hold_ratio_pct": 78.7
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 1200,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": -0.0042,
+          "money_score": 15.72,
+          "swing_pooled": {
+            "trades": 52,
+            "ev_pct": 0.195,
+            "rand_ev_pct": 0.237,
+            "alpha_pct": -0.042,
+            "t_vs_rand": -0.04,
+            "c5_wr_pct": 48.1,
+            "pf": 1.08,
+            "mean_stock_cagr_pct": -0.57
+          },
+          "b2s_mean": {
+            "mean_end_wan": 16.03,
+            "mean_cagr_pct": 10.01,
+            "mean_bh_cagr_pct": 8.36,
+            "mean_excess_vs_bh_pct": 1.65,
+            "mean_sharpe": 0.45
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 14.88,
+                "cagr_pct": 8.36
+              },
+              "swing": {
+                "trades": 52,
+                "ev_pct": 0.195,
+                "rand_ev_pct": 0.237,
+                "alpha_pct": -0.042,
+                "t_vs_rand": -0.04,
+                "c5_wr_pct": 48.1,
+                "pf": 1.08,
+                "end_wan": 9.72,
+                "cagr_pct": -0.57
+              },
+              "b2s": {
+                "trades": 11,
+                "win_rate_pct": 54.5,
+                "end_wan": 16.03,
+                "cagr_pct": 10.01,
+                "excess_vs_bh_cagr": 1.65,
+                "sharpe": 0.45,
+                "mdd_pct": -58.3,
+                "hold_ratio_pct": 51.8
+              }
+            }
+          }
+        }
+      },
+      {
+        "panel": "ev_robo_tsla",
+        "prof_name": "cyclical_trend_20d",
+        "family": "v21_ridge",
+        "th_tag": "q82_90",
+        "buy_q": 0.82,
+        "sell_q": 0.9,
+        "dev": {
+          "n_obs": 726,
+          "buy_q": 0.82,
+          "sell_q": 0.9,
+          "ic_ret5_close": -0.0412,
+          "money_score": 22.13,
+          "swing_pooled": {
+            "trades": 29,
+            "ev_pct": 0.702,
+            "rand_ev_pct": 0.019,
+            "alpha_pct": 0.683,
+            "t_vs_rand": 0.42,
+            "c5_wr_pct": 44.8,
+            "pf": 1.24,
+            "mean_stock_cagr_pct": 3.31
+          },
+          "b2s_mean": {
+            "mean_end_wan": 8.07,
+            "mean_cagr_pct": -6.93,
+            "mean_bh_cagr_pct": -1.87,
+            "mean_excess_vs_bh_pct": -5.06,
+            "mean_sharpe": -0.03
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 9.45,
+                "cagr_pct": -1.87
+              },
+              "swing": {
+                "trades": 29,
+                "ev_pct": 0.702,
+                "rand_ev_pct": 0.019,
+                "alpha_pct": 0.683,
+                "t_vs_rand": 0.42,
+                "c5_wr_pct": 44.8,
+                "pf": 1.24,
+                "end_wan": 11.02,
+                "cagr_pct": 3.31
+              },
+              "b2s": {
+                "trades": 7,
+                "win_rate_pct": 42.9,
+                "end_wan": 8.07,
+                "cagr_pct": -6.93,
+                "excess_vs_bh_cagr": -5.06,
+                "sharpe": -0.03,
+                "mdd_pct": -65.9,
+                "hold_ratio_pct": 45.9
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 474,
+          "buy_q": 0.82,
+          "sell_q": 0.9,
+          "ic_ret5_close": 0.0455,
+          "money_score": -21.59,
+          "swing_pooled": {
+            "trades": 30,
+            "ev_pct": -0.171,
+            "rand_ev_pct": 0.571,
+            "alpha_pct": -0.742,
+            "t_vs_rand": -0.65,
+            "c5_wr_pct": 50.0,
+            "pf": 0.93,
+            "mean_stock_cagr_pct": -5.55
+          },
+          "b2s_mean": {
+            "mean_end_wan": 9.01,
+            "mean_cagr_pct": -5.17,
+            "mean_bh_cagr_pct": 28.1,
+            "mean_excess_vs_bh_pct": -33.28,
+            "mean_sharpe": 0.04
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 16.22,
+                "cagr_pct": 28.1
+              },
+              "swing": {
+                "trades": 30,
+                "ev_pct": -0.171,
+                "rand_ev_pct": 0.571,
+                "alpha_pct": -0.742,
+                "t_vs_rand": -0.65,
+                "c5_wr_pct": 50.0,
+                "pf": 0.93,
+                "end_wan": 8.94,
+                "cagr_pct": -5.55
+              },
+              "b2s": {
+                "trades": 8,
+                "win_rate_pct": 50.0,
+                "end_wan": 9.01,
+                "cagr_pct": -5.17,
+                "excess_vs_bh_cagr": -33.28,
+                "sharpe": 0.04,
+                "mdd_pct": -37.4,
+                "hold_ratio_pct": 59.3
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 1200,
+          "buy_q": 0.82,
+          "sell_q": 0.9,
+          "ic_ret5_close": -0.0042,
+          "money_score": 5.66,
+          "swing_pooled": {
+            "trades": 59,
+            "ev_pct": 0.258,
+            "rand_ev_pct": 0.237,
+            "alpha_pct": 0.021,
+            "t_vs_rand": 0.02,
+            "c5_wr_pct": 47.5,
+            "pf": 1.1,
+            "mean_stock_cagr_pct": -0.29
+          },
+          "b2s_mean": {
+            "mean_end_wan": 8.92,
+            "mean_cagr_pct": -2.29,
+            "mean_bh_cagr_pct": 8.36,
+            "mean_excess_vs_bh_pct": -10.64,
+            "mean_sharpe": 0.12
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 14.88,
+                "cagr_pct": 8.36
+              },
+              "swing": {
+                "trades": 59,
+                "ev_pct": 0.258,
+                "rand_ev_pct": 0.237,
+                "alpha_pct": 0.021,
+                "t_vs_rand": 0.02,
+                "c5_wr_pct": 47.5,
+                "pf": 1.1,
+                "end_wan": 9.86,
+                "cagr_pct": -0.29
+              },
+              "b2s": {
+                "trades": 14,
+                "win_rate_pct": 50.0,
+                "end_wan": 8.92,
+                "cagr_pct": -2.29,
+                "excess_vs_bh_cagr": -10.64,
+                "sharpe": 0.12,
+                "mdd_pct": -65.9,
+                "hold_ratio_pct": 51.9
+              }
+            }
+          }
+        }
+      },
+      {
+        "panel": "ev_robo_tsla",
+        "prof_name": "dual_swing_5d",
+        "family": "v21_mlp_pnl",
+        "th_tag": "q78_95",
+        "buy_q": 0.78,
+        "sell_q": 0.95,
+        "dev": {
+          "n_obs": 726,
+          "buy_q": 0.78,
+          "sell_q": 0.95,
+          "ic_ret5_close": 0.0148,
+          "money_score": 21.3,
+          "swing_pooled": {
+            "trades": 50,
+            "ev_pct": 0.277,
+            "rand_ev_pct": 0.019,
+            "alpha_pct": 0.258,
+            "t_vs_rand": 0.18,
+            "c5_wr_pct": 40.0,
+            "pf": 1.08,
+            "mean_stock_cagr_pct": -3.32
+          },
+          "b2s_mean": {
+            "mean_end_wan": 12.21,
+            "mean_cagr_pct": 6.92,
+            "mean_bh_cagr_pct": -1.87,
+            "mean_excess_vs_bh_pct": 8.79,
+            "mean_sharpe": 0.38
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 9.45,
+                "cagr_pct": -1.87
+              },
+              "swing": {
+                "trades": 50,
+                "ev_pct": 0.277,
+                "rand_ev_pct": 0.019,
+                "alpha_pct": 0.258,
+                "t_vs_rand": 0.18,
+                "c5_wr_pct": 40.0,
+                "pf": 1.08,
+                "end_wan": 9.04,
+                "cagr_pct": -3.32
+              },
+              "b2s": {
+                "trades": 9,
+                "win_rate_pct": 66.7,
+                "end_wan": 12.21,
+                "cagr_pct": 6.92,
+                "excess_vs_bh_cagr": 8.79,
+                "sharpe": 0.38,
+                "mdd_pct": -55.4,
+                "hold_ratio_pct": 77.3
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 474,
+          "buy_q": 0.78,
+          "sell_q": 0.95,
+          "ic_ret5_close": 0.0731,
+          "money_score": 57.84,
+          "swing_pooled": {
+            "trades": 35,
+            "ev_pct": 0.597,
+            "rand_ev_pct": 0.571,
+            "alpha_pct": 0.026,
+            "t_vs_rand": 0.02,
+            "c5_wr_pct": 48.6,
+            "pf": 1.26,
+            "mean_stock_cagr_pct": 7.14
+          },
+          "b2s_mean": {
+            "mean_end_wan": 20.97,
+            "mean_cagr_pct": 46.12,
+            "mean_bh_cagr_pct": 28.1,
+            "mean_excess_vs_bh_pct": 18.02,
+            "mean_sharpe": 1.04
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 16.22,
+                "cagr_pct": 28.1
+              },
+              "swing": {
+                "trades": 35,
+                "ev_pct": 0.597,
+                "rand_ev_pct": 0.571,
+                "alpha_pct": 0.026,
+                "t_vs_rand": 0.02,
+                "c5_wr_pct": 48.6,
+                "pf": 1.26,
+                "end_wan": 11.44,
+                "cagr_pct": 7.14
+              },
+              "b2s": {
+                "trades": 7,
+                "win_rate_pct": 71.4,
+                "end_wan": 20.97,
+                "cagr_pct": 46.12,
+                "excess_vs_bh_cagr": 18.02,
+                "sharpe": 1.04,
+                "mdd_pct": -43.8,
+                "hold_ratio_pct": 82.7
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 1200,
+          "buy_q": 0.78,
+          "sell_q": 0.95,
+          "ic_ret5_close": 0.0356,
+          "money_score": 34.66,
+          "swing_pooled": {
+            "trades": 85,
+            "ev_pct": 0.408,
+            "rand_ev_pct": 0.237,
+            "alpha_pct": 0.172,
+            "t_vs_rand": 0.18,
+            "c5_wr_pct": 43.5,
+            "pf": 1.13,
+            "mean_stock_cagr_pct": 0.69
+          },
+          "b2s_mean": {
+            "mean_end_wan": 24.9,
+            "mean_cagr_pct": 20.25,
+            "mean_bh_cagr_pct": 8.36,
+            "mean_excess_vs_bh_pct": 11.89,
+            "mean_sharpe": 0.64
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 14.88,
+                "cagr_pct": 8.36
+              },
+              "swing": {
+                "trades": 85,
+                "ev_pct": 0.408,
+                "rand_ev_pct": 0.237,
+                "alpha_pct": 0.172,
+                "t_vs_rand": 0.18,
+                "c5_wr_pct": 43.5,
+                "pf": 1.13,
+                "end_wan": 10.34,
+                "cagr_pct": 0.69
+              },
+              "b2s": {
+                "trades": 15,
+                "win_rate_pct": 66.7,
+                "end_wan": 24.9,
+                "cagr_pct": 20.25,
+                "excess_vs_bh_cagr": 11.89,
+                "sharpe": 0.64,
+                "mdd_pct": -55.4,
+                "hold_ratio_pct": 79.5
+              }
+            }
+          }
+        }
+      },
+      {
+        "panel": "ev_robo_tsla",
+        "prof_name": "cyclical_trend_20d",
+        "family": "v21_hybrid_70_30",
+        "th_tag": "q85_93",
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "dev": {
+          "n_obs": 726,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": -0.0271,
+          "money_score": 18.26,
+          "swing_pooled": {
+            "trades": 27,
+            "ev_pct": 0.727,
+            "rand_ev_pct": 0.019,
+            "alpha_pct": 0.708,
+            "t_vs_rand": 0.38,
+            "c5_wr_pct": 48.1,
+            "pf": 1.21,
+            "mean_stock_cagr_pct": 2.69
+          },
+          "b2s_mean": {
+            "mean_end_wan": 7.01,
+            "mean_cagr_pct": -11.2,
+            "mean_bh_cagr_pct": -1.87,
+            "mean_excess_vs_bh_pct": -9.33,
+            "mean_sharpe": -0.17
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 9.45,
+                "cagr_pct": -1.87
+              },
+              "swing": {
+                "trades": 27,
+                "ev_pct": 0.727,
+                "rand_ev_pct": 0.019,
+                "alpha_pct": 0.708,
+                "t_vs_rand": 0.38,
+                "c5_wr_pct": 48.1,
+                "pf": 1.21,
+                "end_wan": 10.83,
+                "cagr_pct": 2.69
+              },
+              "b2s": {
+                "trades": 7,
+                "win_rate_pct": 28.6,
+                "end_wan": 7.01,
+                "cagr_pct": -11.2,
+                "excess_vs_bh_cagr": -9.33,
+                "sharpe": -0.17,
+                "mdd_pct": -68.0,
+                "hold_ratio_pct": 46.7
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 474,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": 0.0593,
+          "money_score": -19.32,
+          "swing_pooled": {
+            "trades": 27,
+            "ev_pct": -0.76,
+            "rand_ev_pct": 0.571,
+            "alpha_pct": -1.331,
+            "t_vs_rand": -1.14,
+            "c5_wr_pct": 37.0,
+            "pf": 0.72,
+            "mean_stock_cagr_pct": -12.24
+          },
+          "b2s_mean": {
+            "mean_end_wan": 14.64,
+            "mean_cagr_pct": 21.55,
+            "mean_bh_cagr_pct": 28.1,
+            "mean_excess_vs_bh_pct": -6.55,
+            "mean_sharpe": 0.67
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 16.22,
+                "cagr_pct": 28.1
+              },
+              "swing": {
+                "trades": 27,
+                "ev_pct": -0.76,
+                "rand_ev_pct": 0.571,
+                "alpha_pct": -1.331,
+                "t_vs_rand": -1.14,
+                "c5_wr_pct": 37.0,
+                "pf": 0.72,
+                "end_wan": 7.75,
+                "cagr_pct": -12.24
+              },
+              "b2s": {
+                "trades": 5,
+                "win_rate_pct": 40.0,
+                "end_wan": 14.64,
+                "cagr_pct": 21.55,
+                "excess_vs_bh_cagr": -6.55,
+                "sharpe": 0.67,
+                "mdd_pct": -36.8,
+                "hold_ratio_pct": 77.0
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 1200,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": 0.0084,
+          "money_score": 5.29,
+          "swing_pooled": {
+            "trades": 54,
+            "ev_pct": -0.017,
+            "rand_ev_pct": 0.237,
+            "alpha_pct": -0.254,
+            "t_vs_rand": -0.23,
+            "c5_wr_pct": 42.6,
+            "pf": 0.99,
+            "mean_stock_cagr_pct": -3.48
+          },
+          "b2s_mean": {
+            "mean_end_wan": 14.74,
+            "mean_cagr_pct": 8.16,
+            "mean_bh_cagr_pct": 8.36,
+            "mean_excess_vs_bh_pct": -0.2,
+            "mean_sharpe": 0.4
+          },
+          "per_stock": {
+            "sanhua": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 14.88,
+                "cagr_pct": 8.36
+              },
+              "swing": {
+                "trades": 54,
+                "ev_pct": -0.017,
+                "rand_ev_pct": 0.237,
+                "alpha_pct": -0.254,
+                "t_vs_rand": -0.23,
+                "c5_wr_pct": 42.6,
+                "pf": 0.99,
+                "end_wan": 8.39,
+                "cagr_pct": -3.48
+              },
+              "b2s": {
+                "trades": 11,
+                "win_rate_pct": 36.4,
+                "end_wan": 14.74,
+                "cagr_pct": 8.16,
+                "excess_vs_bh_cagr": -0.2,
+                "sharpe": 0.4,
+                "mdd_pct": -68.0,
+                "hold_ratio_pct": 60.9
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "arena_J_passive_mlcc": {
+    "adopted_new": true,
+    "baseline_tech": {
+      "archetype": "tech_high_beta",
+      "buy_q": 0.85,
+      "sell_q": 0.93,
+      "dev": {
+        "n_obs": 726,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": 0.1022,
+        "money_score": 16.31,
+        "swing_pooled": {
+          "trades": 34,
+          "ev_pct": 0.014,
+          "rand_ev_pct": -0.531,
+          "alpha_pct": 0.546,
+          "t_vs_rand": 0.48,
+          "c5_wr_pct": 44.1,
+          "pf": 1.01,
+          "mean_stock_cagr_pct": -2.17
+        },
+        "b2s_mean": {
+          "mean_end_wan": 9.64,
+          "mean_cagr_pct": -1.21,
+          "mean_bh_cagr_pct": -20.84,
+          "mean_excess_vs_bh_pct": 19.64,
+          "mean_sharpe": 0.1
+        },
+        "per_stock": {
+          "fenghua": {
+            "n_obs": 726,
+            "yr_span": 2.99,
+            "bh": {
+              "end_wan": 4.97,
+              "cagr_pct": -20.84
+            },
+            "swing": {
+              "trades": 34,
+              "ev_pct": 0.014,
+              "rand_ev_pct": -0.531,
+              "alpha_pct": 0.546,
+              "t_vs_rand": 0.48,
+              "c5_wr_pct": 44.1,
+              "pf": 1.01,
+              "end_wan": 9.36,
+              "cagr_pct": -2.17
+            },
+            "b2s": {
+              "trades": 12,
+              "win_rate_pct": 66.7,
+              "end_wan": 9.64,
+              "cagr_pct": -1.21,
+              "excess_vs_bh_cagr": 19.64,
+              "sharpe": 0.1,
+              "mdd_pct": -51.1,
+              "hold_ratio_pct": 51.5
+            }
+          }
+        }
+      },
+      "blind_oos": {
+        "n_obs": 474,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": 0.1961,
+        "money_score": 270.16,
+        "swing_pooled": {
+          "trades": 21,
+          "ev_pct": 4.198,
+          "rand_ev_pct": 1.089,
+          "alpha_pct": 3.108,
+          "t_vs_rand": 1.27,
+          "c5_wr_pct": 76.2,
+          "pf": 3.54,
+          "mean_stock_cagr_pct": 47.29
+        },
+        "b2s_mean": {
+          "mean_end_wan": 52.87,
+          "mean_cagr_pct": 134.68,
+          "mean_bh_cagr_pct": 50.54,
+          "mean_excess_vs_bh_pct": 84.13,
+          "mean_sharpe": 2.23
+        },
+        "per_stock": {
+          "fenghua": {
+            "n_obs": 474,
+            "yr_span": 1.95,
+            "bh": {
+              "end_wan": 22.22,
+              "cagr_pct": 50.54
+            },
+            "swing": {
+              "trades": 21,
+              "ev_pct": 4.198,
+              "rand_ev_pct": 1.089,
+              "alpha_pct": 3.108,
+              "t_vs_rand": 1.27,
+              "c5_wr_pct": 76.2,
+              "pf": 3.54,
+              "end_wan": 21.3,
+              "cagr_pct": 47.29
+            },
+            "b2s": {
+              "trades": 7,
+              "win_rate_pct": 71.4,
+              "end_wan": 52.87,
+              "cagr_pct": 134.68,
+              "excess_vs_bh_cagr": 84.13,
+              "sharpe": 2.23,
+              "mdd_pct": -39.5,
+              "hold_ratio_pct": 65.6
+            }
+          }
+        }
+      },
+      "full_oos": {
+        "n_obs": 1200,
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "ic_ret5_close": 0.1311,
+        "money_score": 104.93,
+        "swing_pooled": {
+          "trades": 55,
+          "ev_pct": 1.54,
+          "rand_ev_pct": 0.109,
+          "alpha_pct": 1.431,
+          "t_vs_rand": 1.2,
+          "c5_wr_pct": 54.5,
+          "pf": 1.69,
+          "mean_stock_cagr_pct": 14.06
+        },
+        "b2s_mean": {
+          "mean_end_wan": 48.19,
+          "mean_cagr_pct": 37.42,
+          "mean_bh_cagr_pct": 1.27,
+          "mean_excess_vs_bh_pct": 36.15,
+          "mean_sharpe": 1.1
+        },
+        "per_stock": {
+          "fenghua": {
+            "n_obs": 1200,
+            "yr_span": 4.95,
+            "bh": {
+              "end_wan": 10.64,
+              "cagr_pct": 1.27
+            },
+            "swing": {
+              "trades": 55,
+              "ev_pct": 1.54,
+              "rand_ev_pct": 0.109,
+              "alpha_pct": 1.431,
+              "t_vs_rand": 1.2,
+              "c5_wr_pct": 54.5,
+              "pf": 1.69,
+              "end_wan": 19.17,
+              "cagr_pct": 14.06
+            },
+            "b2s": {
+              "trades": 18,
+              "win_rate_pct": 72.2,
+              "end_wan": 48.19,
+              "cagr_pct": 37.42,
+              "excess_vs_bh_cagr": 36.15,
+              "sharpe": 1.1,
+              "mdd_pct": -51.1,
+              "hold_ratio_pct": 57.2
+            }
+          }
+        }
+      }
+    },
+    "baseline_apple": {
+      "archetype": "apple_consumer_electronics",
+      "buy_q": 0.82,
+      "sell_q": 0.9,
+      "dev": {
+        "n_obs": 726,
+        "buy_q": 0.82,
+        "sell_q": 0.9,
+        "ic_ret5_close": 0.1073,
+        "money_score": 51.85,
+        "swing_pooled": {
+          "trades": 58,
+          "ev_pct": 0.794,
+          "rand_ev_pct": -0.531,
+          "alpha_pct": 1.325,
+          "t_vs_rand": 1.56,
+          "c5_wr_pct": 53.4,
+          "pf": 1.43,
+          "mean_stock_cagr_pct": 12.26
+        },
+        "b2s_mean": {
+          "mean_end_wan": 9.85,
+          "mean_cagr_pct": -0.52,
+          "mean_bh_cagr_pct": -20.84,
+          "mean_excess_vs_bh_pct": 20.32,
+          "mean_sharpe": 0.14
+        },
+        "per_stock": {
+          "fenghua": {
+            "n_obs": 726,
+            "yr_span": 2.99,
+            "bh": {
+              "end_wan": 4.97,
+              "cagr_pct": -20.84
+            },
+            "swing": {
+              "trades": 58,
+              "ev_pct": 0.794,
+              "rand_ev_pct": -0.531,
+              "alpha_pct": 1.325,
+              "t_vs_rand": 1.56,
+              "c5_wr_pct": 53.4,
+              "pf": 1.43,
+              "end_wan": 14.13,
+              "cagr_pct": 12.26
+            },
+            "b2s": {
+              "trades": 12,
+              "win_rate_pct": 50.0,
+              "end_wan": 9.85,
+              "cagr_pct": -0.52,
+              "excess_vs_bh_cagr": 20.32,
+              "sharpe": 0.14,
+              "mdd_pct": -36.8,
+              "hold_ratio_pct": 74.9
+            }
+          }
+        }
+      },
+      "blind_oos": {
+        "n_obs": 474,
+        "buy_q": 0.82,
+        "sell_q": 0.9,
+        "ic_ret5_close": 0.0835,
+        "money_score": 111.11,
+        "swing_pooled": {
+          "trades": 27,
+          "ev_pct": 1.314,
+          "rand_ev_pct": 1.089,
+          "alpha_pct": 0.225,
+          "t_vs_rand": 0.14,
+          "c5_wr_pct": 70.4,
+          "pf": 1.53,
+          "mean_stock_cagr_pct": 14.49
+        },
+        "b2s_mean": {
+          "mean_end_wan": 34.86,
+          "mean_cagr_pct": 89.58,
+          "mean_bh_cagr_pct": 50.54,
+          "mean_excess_vs_bh_pct": 39.04,
+          "mean_sharpe": 1.63
+        },
+        "per_stock": {
+          "fenghua": {
+            "n_obs": 474,
+            "yr_span": 1.95,
+            "bh": {
+              "end_wan": 22.22,
+              "cagr_pct": 50.54
+            },
+            "swing": {
+              "trades": 27,
+              "ev_pct": 1.314,
+              "rand_ev_pct": 1.089,
+              "alpha_pct": 0.225,
+              "t_vs_rand": 0.14,
+              "c5_wr_pct": 70.4,
+              "pf": 1.53,
+              "end_wan": 13.02,
+              "cagr_pct": 14.49
+            },
+            "b2s": {
+              "trades": 6,
+              "win_rate_pct": 50.0,
+              "end_wan": 34.86,
+              "cagr_pct": 89.58,
+              "excess_vs_bh_cagr": 39.04,
+              "sharpe": 1.63,
+              "mdd_pct": -50.1,
+              "hold_ratio_pct": 76.8
+            }
+          }
+        }
+      },
+      "full_oos": {
+        "n_obs": 1200,
+        "buy_q": 0.82,
+        "sell_q": 0.9,
+        "ic_ret5_close": 0.0872,
+        "money_score": 66.42,
+        "swing_pooled": {
+          "trades": 85,
+          "ev_pct": 0.855,
+          "rand_ev_pct": 0.109,
+          "alpha_pct": 0.746,
+          "t_vs_rand": 0.99,
+          "c5_wr_pct": 57.6,
+          "pf": 1.41,
+          "mean_stock_cagr_pct": 11.18
+        },
+        "b2s_mean": {
+          "mean_end_wan": 33.12,
+          "mean_cagr_pct": 27.39,
+          "mean_bh_cagr_pct": 1.27,
+          "mean_excess_vs_bh_pct": 26.12,
+          "mean_sharpe": 0.83
+        },
+        "per_stock": {
+          "fenghua": {
+            "n_obs": 1200,
+            "yr_span": 4.95,
+            "bh": {
+              "end_wan": 10.64,
+              "cagr_pct": 1.27
+            },
+            "swing": {
+              "trades": 85,
+              "ev_pct": 0.855,
+              "rand_ev_pct": 0.109,
+              "alpha_pct": 0.746,
+              "t_vs_rand": 0.99,
+              "c5_wr_pct": 57.6,
+              "pf": 1.41,
+              "end_wan": 16.89,
+              "cagr_pct": 11.18
+            },
+            "b2s": {
+              "trades": 17,
+              "win_rate_pct": 52.9,
+              "end_wan": 33.12,
+              "cagr_pct": 27.39,
+              "excess_vs_bh_cagr": 26.12,
+              "sharpe": 0.83,
+              "mdd_pct": -50.1,
+              "hold_ratio_pct": 75.8
+            }
+          }
+        }
+      }
+    },
+    "winner": {
+      "panel": "passive_mlcc",
+      "prof_name": "balanced_swing_trend",
+      "family": "v21_ridge",
+      "th_tag": "q85_88",
+      "buy_q": 0.85,
+      "sell_q": 0.88,
+      "dev": {
+        "n_obs": 726,
+        "buy_q": 0.85,
+        "sell_q": 0.88,
+        "ic_ret5_close": 0.0257,
+        "money_score": 81.07,
+        "swing_pooled": {
+          "trades": 22,
+          "ev_pct": 1.447,
+          "rand_ev_pct": -0.531,
+          "alpha_pct": 1.978,
+          "t_vs_rand": 1.55,
+          "c5_wr_pct": 54.5,
+          "pf": 2.12,
+          "mean_stock_cagr_pct": 9.87
+        },
+        "b2s_mean": {
+          "mean_end_wan": 10.89,
+          "mean_cagr_pct": 2.88,
+          "mean_bh_cagr_pct": -20.84,
+          "mean_excess_vs_bh_pct": 23.72,
+          "mean_sharpe": 0.24
+        },
+        "per_stock": {
+          "fenghua": {
+            "n_obs": 726,
+            "yr_span": 2.99,
+            "bh": {
+              "end_wan": 4.97,
+              "cagr_pct": -20.84
+            },
+            "swing": {
+              "trades": 22,
+              "ev_pct": 1.447,
+              "rand_ev_pct": -0.531,
+              "alpha_pct": 1.978,
+              "t_vs_rand": 1.55,
+              "c5_wr_pct": 54.5,
+              "pf": 2.12,
+              "end_wan": 13.25,
+              "cagr_pct": 9.87
+            },
+            "b2s": {
+              "trades": 11,
+              "win_rate_pct": 54.5,
+              "end_wan": 10.89,
+              "cagr_pct": 2.88,
+              "excess_vs_bh_cagr": 23.72,
+              "sharpe": 0.24,
+              "mdd_pct": -36.9,
+              "hold_ratio_pct": 37.7
+            }
+          }
+        }
+      },
+      "blind_oos": {
+        "n_obs": 474,
+        "buy_q": 0.85,
+        "sell_q": 0.88,
+        "ic_ret5_close": 0.1426,
+        "money_score": 145.7,
+        "swing_pooled": {
+          "trades": 21,
+          "ev_pct": 2.442,
+          "rand_ev_pct": 1.089,
+          "alpha_pct": 1.353,
+          "t_vs_rand": 0.8,
+          "c5_wr_pct": 71.4,
+          "pf": 2.38,
+          "mean_stock_cagr_pct": 25.7
+        },
+        "b2s_mean": {
+          "mean_end_wan": 27.34,
+          "mean_cagr_pct": 67.4,
+          "mean_bh_cagr_pct": 50.54,
+          "mean_excess_vs_bh_pct": 16.85,
+          "mean_sharpe": 1.53
+        },
+        "per_stock": {
+          "fenghua": {
+            "n_obs": 474,
+            "yr_span": 1.95,
+            "bh": {
+              "end_wan": 22.22,
+              "cagr_pct": 50.54
+            },
+            "swing": {
+              "trades": 21,
+              "ev_pct": 2.442,
+              "rand_ev_pct": 1.089,
+              "alpha_pct": 1.353,
+              "t_vs_rand": 0.8,
+              "c5_wr_pct": 71.4,
+              "pf": 2.38,
+              "end_wan": 15.63,
+              "cagr_pct": 25.7
+            },
+            "b2s": {
+              "trades": 10,
+              "win_rate_pct": 60.0,
+              "end_wan": 27.34,
+              "cagr_pct": 67.4,
+              "excess_vs_bh_cagr": 16.85,
+              "sharpe": 1.53,
+              "mdd_pct": -50.1,
+              "hold_ratio_pct": 45.6
+            }
+          }
+        }
+      },
+      "full_oos": {
+        "n_obs": 1200,
+        "buy_q": 0.85,
+        "sell_q": 0.88,
+        "ic_ret5_close": 0.0728,
+        "money_score": 111.37,
+        "swing_pooled": {
+          "trades": 43,
+          "ev_pct": 1.933,
+          "rand_ev_pct": 0.109,
+          "alpha_pct": 1.824,
+          "t_vs_rand": 1.75,
+          "c5_wr_pct": 62.8,
+          "pf": 2.27,
+          "mean_stock_cagr_pct": 15.85
+        },
+        "b2s_mean": {
+          "mean_end_wan": 29.76,
+          "mean_cagr_pct": 24.66,
+          "mean_bh_cagr_pct": 1.27,
+          "mean_excess_vs_bh_pct": 23.4,
+          "mean_sharpe": 0.85
+        },
+        "per_stock": {
+          "fenghua": {
+            "n_obs": 1200,
+            "yr_span": 4.95,
+            "bh": {
+              "end_wan": 10.64,
+              "cagr_pct": 1.27
+            },
+            "swing": {
+              "trades": 43,
+              "ev_pct": 1.933,
+              "rand_ev_pct": 0.109,
+              "alpha_pct": 1.824,
+              "t_vs_rand": 1.75,
+              "c5_wr_pct": 62.8,
+              "pf": 2.27,
+              "end_wan": 20.71,
+              "cagr_pct": 15.85
+            },
+            "b2s": {
+              "trades": 21,
+              "win_rate_pct": 57.1,
+              "end_wan": 29.76,
+              "cagr_pct": 24.66,
+              "excess_vs_bh_cagr": 23.4,
+              "sharpe": 0.85,
+              "mdd_pct": -50.1,
+              "hold_ratio_pct": 40.8
+            }
+          }
+        }
+      }
+    },
+    "top_5_dev": [
+      {
+        "panel": "passive_mlcc",
+        "prof_name": "balanced_swing_trend",
+        "family": "v21_ridge",
+        "th_tag": "q85_88",
+        "buy_q": 0.85,
+        "sell_q": 0.88,
+        "dev": {
+          "n_obs": 726,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": 0.0257,
+          "money_score": 81.07,
+          "swing_pooled": {
+            "trades": 22,
+            "ev_pct": 1.447,
+            "rand_ev_pct": -0.531,
+            "alpha_pct": 1.978,
+            "t_vs_rand": 1.55,
+            "c5_wr_pct": 54.5,
+            "pf": 2.12,
+            "mean_stock_cagr_pct": 9.87
+          },
+          "b2s_mean": {
+            "mean_end_wan": 10.89,
+            "mean_cagr_pct": 2.88,
+            "mean_bh_cagr_pct": -20.84,
+            "mean_excess_vs_bh_pct": 23.72,
+            "mean_sharpe": 0.24
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 4.97,
+                "cagr_pct": -20.84
+              },
+              "swing": {
+                "trades": 22,
+                "ev_pct": 1.447,
+                "rand_ev_pct": -0.531,
+                "alpha_pct": 1.978,
+                "t_vs_rand": 1.55,
+                "c5_wr_pct": 54.5,
+                "pf": 2.12,
+                "end_wan": 13.25,
+                "cagr_pct": 9.87
+              },
+              "b2s": {
+                "trades": 11,
+                "win_rate_pct": 54.5,
+                "end_wan": 10.89,
+                "cagr_pct": 2.88,
+                "excess_vs_bh_cagr": 23.72,
+                "sharpe": 0.24,
+                "mdd_pct": -36.9,
+                "hold_ratio_pct": 37.7
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 474,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": 0.1426,
+          "money_score": 145.7,
+          "swing_pooled": {
+            "trades": 21,
+            "ev_pct": 2.442,
+            "rand_ev_pct": 1.089,
+            "alpha_pct": 1.353,
+            "t_vs_rand": 0.8,
+            "c5_wr_pct": 71.4,
+            "pf": 2.38,
+            "mean_stock_cagr_pct": 25.7
+          },
+          "b2s_mean": {
+            "mean_end_wan": 27.34,
+            "mean_cagr_pct": 67.4,
+            "mean_bh_cagr_pct": 50.54,
+            "mean_excess_vs_bh_pct": 16.85,
+            "mean_sharpe": 1.53
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 22.22,
+                "cagr_pct": 50.54
+              },
+              "swing": {
+                "trades": 21,
+                "ev_pct": 2.442,
+                "rand_ev_pct": 1.089,
+                "alpha_pct": 1.353,
+                "t_vs_rand": 0.8,
+                "c5_wr_pct": 71.4,
+                "pf": 2.38,
+                "end_wan": 15.63,
+                "cagr_pct": 25.7
+              },
+              "b2s": {
+                "trades": 10,
+                "win_rate_pct": 60.0,
+                "end_wan": 27.34,
+                "cagr_pct": 67.4,
+                "excess_vs_bh_cagr": 16.85,
+                "sharpe": 1.53,
+                "mdd_pct": -50.1,
+                "hold_ratio_pct": 45.6
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 1200,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": 0.0728,
+          "money_score": 111.37,
+          "swing_pooled": {
+            "trades": 43,
+            "ev_pct": 1.933,
+            "rand_ev_pct": 0.109,
+            "alpha_pct": 1.824,
+            "t_vs_rand": 1.75,
+            "c5_wr_pct": 62.8,
+            "pf": 2.27,
+            "mean_stock_cagr_pct": 15.85
+          },
+          "b2s_mean": {
+            "mean_end_wan": 29.76,
+            "mean_cagr_pct": 24.66,
+            "mean_bh_cagr_pct": 1.27,
+            "mean_excess_vs_bh_pct": 23.4,
+            "mean_sharpe": 0.85
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 10.64,
+                "cagr_pct": 1.27
+              },
+              "swing": {
+                "trades": 43,
+                "ev_pct": 1.933,
+                "rand_ev_pct": 0.109,
+                "alpha_pct": 1.824,
+                "t_vs_rand": 1.75,
+                "c5_wr_pct": 62.8,
+                "pf": 2.27,
+                "end_wan": 20.71,
+                "cagr_pct": 15.85
+              },
+              "b2s": {
+                "trades": 21,
+                "win_rate_pct": 57.1,
+                "end_wan": 29.76,
+                "cagr_pct": 24.66,
+                "excess_vs_bh_cagr": 23.4,
+                "sharpe": 0.85,
+                "mdd_pct": -50.1,
+                "hold_ratio_pct": 40.8
+              }
+            }
+          }
+        }
+      },
+      {
+        "panel": "passive_mlcc",
+        "prof_name": "balanced_swing_trend",
+        "family": "v21_ridge",
+        "th_tag": "q85_93",
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "dev": {
+          "n_obs": 726,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": 0.0257,
+          "money_score": 74.26,
+          "swing_pooled": {
+            "trades": 22,
+            "ev_pct": 1.447,
+            "rand_ev_pct": -0.531,
+            "alpha_pct": 1.978,
+            "t_vs_rand": 1.55,
+            "c5_wr_pct": 54.5,
+            "pf": 2.12,
+            "mean_stock_cagr_pct": 9.87
+          },
+          "b2s_mean": {
+            "mean_end_wan": 9.17,
+            "mean_cagr_pct": -2.87,
+            "mean_bh_cagr_pct": -20.84,
+            "mean_excess_vs_bh_pct": 17.97,
+            "mean_sharpe": 0.03
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 4.97,
+                "cagr_pct": -20.84
+              },
+              "swing": {
+                "trades": 22,
+                "ev_pct": 1.447,
+                "rand_ev_pct": -0.531,
+                "alpha_pct": 1.978,
+                "t_vs_rand": 1.55,
+                "c5_wr_pct": 54.5,
+                "pf": 2.12,
+                "end_wan": 13.25,
+                "cagr_pct": 9.87
+              },
+              "b2s": {
+                "trades": 9,
+                "win_rate_pct": 66.7,
+                "end_wan": 9.17,
+                "cagr_pct": -2.87,
+                "excess_vs_bh_cagr": 17.97,
+                "sharpe": 0.03,
+                "mdd_pct": -44.6,
+                "hold_ratio_pct": 42.3
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 474,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": 0.1426,
+          "money_score": 158.94,
+          "swing_pooled": {
+            "trades": 21,
+            "ev_pct": 2.442,
+            "rand_ev_pct": 1.089,
+            "alpha_pct": 1.353,
+            "t_vs_rand": 0.8,
+            "c5_wr_pct": 71.4,
+            "pf": 2.38,
+            "mean_stock_cagr_pct": 25.7
+          },
+          "b2s_mean": {
+            "mean_end_wan": 33.68,
+            "mean_cagr_pct": 86.28,
+            "mean_bh_cagr_pct": 50.54,
+            "mean_excess_vs_bh_pct": 35.73,
+            "mean_sharpe": 1.65
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 22.22,
+                "cagr_pct": 50.54
+              },
+              "swing": {
+                "trades": 21,
+                "ev_pct": 2.442,
+                "rand_ev_pct": 1.089,
+                "alpha_pct": 1.353,
+                "t_vs_rand": 0.8,
+                "c5_wr_pct": 71.4,
+                "pf": 2.38,
+                "end_wan": 15.63,
+                "cagr_pct": 25.7
+              },
+              "b2s": {
+                "trades": 6,
+                "win_rate_pct": 66.7,
+                "end_wan": 33.68,
+                "cagr_pct": 86.28,
+                "excess_vs_bh_cagr": 35.73,
+                "sharpe": 1.65,
+                "mdd_pct": -52.9,
+                "hold_ratio_pct": 65.0
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 1200,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": 0.0728,
+          "money_score": 111.77,
+          "swing_pooled": {
+            "trades": 43,
+            "ev_pct": 1.933,
+            "rand_ev_pct": 0.109,
+            "alpha_pct": 1.824,
+            "t_vs_rand": 1.75,
+            "c5_wr_pct": 62.8,
+            "pf": 2.27,
+            "mean_stock_cagr_pct": 15.85
+          },
+          "b2s_mean": {
+            "mean_end_wan": 30.87,
+            "mean_cagr_pct": 25.59,
+            "mean_bh_cagr_pct": 1.27,
+            "mean_excess_vs_bh_pct": 24.33,
+            "mean_sharpe": 0.84
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 10.64,
+                "cagr_pct": 1.27
+              },
+              "swing": {
+                "trades": 43,
+                "ev_pct": 1.933,
+                "rand_ev_pct": 0.109,
+                "alpha_pct": 1.824,
+                "t_vs_rand": 1.75,
+                "c5_wr_pct": 62.8,
+                "pf": 2.27,
+                "end_wan": 20.71,
+                "cagr_pct": 15.85
+              },
+              "b2s": {
+                "trades": 15,
+                "win_rate_pct": 66.7,
+                "end_wan": 30.87,
+                "cagr_pct": 25.59,
+                "excess_vs_bh_cagr": 24.33,
+                "sharpe": 0.84,
+                "mdd_pct": -52.9,
+                "hold_ratio_pct": 51.2
+              }
+            }
+          }
+        }
+      },
+      {
+        "panel": "passive_mlcc",
+        "prof_name": "balanced_swing_trend",
+        "family": "v21_mlp_pnl",
+        "th_tag": "q85_88",
+        "buy_q": 0.85,
+        "sell_q": 0.88,
+        "dev": {
+          "n_obs": 726,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": 0.1418,
+          "money_score": 67.5,
+          "swing_pooled": {
+            "trades": 28,
+            "ev_pct": 0.851,
+            "rand_ev_pct": -0.531,
+            "alpha_pct": 1.382,
+            "t_vs_rand": 1.42,
+            "c5_wr_pct": 57.1,
+            "pf": 1.59,
+            "mean_stock_cagr_pct": 7.03
+          },
+          "b2s_mean": {
+            "mean_end_wan": 13.41,
+            "mean_cagr_pct": 10.32,
+            "mean_bh_cagr_pct": -20.84,
+            "mean_excess_vs_bh_pct": 31.16,
+            "mean_sharpe": 0.5
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 4.97,
+                "cagr_pct": -20.84
+              },
+              "swing": {
+                "trades": 28,
+                "ev_pct": 0.851,
+                "rand_ev_pct": -0.531,
+                "alpha_pct": 1.382,
+                "t_vs_rand": 1.42,
+                "c5_wr_pct": 57.1,
+                "pf": 1.59,
+                "end_wan": 12.25,
+                "cagr_pct": 7.03
+              },
+              "b2s": {
+                "trades": 12,
+                "win_rate_pct": 66.7,
+                "end_wan": 13.41,
+                "cagr_pct": 10.32,
+                "excess_vs_bh_cagr": 31.16,
+                "sharpe": 0.5,
+                "mdd_pct": -34.5,
+                "hold_ratio_pct": 38.6
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 474,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": 0.2087,
+          "money_score": 240.94,
+          "swing_pooled": {
+            "trades": 19,
+            "ev_pct": 5.026,
+            "rand_ev_pct": 1.089,
+            "alpha_pct": 3.936,
+            "t_vs_rand": 1.33,
+            "c5_wr_pct": 52.6,
+            "pf": 4.3,
+            "mean_stock_cagr_pct": 51.28
+          },
+          "b2s_mean": {
+            "mean_end_wan": 24.85,
+            "mean_cagr_pct": 59.42,
+            "mean_bh_cagr_pct": 50.54,
+            "mean_excess_vs_bh_pct": 8.88,
+            "mean_sharpe": 1.33
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 22.22,
+                "cagr_pct": 50.54
+              },
+              "swing": {
+                "trades": 19,
+                "ev_pct": 5.026,
+                "rand_ev_pct": 1.089,
+                "alpha_pct": 3.936,
+                "t_vs_rand": 1.33,
+                "c5_wr_pct": 52.6,
+                "pf": 4.3,
+                "end_wan": 22.44,
+                "cagr_pct": 51.28
+              },
+              "b2s": {
+                "trades": 11,
+                "win_rate_pct": 81.8,
+                "end_wan": 24.85,
+                "cagr_pct": 59.42,
+                "excess_vs_bh_cagr": 8.88,
+                "sharpe": 1.33,
+                "mdd_pct": -60.7,
+                "hold_ratio_pct": 42.2
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 1200,
+          "buy_q": 0.85,
+          "sell_q": 0.88,
+          "ic_ret5_close": 0.1474,
+          "money_score": 140.32,
+          "swing_pooled": {
+            "trades": 47,
+            "ev_pct": 2.538,
+            "rand_ev_pct": 0.109,
+            "alpha_pct": 2.43,
+            "t_vs_rand": 1.81,
+            "c5_wr_pct": 55.3,
+            "pf": 2.72,
+            "mean_stock_cagr_pct": 22.68
+          },
+          "b2s_mean": {
+            "mean_end_wan": 33.34,
+            "mean_cagr_pct": 27.56,
+            "mean_bh_cagr_pct": 1.27,
+            "mean_excess_vs_bh_pct": 26.29,
+            "mean_sharpe": 0.89
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 10.64,
+                "cagr_pct": 1.27
+              },
+              "swing": {
+                "trades": 47,
+                "ev_pct": 2.538,
+                "rand_ev_pct": 0.109,
+                "alpha_pct": 2.43,
+                "t_vs_rand": 1.81,
+                "c5_wr_pct": 55.3,
+                "pf": 2.72,
+                "end_wan": 27.49,
+                "cagr_pct": 22.68
+              },
+              "b2s": {
+                "trades": 23,
+                "win_rate_pct": 73.9,
+                "end_wan": 33.34,
+                "cagr_pct": 27.56,
+                "excess_vs_bh_cagr": 26.29,
+                "sharpe": 0.89,
+                "mdd_pct": -60.7,
+                "hold_ratio_pct": 40.0
+              }
+            }
+          }
+        }
+      },
+      {
+        "panel": "passive_mlcc",
+        "prof_name": "dual_swing_5d",
+        "family": "v21_hybrid_30_70",
+        "th_tag": "q78_95",
+        "buy_q": 0.78,
+        "sell_q": 0.95,
+        "dev": {
+          "n_obs": 726,
+          "buy_q": 0.78,
+          "sell_q": 0.95,
+          "ic_ret5_close": 0.114,
+          "money_score": 60.21,
+          "swing_pooled": {
+            "trades": 37,
+            "ev_pct": 1.16,
+            "rand_ev_pct": -0.531,
+            "alpha_pct": 1.691,
+            "t_vs_rand": 2.08,
+            "c5_wr_pct": 54.1,
+            "pf": 1.95,
+            "mean_stock_cagr_pct": 13.73
+          },
+          "b2s_mean": {
+            "mean_end_wan": 7.46,
+            "mean_cagr_pct": -9.33,
+            "mean_bh_cagr_pct": -20.84,
+            "mean_excess_vs_bh_pct": 11.52,
+            "mean_sharpe": -0.15
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 4.97,
+                "cagr_pct": -20.84
+              },
+              "swing": {
+                "trades": 37,
+                "ev_pct": 1.16,
+                "rand_ev_pct": -0.531,
+                "alpha_pct": 1.691,
+                "t_vs_rand": 2.08,
+                "c5_wr_pct": 54.1,
+                "pf": 1.95,
+                "end_wan": 14.69,
+                "cagr_pct": 13.73
+              },
+              "b2s": {
+                "trades": 8,
+                "win_rate_pct": 50.0,
+                "end_wan": 7.46,
+                "cagr_pct": -9.33,
+                "excess_vs_bh_cagr": 11.52,
+                "sharpe": -0.15,
+                "mdd_pct": -56.3,
+                "hold_ratio_pct": 63.5
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 474,
+          "buy_q": 0.78,
+          "sell_q": 0.95,
+          "ic_ret5_close": 0.2042,
+          "money_score": 213.08,
+          "swing_pooled": {
+            "trades": 32,
+            "ev_pct": 4.242,
+            "rand_ev_pct": 1.089,
+            "alpha_pct": 3.153,
+            "t_vs_rand": 1.49,
+            "c5_wr_pct": 65.6,
+            "pf": 3.3,
+            "mean_stock_cagr_pct": 79.12
+          },
+          "b2s_mean": {
+            "mean_end_wan": 26.08,
+            "mean_cagr_pct": 63.39,
+            "mean_bh_cagr_pct": 50.54,
+            "mean_excess_vs_bh_pct": 12.84,
+            "mean_sharpe": 1.25
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 22.22,
+                "cagr_pct": 50.54
+              },
+              "swing": {
+                "trades": 32,
+                "ev_pct": 4.242,
+                "rand_ev_pct": 1.089,
+                "alpha_pct": 3.153,
+                "t_vs_rand": 1.49,
+                "c5_wr_pct": 65.6,
+                "pf": 3.3,
+                "end_wan": 31.2,
+                "cagr_pct": 79.12
+              },
+              "b2s": {
+                "trades": 10,
+                "win_rate_pct": 80.0,
+                "end_wan": 26.08,
+                "cagr_pct": 63.39,
+                "excess_vs_bh_cagr": 12.84,
+                "sharpe": 1.25,
+                "mdd_pct": -70.8,
+                "hold_ratio_pct": 63.9
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 1200,
+          "buy_q": 0.78,
+          "sell_q": 0.95,
+          "ic_ret5_close": 0.1355,
+          "money_score": 130.0,
+          "swing_pooled": {
+            "trades": 69,
+            "ev_pct": 2.59,
+            "rand_ev_pct": 0.109,
+            "alpha_pct": 2.481,
+            "t_vs_rand": 2.29,
+            "c5_wr_pct": 59.4,
+            "pf": 2.71,
+            "mean_stock_cagr_pct": 36.04
+          },
+          "b2s_mean": {
+            "mean_end_wan": 19.46,
+            "mean_cagr_pct": 14.4,
+            "mean_bh_cagr_pct": 1.27,
+            "mean_excess_vs_bh_pct": 13.14,
+            "mean_sharpe": 0.54
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 10.64,
+                "cagr_pct": 1.27
+              },
+              "swing": {
+                "trades": 69,
+                "ev_pct": 2.59,
+                "rand_ev_pct": 0.109,
+                "alpha_pct": 2.481,
+                "t_vs_rand": 2.29,
+                "c5_wr_pct": 59.4,
+                "pf": 2.71,
+                "end_wan": 45.84,
+                "cagr_pct": 36.04
+              },
+              "b2s": {
+                "trades": 18,
+                "win_rate_pct": 66.7,
+                "end_wan": 19.46,
+                "cagr_pct": 14.4,
+                "excess_vs_bh_cagr": 13.14,
+                "sharpe": 0.54,
+                "mdd_pct": -70.8,
+                "hold_ratio_pct": 63.7
+              }
+            }
+          }
+        }
+      },
+      {
+        "panel": "passive_mlcc",
+        "prof_name": "dual_swing_5d",
+        "family": "v21_hybrid_50_50",
+        "th_tag": "q85_93",
+        "buy_q": 0.85,
+        "sell_q": 0.93,
+        "dev": {
+          "n_obs": 726,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": 0.0923,
+          "money_score": 59.75,
+          "swing_pooled": {
+            "trades": 26,
+            "ev_pct": 0.686,
+            "rand_ev_pct": -0.531,
+            "alpha_pct": 1.218,
+            "t_vs_rand": 1.17,
+            "c5_wr_pct": 50.0,
+            "pf": 1.44,
+            "mean_stock_cagr_pct": 4.94
+          },
+          "b2s_mean": {
+            "mean_end_wan": 13.84,
+            "mean_cagr_pct": 11.49,
+            "mean_bh_cagr_pct": -20.84,
+            "mean_excess_vs_bh_pct": 32.33,
+            "mean_sharpe": 0.53
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 726,
+              "yr_span": 2.99,
+              "bh": {
+                "end_wan": 4.97,
+                "cagr_pct": -20.84
+              },
+              "swing": {
+                "trades": 26,
+                "ev_pct": 0.686,
+                "rand_ev_pct": -0.531,
+                "alpha_pct": 1.218,
+                "t_vs_rand": 1.17,
+                "c5_wr_pct": 50.0,
+                "pf": 1.44,
+                "end_wan": 11.55,
+                "cagr_pct": 4.94
+              },
+              "b2s": {
+                "trades": 9,
+                "win_rate_pct": 55.6,
+                "end_wan": 13.84,
+                "cagr_pct": 11.49,
+                "excess_vs_bh_cagr": 32.33,
+                "sharpe": 0.53,
+                "mdd_pct": -37.2,
+                "hold_ratio_pct": 44.2
+              }
+            }
+          }
+        },
+        "blind_oos": {
+          "n_obs": 474,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": 0.1918,
+          "money_score": 245.6,
+          "swing_pooled": {
+            "trades": 21,
+            "ev_pct": 5.147,
+            "rand_ev_pct": 1.089,
+            "alpha_pct": 4.057,
+            "t_vs_rand": 1.41,
+            "c5_wr_pct": 66.7,
+            "pf": 3.76,
+            "mean_stock_cagr_pct": 58.95
+          },
+          "b2s_mean": {
+            "mean_end_wan": 25.57,
+            "mean_cagr_pct": 61.77,
+            "mean_bh_cagr_pct": 50.54,
+            "mean_excess_vs_bh_pct": 11.23,
+            "mean_sharpe": 1.27
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 474,
+              "yr_span": 1.95,
+              "bh": {
+                "end_wan": 22.22,
+                "cagr_pct": 50.54
+              },
+              "swing": {
+                "trades": 21,
+                "ev_pct": 5.147,
+                "rand_ev_pct": 1.089,
+                "alpha_pct": 4.057,
+                "t_vs_rand": 1.41,
+                "c5_wr_pct": 66.7,
+                "pf": 3.76,
+                "end_wan": 24.71,
+                "cagr_pct": 58.95
+              },
+              "b2s": {
+                "trades": 9,
+                "win_rate_pct": 77.8,
+                "end_wan": 25.57,
+                "cagr_pct": 61.77,
+                "excess_vs_bh_cagr": 11.23,
+                "sharpe": 1.27,
+                "mdd_pct": -70.0,
+                "hold_ratio_pct": 52.5
+              }
+            }
+          }
+        },
+        "full_oos": {
+          "n_obs": 1200,
+          "buy_q": 0.85,
+          "sell_q": 0.93,
+          "ic_ret5_close": 0.122,
+          "money_score": 144.58,
+          "swing_pooled": {
+            "trades": 47,
+            "ev_pct": 2.679,
+            "rand_ev_pct": 0.109,
+            "alpha_pct": 2.57,
+            "t_vs_rand": 1.8,
+            "c5_wr_pct": 57.4,
+            "pf": 2.57,
+            "mean_stock_cagr_pct": 23.61
+          },
+          "b2s_mean": {
+            "mean_end_wan": 35.4,
+            "mean_cagr_pct": 29.11,
+            "mean_bh_cagr_pct": 1.27,
+            "mean_excess_vs_bh_pct": 27.85,
+            "mean_sharpe": 0.88
+          },
+          "per_stock": {
+            "fenghua": {
+              "n_obs": 1200,
+              "yr_span": 4.95,
+              "bh": {
+                "end_wan": 10.64,
+                "cagr_pct": 1.27
+              },
+              "swing": {
+                "trades": 47,
+                "ev_pct": 2.679,
+                "rand_ev_pct": 0.109,
+                "alpha_pct": 2.57,
+                "t_vs_rand": 1.8,
+                "c5_wr_pct": 57.4,
+                "pf": 2.57,
+                "end_wan": 28.54,
+                "cagr_pct": 23.61
+              },
+              "b2s": {
+                "trades": 18,
+                "win_rate_pct": 66.7,
+                "end_wan": 35.4,
+                "cagr_pct": 29.11,
+                "excess_vs_bh_cagr": 27.85,
+                "sharpe": 0.88,
+                "mdd_pct": -70.0,
+                "hold_ratio_pct": 47.5
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

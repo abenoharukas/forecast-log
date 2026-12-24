@@ -1,0 +1,1606 @@
+{
+  "version": "v3.0_multistrat_risk",
+  "trained_at": "2026-12-23T04:01:24+00:00",
+  "trained_on": "Tesla T4",
+  "archetypes": {
+    "tech_high_beta": {
+      "archetype": "tech_high_beta",
+      "selected_on_dev": "v3_no_risk_gate",
+      "dev_leaderboard": [
+        {
+          "tag": "v3_no_risk_gate",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.4,
+          "crash_veto_q": 0.999,
+          "crash_sell_q": 0.999,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 10,
+            "dev_score": 10.389,
+            "b2s_wan": 16.34,
+            "bh_wan": 17.44,
+            "beat_bh": "7/10",
+            "b2s_sh": 0.58,
+            "b2s_mdd": -48.3,
+            "worst_mdd": -73.3,
+            "sw_ev": 1.52,
+            "dyn_wan": 13.96,
+            "dyn_sh": 0.52,
+            "dyn_mdd": -39.6
+          }
+        },
+        {
+          "tag": "v3_risk_soft_90_95",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.4,
+          "crash_veto_q": 0.9,
+          "crash_sell_q": 0.95,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 10,
+            "dev_score": 9.024,
+            "b2s_wan": 15.92,
+            "bh_wan": 17.44,
+            "beat_bh": "5/10",
+            "b2s_sh": 0.57,
+            "b2s_mdd": -46.6,
+            "worst_mdd": -73.3,
+            "sw_ev": 1.33,
+            "dyn_wan": 13.53,
+            "dyn_sh": 0.51,
+            "dyn_mdd": -38.2
+          }
+        },
+        {
+          "tag": "v3_trend_heavy_88_93",
+          "buy_q": 0.82,
+          "sell_q": 0.92,
+          "w_trend": 0.65,
+          "crash_veto_q": 0.88,
+          "crash_sell_q": 0.93,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 10,
+            "dev_score": 7.246,
+            "b2s_wan": 15.4,
+            "bh_wan": 17.44,
+            "beat_bh": "5/10",
+            "b2s_sh": 0.58,
+            "b2s_mdd": -45.3,
+            "worst_mdd": -73.3,
+            "sw_ev": 1.1,
+            "dyn_wan": 13.1,
+            "dyn_sh": 0.48,
+            "dyn_mdd": -37.6
+          }
+        },
+        {
+          "tag": "v3_risk_mid_88_93",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.45,
+          "crash_veto_q": 0.88,
+          "crash_sell_q": 0.93,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 10,
+            "dev_score": 6.796,
+            "b2s_wan": 15.31,
+            "bh_wan": 17.44,
+            "beat_bh": "5/10",
+            "b2s_sh": 0.55,
+            "b2s_mdd": -46.2,
+            "worst_mdd": -73.3,
+            "sw_ev": 1.23,
+            "dyn_wan": 13.23,
+            "dyn_sh": 0.49,
+            "dyn_mdd": -37.8
+          }
+        },
+        {
+          "tag": "v3_risk_firm_85_90",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.45,
+          "crash_veto_q": 0.85,
+          "crash_sell_q": 0.9,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 10,
+            "dev_score": 5.725,
+            "b2s_wan": 14.98,
+            "bh_wan": 17.44,
+            "beat_bh": "6/10",
+            "b2s_sh": 0.52,
+            "b2s_mdd": -46.0,
+            "worst_mdd": -75.7,
+            "sw_ev": 1.25,
+            "dyn_wan": 13.21,
+            "dyn_sh": 0.48,
+            "dyn_mdd": -37.5
+          }
+        }
+      ],
+      "dev_winner": {
+        "n_stocks": 10,
+        "dev_score": 10.389,
+        "b2s_wan": 16.34,
+        "bh_wan": 17.44,
+        "beat_bh": "7/10",
+        "b2s_sh": 0.58,
+        "b2s_mdd": -48.3,
+        "worst_mdd": -73.3,
+        "sw_ev": 1.52,
+        "dyn_wan": 13.96,
+        "dyn_sh": 0.52,
+        "dyn_mdd": -39.6,
+        "per_stock": {
+          "baiwei": {
+            "b2s_wan": 6.43,
+            "b2s_mdd": -73.3,
+            "b2s_sh": -0.18,
+            "dyn_wan": 10.45,
+            "dyn_mdd": -40.2,
+            "dyn_sh": 0.24,
+            "bh_wan": 18.52
+          },
+          "changdian": {
+            "b2s_wan": 20.68,
+            "b2s_mdd": -39.1,
+            "b2s_sh": 1.03,
+            "dyn_wan": 17.74,
+            "dyn_mdd": -38.3,
+            "dyn_sh": 0.9,
+            "bh_wan": 13.2
+          },
+          "haiguang": {
+            "b2s_wan": 11.24,
+            "b2s_mdd": -47.3,
+            "b2s_sh": 0.34,
+            "dyn_wan": 13.48,
+            "dyn_mdd": -28.2,
+            "dyn_sh": 0.63,
+            "bh_wan": 38.61
+          },
+          "hudian": {
+            "b2s_wan": 25.08,
+            "b2s_mdd": -35.0,
+            "b2s_sh": 1.01,
+            "dyn_wan": 15.77,
+            "dyn_mdd": -34.7,
+            "dyn_sh": 0.71,
+            "bh_wan": 24.07
+          },
+          "jingce": {
+            "b2s_wan": 13.45,
+            "b2s_mdd": -59.0,
+            "b2s_sh": 0.45,
+            "dyn_wan": 11.11,
+            "dyn_mdd": -49.0,
+            "dyn_sh": 0.27,
+            "bh_wan": 9.15
+          },
+          "shenghong": {
+            "b2s_wan": 14.97,
+            "b2s_mdd": -46.7,
+            "b2s_sh": 0.53,
+            "dyn_wan": 10.61,
+            "dyn_mdd": -42.8,
+            "dyn_sh": 0.22,
+            "bh_wan": 13.73
+          },
+          "shuguang": {
+            "b2s_wan": 17.43,
+            "b2s_mdd": -40.9,
+            "b2s_sh": 0.71,
+            "dyn_wan": 14.34,
+            "dyn_mdd": -33.3,
+            "dyn_sh": 0.58,
+            "bh_wan": 25.17
+          },
+          "tongfu": {
+            "b2s_wan": 30.27,
+            "b2s_mdd": -27.6,
+            "b2s_sh": 1.32,
+            "dyn_wan": 24.15,
+            "dyn_mdd": -26.9,
+            "dyn_sh": 1.24,
+            "bh_wan": 15.12
+          },
+          "xiangnong": {
+            "b2s_wan": 15.09,
+            "b2s_mdd": -54.0,
+            "b2s_sh": 0.54,
+            "dyn_wan": 13.66,
+            "dyn_mdd": -43.4,
+            "dyn_sh": 0.5,
+            "bh_wan": 10.73
+          },
+          "zhaoyi": {
+            "b2s_wan": 8.72,
+            "b2s_mdd": -59.7,
+            "b2s_sh": 0.02,
+            "dyn_wan": 8.24,
+            "dyn_mdd": -58.7,
+            "dyn_sh": -0.1,
+            "bh_wan": 6.07
+          }
+        }
+      },
+      "blind_oos_2025_2026": {
+        "n_stocks": 11,
+        "dev_score": 50.763,
+        "b2s_wan": 27.8,
+        "bh_wan": 17.51,
+        "beat_bh": "8/11",
+        "b2s_sh": 1.21,
+        "b2s_mdd": -46.5,
+        "worst_mdd": -75.5,
+        "sw_ev": 0.68,
+        "dyn_wan": 19.74,
+        "dyn_sh": 1.3,
+        "dyn_mdd": -30.0,
+        "per_stock": {
+          "baiwei": {
+            "b2s_wan": 16.76,
+            "b2s_mdd": -75.5,
+            "b2s_sh": 0.77,
+            "dyn_wan": 17.28,
+            "dyn_mdd": -47.6,
+            "dyn_sh": 1.04,
+            "bh_wan": 20.58
+          },
+          "changdian": {
+            "b2s_wan": 36.65,
+            "b2s_mdd": -30.1,
+            "b2s_sh": 1.76,
+            "dyn_wan": 22.77,
+            "dyn_mdd": -22.6,
+            "dyn_sh": 1.58,
+            "bh_wan": 13.4
+          },
+          "changxin": {
+            "b2s_wan": 10.63,
+            "b2s_mdd": -3.1,
+            "b2s_sh": 1.4,
+            "dyn_wan": 10.31,
+            "dyn_mdd": -1.9,
+            "dyn_sh": 1.13,
+            "bh_wan": 5.87
+          },
+          "haiguang": {
+            "b2s_wan": 32.49,
+            "b2s_mdd": -27.2,
+            "b2s_sh": 1.46,
+            "dyn_wan": 26.63,
+            "dyn_mdd": -24.5,
+            "dyn_sh": 1.7,
+            "bh_wan": 11.72
+          },
+          "hudian": {
+            "b2s_wan": 11.53,
+            "b2s_mdd": -57.6,
+            "b2s_sh": 0.41,
+            "dyn_wan": 13.51,
+            "dyn_mdd": -35.1,
+            "dyn_sh": 0.68,
+            "bh_wan": 21.77
+          },
+          "jingce": {
+            "b2s_wan": 33.92,
+            "b2s_mdd": -56.0,
+            "b2s_sh": 1.55,
+            "dyn_wan": 22.98,
+            "dyn_mdd": -34.6,
+            "dyn_sh": 1.61,
+            "bh_wan": 15.14
+          },
+          "shenghong": {
+            "b2s_wan": 8.43,
+            "b2s_mdd": -65.3,
+            "b2s_sh": 0.14,
+            "dyn_wan": 10.43,
+            "dyn_mdd": -38.6,
+            "dyn_sh": 0.23,
+            "bh_wan": 29.21
+          },
+          "shuguang": {
+            "b2s_wan": 18.04,
+            "b2s_mdd": -36.4,
+            "b2s_sh": 0.99,
+            "dyn_wan": 17.05,
+            "dyn_mdd": -25.9,
+            "dyn_sh": 1.07,
+            "bh_wan": 10.8
+          },
+          "tongfu": {
+            "b2s_wan": 23.42,
+            "b2s_mdd": -36.5,
+            "b2s_sh": 1.29,
+            "dyn_wan": 19.14,
+            "dyn_mdd": -27.7,
+            "dyn_sh": 1.38,
+            "bh_wan": 14.33
+          },
+          "xiangnong": {
+            "b2s_wan": 69.9,
+            "b2s_mdd": -65.2,
+            "b2s_sh": 1.85,
+            "dyn_wan": 27.09,
+            "dyn_mdd": -35.7,
+            "dyn_sh": 1.84,
+            "bh_wan": 29.19
+          },
+          "zhaoyi": {
+            "b2s_wan": 44.02,
+            "b2s_mdd": -58.8,
+            "b2s_sh": 1.74,
+            "dyn_wan": 29.91,
+            "dyn_mdd": -35.8,
+            "dyn_sh": 2.07,
+            "bh_wan": 20.63
+          }
+        }
+      },
+      "blind_stress_2x_cost": {
+        "n_stocks": 11,
+        "dev_score": 47.656,
+        "b2s_wan": 27.33,
+        "bh_wan": 17.51,
+        "beat_bh": "8/11",
+        "b2s_sh": 1.19,
+        "b2s_mdd": -46.7,
+        "worst_mdd": -75.7,
+        "sw_ev": 0.48,
+        "dyn_wan": 19.45,
+        "dyn_sh": 1.27,
+        "dyn_mdd": -30.2
+      },
+      "blind_crash_head_auroc": 0.6479,
+      "elapsed_sec": 201.7
+    },
+    "apple_consumer_electronics": {
+      "archetype": "apple_consumer_electronics",
+      "selected_on_dev": "v3_no_risk_gate",
+      "dev_leaderboard": [
+        {
+          "tag": "v3_no_risk_gate",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.4,
+          "crash_veto_q": 0.999,
+          "crash_sell_q": 0.999,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 3,
+            "dev_score": 24.466,
+            "b2s_wan": 15.77,
+            "bh_wan": 9.02,
+            "beat_bh": "3/3",
+            "b2s_sh": 0.62,
+            "b2s_mdd": -40.5,
+            "worst_mdd": -59.9,
+            "sw_ev": 1.14,
+            "dyn_wan": 14.26,
+            "dyn_sh": 0.55,
+            "dyn_mdd": -36.2
+          }
+        },
+        {
+          "tag": "v3_risk_soft_90_95",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.4,
+          "crash_veto_q": 0.9,
+          "crash_sell_q": 0.95,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 3,
+            "dev_score": 24.241,
+            "b2s_wan": 15.77,
+            "bh_wan": 9.02,
+            "beat_bh": "3/3",
+            "b2s_sh": 0.62,
+            "b2s_mdd": -41.4,
+            "worst_mdd": -59.9,
+            "sw_ev": 1.14,
+            "dyn_wan": 14.4,
+            "dyn_sh": 0.57,
+            "dyn_mdd": -36.2
+          }
+        },
+        {
+          "tag": "v3_risk_firm_85_90",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.45,
+          "crash_veto_q": 0.85,
+          "crash_sell_q": 0.9,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 3,
+            "dev_score": 24.089,
+            "b2s_wan": 15.64,
+            "bh_wan": 9.02,
+            "beat_bh": "3/3",
+            "b2s_sh": 0.61,
+            "b2s_mdd": -41.5,
+            "worst_mdd": -59.9,
+            "sw_ev": 1.17,
+            "dyn_wan": 14.41,
+            "dyn_sh": 0.57,
+            "dyn_mdd": -35.1
+          }
+        },
+        {
+          "tag": "v3_risk_mid_88_93",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.45,
+          "crash_veto_q": 0.88,
+          "crash_sell_q": 0.93,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 3,
+            "dev_score": 23.648,
+            "b2s_wan": 15.48,
+            "bh_wan": 9.02,
+            "beat_bh": "3/3",
+            "b2s_sh": 0.6,
+            "b2s_mdd": -41.5,
+            "worst_mdd": -59.9,
+            "sw_ev": 1.17,
+            "dyn_wan": 14.46,
+            "dyn_sh": 0.57,
+            "dyn_mdd": -36.2
+          }
+        },
+        {
+          "tag": "v3_trend_heavy_88_93",
+          "buy_q": 0.82,
+          "sell_q": 0.92,
+          "w_trend": 0.65,
+          "crash_veto_q": 0.88,
+          "crash_sell_q": 0.93,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 3,
+            "dev_score": 20.965,
+            "b2s_wan": 14.95,
+            "bh_wan": 9.02,
+            "beat_bh": "3/3",
+            "b2s_sh": 0.57,
+            "b2s_mdd": -41.8,
+            "worst_mdd": -61.7,
+            "sw_ev": 1.05,
+            "dyn_wan": 14.13,
+            "dyn_sh": 0.55,
+            "dyn_mdd": -37.5
+          }
+        }
+      ],
+      "dev_winner": {
+        "n_stocks": 3,
+        "dev_score": 24.466,
+        "b2s_wan": 15.77,
+        "bh_wan": 9.02,
+        "beat_bh": "3/3",
+        "b2s_sh": 0.62,
+        "b2s_mdd": -40.5,
+        "worst_mdd": -59.9,
+        "sw_ev": 1.14,
+        "dyn_wan": 14.26,
+        "dyn_sh": 0.55,
+        "dyn_mdd": -36.2,
+        "per_stock": {
+          "dongshan": {
+            "b2s_wan": 16.19,
+            "b2s_mdd": -59.9,
+            "b2s_sh": 0.6,
+            "dyn_wan": 13.54,
+            "dyn_mdd": -57.0,
+            "dyn_sh": 0.48,
+            "bh_wan": 10.7
+          },
+          "lixun": {
+            "b2s_wan": 15.69,
+            "b2s_mdd": -30.6,
+            "b2s_sh": 0.62,
+            "dyn_wan": 13.12,
+            "dyn_mdd": -26.8,
+            "dyn_sh": 0.46,
+            "bh_wan": 7.99
+          },
+          "pengding": {
+            "b2s_wan": 15.43,
+            "b2s_mdd": -31.0,
+            "b2s_sh": 0.63,
+            "dyn_wan": 16.11,
+            "dyn_mdd": -24.9,
+            "dyn_sh": 0.72,
+            "bh_wan": 8.38
+          }
+        }
+      },
+      "blind_oos_2025_2026": {
+        "n_stocks": 3,
+        "dev_score": 0.08,
+        "b2s_wan": 14.85,
+        "bh_wan": 16.53,
+        "beat_bh": "2/3",
+        "b2s_sh": 0.69,
+        "b2s_mdd": -56.8,
+        "worst_mdd": -71.6,
+        "sw_ev": -0.15,
+        "dyn_wan": 13.09,
+        "dyn_sh": 0.6,
+        "dyn_mdd": -42.1,
+        "per_stock": {
+          "dongshan": {
+            "b2s_wan": 11.55,
+            "b2s_mdd": -71.6,
+            "b2s_sh": 0.43,
+            "dyn_wan": 12.21,
+            "dyn_mdd": -45.7,
+            "dyn_sh": 0.5,
+            "bh_wan": 24.4
+          },
+          "lixun": {
+            "b2s_wan": 18.24,
+            "b2s_mdd": -37.9,
+            "b2s_sh": 0.98,
+            "dyn_wan": 14.49,
+            "dyn_mdd": -36.5,
+            "dyn_sh": 0.77,
+            "bh_wan": 12.27
+          },
+          "pengding": {
+            "b2s_wan": 14.77,
+            "b2s_mdd": -60.9,
+            "b2s_sh": 0.66,
+            "dyn_wan": 12.57,
+            "dyn_mdd": -44.1,
+            "dyn_sh": 0.53,
+            "bh_wan": 12.92
+          }
+        }
+      },
+      "blind_stress_2x_cost": {
+        "n_stocks": 3,
+        "dev_score": -1.999,
+        "b2s_wan": 14.67,
+        "bh_wan": 16.53,
+        "beat_bh": "2/3",
+        "b2s_sh": 0.68,
+        "b2s_mdd": -56.8,
+        "worst_mdd": -71.6,
+        "sw_ev": -0.35,
+        "dyn_wan": 12.91,
+        "dyn_sh": 0.58,
+        "dyn_mdd": -42.2
+      },
+      "blind_crash_head_auroc": 0.5187,
+      "elapsed_sec": 65.7
+    },
+    "fiberglass_new_materials": {
+      "archetype": "fiberglass_new_materials",
+      "selected_on_dev": "v3_no_risk_gate",
+      "dev_leaderboard": [
+        {
+          "tag": "v3_no_risk_gate",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.4,
+          "crash_veto_q": 0.999,
+          "crash_sell_q": 0.999,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": 2.878,
+            "b2s_wan": 10.56,
+            "bh_wan": 6.35,
+            "beat_bh": "1/1",
+            "b2s_sh": 0.2,
+            "b2s_mdd": -33.6,
+            "worst_mdd": -33.6,
+            "sw_ev": 0.72,
+            "dyn_wan": 9.8,
+            "dyn_sh": 0.05,
+            "dyn_mdd": -33.6
+          }
+        },
+        {
+          "tag": "v3_risk_soft_90_95",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.4,
+          "crash_veto_q": 0.9,
+          "crash_sell_q": 0.95,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -1.063,
+            "b2s_wan": 10.14,
+            "bh_wan": 6.35,
+            "beat_bh": "1/1",
+            "b2s_sh": 0.12,
+            "b2s_mdd": -33.6,
+            "worst_mdd": -33.6,
+            "sw_ev": 0.74,
+            "dyn_wan": 9.29,
+            "dyn_sh": -0.05,
+            "dyn_mdd": -33.6
+          }
+        },
+        {
+          "tag": "v3_risk_firm_85_90",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.45,
+          "crash_veto_q": 0.85,
+          "crash_sell_q": 0.9,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -2.918,
+            "b2s_wan": 10.03,
+            "bh_wan": 6.35,
+            "beat_bh": "1/1",
+            "b2s_sh": 0.1,
+            "b2s_mdd": -33.6,
+            "worst_mdd": -33.6,
+            "sw_ev": 0.6,
+            "dyn_wan": 9.2,
+            "dyn_sh": -0.08,
+            "dyn_mdd": -32.8
+          }
+        },
+        {
+          "tag": "v3_risk_mid_88_93",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.45,
+          "crash_veto_q": 0.88,
+          "crash_sell_q": 0.93,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -3.05,
+            "b2s_wan": 10.03,
+            "bh_wan": 6.35,
+            "beat_bh": "1/1",
+            "b2s_sh": 0.1,
+            "b2s_mdd": -33.6,
+            "worst_mdd": -33.6,
+            "sw_ev": 0.6,
+            "dyn_wan": 9.15,
+            "dyn_sh": -0.08,
+            "dyn_mdd": -33.6
+          }
+        },
+        {
+          "tag": "v3_trend_heavy_88_93",
+          "buy_q": 0.82,
+          "sell_q": 0.92,
+          "w_trend": 0.65,
+          "crash_veto_q": 0.88,
+          "crash_sell_q": 0.93,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -30.426,
+            "b2s_wan": 7.1,
+            "bh_wan": 6.35,
+            "beat_bh": "1/1",
+            "b2s_sh": -0.46,
+            "b2s_mdd": -37.5,
+            "worst_mdd": -37.5,
+            "sw_ev": 0.62,
+            "dyn_wan": 6.71,
+            "dyn_sh": -0.59,
+            "dyn_mdd": -38.9
+          }
+        }
+      ],
+      "dev_winner": {
+        "n_stocks": 1,
+        "dev_score": 2.878,
+        "b2s_wan": 10.56,
+        "bh_wan": 6.35,
+        "beat_bh": "1/1",
+        "b2s_sh": 0.2,
+        "b2s_mdd": -33.6,
+        "worst_mdd": -33.6,
+        "sw_ev": 0.72,
+        "dyn_wan": 9.8,
+        "dyn_sh": 0.05,
+        "dyn_mdd": -33.6,
+        "per_stock": {
+          "jushi": {
+            "b2s_wan": 10.56,
+            "b2s_mdd": -33.6,
+            "b2s_sh": 0.2,
+            "dyn_wan": 9.8,
+            "dyn_mdd": -33.6,
+            "dyn_sh": 0.05,
+            "bh_wan": 6.35
+          }
+        }
+      },
+      "blind_oos_2025_2026": {
+        "n_stocks": 1,
+        "dev_score": 39.429,
+        "b2s_wan": 19.23,
+        "bh_wan": 24.37,
+        "beat_bh": "0/1",
+        "b2s_sh": 1.09,
+        "b2s_mdd": -48.8,
+        "worst_mdd": -48.8,
+        "sw_ev": 2.32,
+        "dyn_wan": 20.71,
+        "dyn_sh": 1.7,
+        "dyn_mdd": -20.4,
+        "per_stock": {
+          "jushi": {
+            "b2s_wan": 19.23,
+            "b2s_mdd": -48.8,
+            "b2s_sh": 1.09,
+            "dyn_wan": 20.71,
+            "dyn_mdd": -20.4,
+            "dyn_sh": 1.7,
+            "bh_wan": 24.37
+          }
+        }
+      },
+      "blind_stress_2x_cost": {
+        "n_stocks": 1,
+        "dev_score": 36.855,
+        "b2s_wan": 19.0,
+        "bh_wan": 24.37,
+        "beat_bh": "0/1",
+        "b2s_sh": 1.07,
+        "b2s_mdd": -48.9,
+        "worst_mdd": -48.9,
+        "sw_ev": 2.12,
+        "dyn_wan": 20.32,
+        "dyn_sh": 1.66,
+        "dyn_mdd": -20.4
+      },
+      "blind_crash_head_auroc": 0.8224,
+      "elapsed_sec": 36.3
+    },
+    "shipping_tanker_dividend": {
+      "archetype": "shipping_tanker_dividend",
+      "selected_on_dev": "v3_risk_mid_88_93",
+      "dev_leaderboard": [
+        {
+          "tag": "v3_risk_mid_88_93",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.45,
+          "crash_veto_q": 0.88,
+          "crash_sell_q": 0.93,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": 8.044,
+            "b2s_wan": 13.18,
+            "bh_wan": 15.45,
+            "beat_bh": "0/1",
+            "b2s_sh": 0.47,
+            "b2s_mdd": -31.0,
+            "worst_mdd": -31.0,
+            "sw_ev": 0.76,
+            "dyn_wan": 13.13,
+            "dyn_sh": 0.5,
+            "dyn_mdd": -28.2
+          }
+        },
+        {
+          "tag": "v3_risk_firm_85_90",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.45,
+          "crash_veto_q": 0.85,
+          "crash_sell_q": 0.9,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": 4.701,
+            "b2s_wan": 12.32,
+            "bh_wan": 15.45,
+            "beat_bh": "0/1",
+            "b2s_sh": 0.39,
+            "b2s_mdd": -31.0,
+            "worst_mdd": -31.0,
+            "sw_ev": 0.76,
+            "dyn_wan": 13.05,
+            "dyn_sh": 0.5,
+            "dyn_mdd": -28.2
+          }
+        },
+        {
+          "tag": "v3_risk_soft_90_95",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.4,
+          "crash_veto_q": 0.9,
+          "crash_sell_q": 0.95,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -7.097,
+            "b2s_wan": 10.37,
+            "bh_wan": 15.45,
+            "beat_bh": "0/1",
+            "b2s_sh": 0.2,
+            "b2s_mdd": -31.4,
+            "worst_mdd": -31.4,
+            "sw_ev": 0.51,
+            "dyn_wan": 11.67,
+            "dyn_sh": 0.34,
+            "dyn_mdd": -28.2
+          }
+        },
+        {
+          "tag": "v3_no_risk_gate",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.4,
+          "crash_veto_q": 0.999,
+          "crash_sell_q": 0.999,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -8.01,
+            "b2s_wan": 10.25,
+            "bh_wan": 15.45,
+            "beat_bh": "0/1",
+            "b2s_sh": 0.18,
+            "b2s_mdd": -31.4,
+            "worst_mdd": -31.4,
+            "sw_ev": 0.51,
+            "dyn_wan": 11.47,
+            "dyn_sh": 0.31,
+            "dyn_mdd": -28.2
+          }
+        },
+        {
+          "tag": "v3_trend_heavy_88_93",
+          "buy_q": 0.82,
+          "sell_q": 0.92,
+          "w_trend": 0.65,
+          "crash_veto_q": 0.88,
+          "crash_sell_q": 0.93,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -14.743,
+            "b2s_wan": 10.06,
+            "bh_wan": 15.45,
+            "beat_bh": "0/1",
+            "b2s_sh": 0.16,
+            "b2s_mdd": -40.1,
+            "worst_mdd": -40.1,
+            "sw_ev": 0.31,
+            "dyn_wan": 10.77,
+            "dyn_sh": 0.23,
+            "dyn_mdd": -28.2
+          }
+        }
+      ],
+      "dev_winner": {
+        "n_stocks": 1,
+        "dev_score": 8.044,
+        "b2s_wan": 13.18,
+        "bh_wan": 15.45,
+        "beat_bh": "0/1",
+        "b2s_sh": 0.47,
+        "b2s_mdd": -31.0,
+        "worst_mdd": -31.0,
+        "sw_ev": 0.76,
+        "dyn_wan": 13.13,
+        "dyn_sh": 0.5,
+        "dyn_mdd": -28.2,
+        "per_stock": {
+          "zhaoshang": {
+            "b2s_wan": 13.18,
+            "b2s_mdd": -31.0,
+            "b2s_sh": 0.47,
+            "dyn_wan": 13.13,
+            "dyn_mdd": -28.2,
+            "dyn_sh": 0.5,
+            "bh_wan": 15.45
+          }
+        }
+      },
+      "blind_oos_2025_2026": {
+        "n_stocks": 1,
+        "dev_score": -17.981,
+        "b2s_wan": 11.98,
+        "bh_wan": 24.93,
+        "beat_bh": "0/1",
+        "b2s_sh": 0.45,
+        "b2s_mdd": -31.4,
+        "worst_mdd": -31.4,
+        "sw_ev": -1.51,
+        "dyn_wan": 13.15,
+        "dyn_sh": 0.78,
+        "dyn_mdd": -18.4,
+        "per_stock": {
+          "zhaoshang": {
+            "b2s_wan": 11.98,
+            "b2s_mdd": -31.4,
+            "b2s_sh": 0.45,
+            "dyn_wan": 13.15,
+            "dyn_mdd": -18.4,
+            "dyn_sh": 0.78,
+            "bh_wan": 24.93
+          }
+        }
+      },
+      "blind_stress_2x_cost": {
+        "n_stocks": 1,
+        "dev_score": -20.298,
+        "b2s_wan": 11.85,
+        "bh_wan": 24.93,
+        "beat_bh": "0/1",
+        "b2s_sh": 0.44,
+        "b2s_mdd": -31.4,
+        "worst_mdd": -31.4,
+        "sw_ev": -1.71,
+        "dyn_wan": 12.95,
+        "dyn_sh": 0.74,
+        "dyn_mdd": -18.8
+      },
+      "blind_crash_head_auroc": 0.6868,
+      "elapsed_sec": 46.0
+    },
+    "dividend_bond_proxy": {
+      "archetype": "dividend_bond_proxy",
+      "selected_on_dev": "v3_no_risk_gate",
+      "dev_leaderboard": [
+        {
+          "tag": "v3_no_risk_gate",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.4,
+          "crash_veto_q": 0.999,
+          "crash_sell_q": 0.999,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -10.755,
+            "b2s_wan": 9.96,
+            "bh_wan": 12.94,
+            "beat_bh": "0/1",
+            "b2s_sh": 0.04,
+            "b2s_mdd": -18.5,
+            "worst_mdd": -18.5,
+            "sw_ev": -0.47,
+            "dyn_wan": 10.45,
+            "dyn_sh": 0.2,
+            "dyn_mdd": -17.8
+          }
+        },
+        {
+          "tag": "v3_trend_heavy_88_93",
+          "buy_q": 0.82,
+          "sell_q": 0.92,
+          "w_trend": 0.65,
+          "crash_veto_q": 0.88,
+          "crash_sell_q": 0.93,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -10.813,
+            "b2s_wan": 9.94,
+            "bh_wan": 12.94,
+            "beat_bh": "0/1",
+            "b2s_sh": 0.02,
+            "b2s_mdd": -17.3,
+            "worst_mdd": -17.3,
+            "sw_ev": -0.66,
+            "dyn_wan": 10.62,
+            "dyn_sh": 0.27,
+            "dyn_mdd": -17.1
+          }
+        },
+        {
+          "tag": "v3_risk_soft_90_95",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.4,
+          "crash_veto_q": 0.9,
+          "crash_sell_q": 0.95,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -11.732,
+            "b2s_wan": 9.84,
+            "bh_wan": 12.94,
+            "beat_bh": "0/1",
+            "b2s_sh": -0.02,
+            "b2s_mdd": -16.7,
+            "worst_mdd": -16.7,
+            "sw_ev": -0.54,
+            "dyn_wan": 10.48,
+            "dyn_sh": 0.22,
+            "dyn_mdd": -16.7
+          }
+        },
+        {
+          "tag": "v3_risk_mid_88_93",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.45,
+          "crash_veto_q": 0.88,
+          "crash_sell_q": 0.93,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -13.261,
+            "b2s_wan": 9.87,
+            "bh_wan": 12.94,
+            "beat_bh": "0/1",
+            "b2s_sh": -0.01,
+            "b2s_mdd": -16.7,
+            "worst_mdd": -16.7,
+            "sw_ev": -0.77,
+            "dyn_wan": 10.38,
+            "dyn_sh": 0.19,
+            "dyn_mdd": -16.7
+          }
+        },
+        {
+          "tag": "v3_risk_firm_85_90",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.45,
+          "crash_veto_q": 0.85,
+          "crash_sell_q": 0.9,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -26.187,
+            "b2s_wan": 9.23,
+            "bh_wan": 12.94,
+            "beat_bh": "0/1",
+            "b2s_sh": -0.29,
+            "b2s_mdd": -16.7,
+            "worst_mdd": -16.7,
+            "sw_ev": -0.77,
+            "dyn_wan": 9.56,
+            "dyn_sh": -0.14,
+            "dyn_mdd": -16.7
+          }
+        }
+      ],
+      "dev_winner": {
+        "n_stocks": 1,
+        "dev_score": -10.755,
+        "b2s_wan": 9.96,
+        "bh_wan": 12.94,
+        "beat_bh": "0/1",
+        "b2s_sh": 0.04,
+        "b2s_mdd": -18.5,
+        "worst_mdd": -18.5,
+        "sw_ev": -0.47,
+        "dyn_wan": 10.45,
+        "dyn_sh": 0.2,
+        "dyn_mdd": -17.8,
+        "per_stock": {
+          "changjiang": {
+            "b2s_wan": 9.96,
+            "b2s_mdd": -18.5,
+            "b2s_sh": 0.04,
+            "dyn_wan": 10.45,
+            "dyn_mdd": -17.8,
+            "dyn_sh": 0.2,
+            "bh_wan": 12.94
+          }
+        }
+      },
+      "blind_oos_2025_2026": {
+        "n_stocks": 1,
+        "dev_score": 15.783,
+        "b2s_wan": 11.07,
+        "bh_wan": 10.84,
+        "beat_bh": "1/1",
+        "b2s_sh": 0.52,
+        "b2s_mdd": -17.6,
+        "worst_mdd": -17.6,
+        "sw_ev": 0.53,
+        "dyn_wan": 10.81,
+        "dyn_sh": 0.41,
+        "dyn_mdd": -17.6,
+        "per_stock": {
+          "changjiang": {
+            "b2s_wan": 11.07,
+            "b2s_mdd": -17.6,
+            "b2s_sh": 0.52,
+            "dyn_wan": 10.81,
+            "dyn_mdd": -17.6,
+            "dyn_sh": 0.41,
+            "bh_wan": 10.84
+          }
+        }
+      },
+      "blind_stress_2x_cost": {
+        "n_stocks": 1,
+        "dev_score": 13.933,
+        "b2s_wan": 11.04,
+        "bh_wan": 10.84,
+        "beat_bh": "1/1",
+        "b2s_sh": 0.51,
+        "b2s_mdd": -17.6,
+        "worst_mdd": -17.6,
+        "sw_ev": 0.33,
+        "dyn_wan": 10.77,
+        "dyn_sh": 0.4,
+        "dyn_mdd": -17.6
+      },
+      "blind_crash_head_auroc": 0.5,
+      "elapsed_sec": 39.6
+    },
+    "cash_defensive_medical": {
+      "archetype": "cash_defensive_medical",
+      "selected_on_dev": "v3_trend_heavy_88_93",
+      "dev_leaderboard": [
+        {
+          "tag": "v3_trend_heavy_88_93",
+          "buy_q": 0.82,
+          "sell_q": 0.92,
+          "w_trend": 0.65,
+          "crash_veto_q": 0.88,
+          "crash_sell_q": 0.93,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -32.911,
+            "b2s_wan": 7.47,
+            "bh_wan": 7.86,
+            "beat_bh": "0/1",
+            "b2s_sh": -0.28,
+            "b2s_mdd": -48.3,
+            "worst_mdd": -48.3,
+            "sw_ev": -0.45,
+            "dyn_wan": 8.26,
+            "dyn_sh": -0.22,
+            "dyn_mdd": -36.6
+          }
+        },
+        {
+          "tag": "v3_risk_firm_85_90",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.45,
+          "crash_veto_q": 0.85,
+          "crash_sell_q": 0.9,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -71.526,
+            "b2s_wan": 5.33,
+            "bh_wan": 7.86,
+            "beat_bh": "0/1",
+            "b2s_sh": -0.77,
+            "b2s_mdd": -54.8,
+            "worst_mdd": -54.8,
+            "sw_ev": -2.99,
+            "dyn_wan": 6.87,
+            "dyn_sh": -0.57,
+            "dyn_mdd": -39.6
+          }
+        },
+        {
+          "tag": "v3_risk_mid_88_93",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.45,
+          "crash_veto_q": 0.88,
+          "crash_sell_q": 0.93,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -71.722,
+            "b2s_wan": 5.33,
+            "bh_wan": 7.86,
+            "beat_bh": "0/1",
+            "b2s_sh": -0.77,
+            "b2s_mdd": -54.8,
+            "worst_mdd": -54.8,
+            "sw_ev": -2.99,
+            "dyn_wan": 6.82,
+            "dyn_sh": -0.58,
+            "dyn_mdd": -40.1
+          }
+        },
+        {
+          "tag": "v3_risk_soft_90_95",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.4,
+          "crash_veto_q": 0.9,
+          "crash_sell_q": 0.95,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -78.03,
+            "b2s_wan": 4.12,
+            "bh_wan": 7.86,
+            "beat_bh": "0/1",
+            "b2s_sh": -0.88,
+            "b2s_mdd": -62.5,
+            "worst_mdd": -62.5,
+            "sw_ev": -2.95,
+            "dyn_wan": 6.54,
+            "dyn_sh": -0.51,
+            "dyn_mdd": -40.5
+          }
+        },
+        {
+          "tag": "v3_no_risk_gate",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.4,
+          "crash_veto_q": 0.999,
+          "crash_sell_q": 0.999,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 1,
+            "dev_score": -78.634,
+            "b2s_wan": 4.08,
+            "bh_wan": 7.86,
+            "beat_bh": "0/1",
+            "b2s_sh": -0.87,
+            "b2s_mdd": -63.0,
+            "worst_mdd": -63.0,
+            "sw_ev": -3.01,
+            "dyn_wan": 6.48,
+            "dyn_sh": -0.52,
+            "dyn_mdd": -41.0
+          }
+        }
+      ],
+      "dev_winner": {
+        "n_stocks": 1,
+        "dev_score": -32.911,
+        "b2s_wan": 7.47,
+        "bh_wan": 7.86,
+        "beat_bh": "0/1",
+        "b2s_sh": -0.28,
+        "b2s_mdd": -48.3,
+        "worst_mdd": -48.3,
+        "sw_ev": -0.45,
+        "dyn_wan": 8.26,
+        "dyn_sh": -0.22,
+        "dyn_mdd": -36.6,
+        "per_stock": {
+          "jiuan": {
+            "b2s_wan": 7.47,
+            "b2s_mdd": -48.3,
+            "b2s_sh": -0.28,
+            "dyn_wan": 8.26,
+            "dyn_mdd": -36.6,
+            "dyn_sh": -0.22,
+            "bh_wan": 7.86
+          }
+        }
+      },
+      "blind_oos_2025_2026": {
+        "n_stocks": 1,
+        "dev_score": -9.909,
+        "b2s_wan": 10.58,
+        "bh_wan": 11.58,
+        "beat_bh": "0/1",
+        "b2s_sh": 0.25,
+        "b2s_mdd": -20.5,
+        "worst_mdd": -20.5,
+        "sw_ev": -2.45,
+        "dyn_wan": 11.64,
+        "dyn_sh": 0.55,
+        "dyn_mdd": -11.5,
+        "per_stock": {
+          "jiuan": {
+            "b2s_wan": 10.58,
+            "b2s_mdd": -20.5,
+            "b2s_sh": 0.25,
+            "dyn_wan": 11.64,
+            "dyn_mdd": -11.5,
+            "dyn_sh": 0.55,
+            "bh_wan": 11.58
+          }
+        }
+      },
+      "blind_stress_2x_cost": {
+        "n_stocks": 1,
+        "dev_score": -13.348,
+        "b2s_wan": 10.36,
+        "bh_wan": 11.58,
+        "beat_bh": "0/1",
+        "b2s_sh": 0.21,
+        "b2s_mdd": -20.5,
+        "worst_mdd": -20.5,
+        "sw_ev": -2.65,
+        "dyn_wan": 11.41,
+        "dyn_sh": 0.49,
+        "dyn_mdd": -11.5
+      },
+      "blind_crash_head_auroc": 0.7445,
+      "elapsed_sec": 39.3
+    },
+    "hk_ai_tech": {
+      "archetype": "hk_ai_tech",
+      "selected_on_dev": "v3_risk_mid_88_93",
+      "dev_leaderboard": [],
+      "dev_winner": null,
+      "blind_oos_2025_2026": {
+        "n_stocks": 1,
+        "dev_score": -189.827,
+        "b2s_wan": 1.59,
+        "bh_wan": 0.82,
+        "beat_bh": "1/1",
+        "b2s_sh": -2.67,
+        "b2s_mdd": -85.5,
+        "worst_mdd": -85.5,
+        "sw_ev": -8.71,
+        "dyn_wan": 6.28,
+        "dyn_sh": -2.52,
+        "dyn_mdd": -39.5,
+        "per_stock": {
+          "minimax": {
+            "b2s_wan": 1.59,
+            "b2s_mdd": -85.5,
+            "b2s_sh": -2.67,
+            "dyn_wan": 6.28,
+            "dyn_mdd": -39.5,
+            "dyn_sh": -2.52,
+            "bh_wan": 0.82
+          }
+        }
+      },
+      "blind_stress_2x_cost": {
+        "n_stocks": 1,
+        "dev_score": -192.058,
+        "b2s_wan": 1.57,
+        "bh_wan": 0.82,
+        "beat_bh": "1/1",
+        "b2s_sh": -2.69,
+        "b2s_mdd": -85.6,
+        "worst_mdd": -85.6,
+        "sw_ev": -8.91,
+        "dyn_wan": 6.25,
+        "dyn_sh": -2.55,
+        "dyn_mdd": -39.7
+      },
+      "blind_crash_head_auroc": 0.2578,
+      "elapsed_sec": 14.3
+    },
+    "core_indices": {
+      "archetype": "core_indices",
+      "selected_on_dev": "v3_risk_firm_85_90",
+      "dev_leaderboard": [
+        {
+          "tag": "v3_risk_firm_85_90",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.45,
+          "crash_veto_q": 0.85,
+          "crash_sell_q": 0.9,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 3,
+            "dev_score": 25.899,
+            "b2s_wan": 12.2,
+            "bh_wan": 11.41,
+            "beat_bh": "2/3",
+            "b2s_sh": 0.67,
+            "b2s_mdd": -15.0,
+            "worst_mdd": -17.2,
+            "sw_ev": 0.43,
+            "dyn_wan": 12.6,
+            "dyn_sh": 0.76,
+            "dyn_mdd": -15.1
+          }
+        },
+        {
+          "tag": "v3_risk_mid_88_93",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.45,
+          "crash_veto_q": 0.88,
+          "crash_sell_q": 0.93,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 3,
+            "dev_score": 20.373,
+            "b2s_wan": 11.82,
+            "bh_wan": 11.41,
+            "beat_bh": "1/3",
+            "b2s_sh": 0.55,
+            "b2s_mdd": -15.0,
+            "worst_mdd": -17.2,
+            "sw_ev": 0.39,
+            "dyn_wan": 12.22,
+            "dyn_sh": 0.65,
+            "dyn_mdd": -14.7
+          }
+        },
+        {
+          "tag": "v3_trend_heavy_88_93",
+          "buy_q": 0.82,
+          "sell_q": 0.92,
+          "w_trend": 0.65,
+          "crash_veto_q": 0.88,
+          "crash_sell_q": 0.93,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 3,
+            "dev_score": 20.122,
+            "b2s_wan": 11.96,
+            "bh_wan": 11.41,
+            "beat_bh": "1/3",
+            "b2s_sh": 0.56,
+            "b2s_mdd": -16.4,
+            "worst_mdd": -18.3,
+            "sw_ev": 0.39,
+            "dyn_wan": 12.24,
+            "dyn_sh": 0.64,
+            "dyn_mdd": -16.4
+          }
+        },
+        {
+          "tag": "v3_risk_soft_90_95",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.4,
+          "crash_veto_q": 0.9,
+          "crash_sell_q": 0.95,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 3,
+            "dev_score": 18.166,
+            "b2s_wan": 11.69,
+            "bh_wan": 11.41,
+            "beat_bh": "1/3",
+            "b2s_sh": 0.51,
+            "b2s_mdd": -15.0,
+            "worst_mdd": -17.2,
+            "sw_ev": 0.33,
+            "dyn_wan": 12.05,
+            "dyn_sh": 0.61,
+            "dyn_mdd": -14.7
+          }
+        },
+        {
+          "tag": "v3_no_risk_gate",
+          "buy_q": 0.84,
+          "sell_q": 0.9,
+          "w_trend": 0.4,
+          "crash_veto_q": 0.999,
+          "crash_sell_q": 0.999,
+          "vol_target": 0.35,
+          "dev": {
+            "n_stocks": 3,
+            "dev_score": 12.648,
+            "b2s_wan": 11.54,
+            "bh_wan": 11.41,
+            "beat_bh": "1/3",
+            "b2s_sh": 0.44,
+            "b2s_mdd": -15.8,
+            "worst_mdd": -17.2,
+            "sw_ev": 0.07,
+            "dyn_wan": 11.84,
+            "dyn_sh": 0.5,
+            "dyn_mdd": -15.2
+          }
+        }
+      ],
+      "dev_winner": {
+        "n_stocks": 3,
+        "dev_score": 25.899,
+        "b2s_wan": 12.2,
+        "bh_wan": 11.41,
+        "beat_bh": "2/3",
+        "b2s_sh": 0.67,
+        "b2s_mdd": -15.0,
+        "worst_mdd": -17.2,
+        "sw_ev": 0.43,
+        "dyn_wan": 12.6,
+        "dyn_sh": 0.76,
+        "dyn_mdd": -15.1,
+        "per_stock": {
+          "qqq": {
+            "b2s_wan": 11.39,
+            "b2s_mdd": -17.2,
+            "b2s_sh": 0.38,
+            "dyn_wan": 12.73,
+            "dyn_mdd": -15.1,
+            "dyn_sh": 0.65,
+            "bh_wan": 12.73
+          },
+          "spy": {
+            "b2s_wan": 12.34,
+            "b2s_mdd": -11.5,
+            "b2s_sh": 0.75,
+            "dyn_wan": 12.41,
+            "dyn_mdd": -12.2,
+            "dyn_sh": 0.76,
+            "bh_wan": 12.27
+          },
+          "ssec": {
+            "b2s_wan": 12.86,
+            "b2s_mdd": -16.4,
+            "b2s_sh": 0.9,
+            "dyn_wan": 12.65,
+            "dyn_mdd": -18.1,
+            "dyn_sh": 0.85,
+            "bh_wan": 9.23
+          }
+        }
+      },
+      "blind_oos_2025_2026": {
+        "n_stocks": 3,
+        "dev_score": -21.62,
+        "b2s_wan": 9.6,
+        "bh_wan": 11.53,
+        "beat_bh": "0/3",
+        "b2s_sh": -0.17,
+        "b2s_mdd": -15.8,
+        "worst_mdd": -18.6,
+        "sw_ev": -0.92,
+        "dyn_wan": 9.63,
+        "dyn_sh": -0.18,
+        "dyn_mdd": -15.9,
+        "per_stock": {
+          "qqq": {
+            "b2s_wan": 10.23,
+            "b2s_mdd": -18.6,
+            "b2s_sh": 0.16,
+            "dyn_wan": 10.56,
+            "dyn_mdd": -17.8,
+            "dyn_sh": 0.27,
+            "bh_wan": 11.93
+          },
+          "spy": {
+            "b2s_wan": 9.73,
+            "b2s_mdd": -15.7,
+            "b2s_sh": -0.08,
+            "dyn_wan": 9.57,
+            "dyn_mdd": -15.1,
+            "dyn_sh": -0.17,
+            "bh_wan": 11.8
+          },
+          "ssec": {
+            "b2s_wan": 8.84,
+            "b2s_mdd": -13.0,
+            "b2s_sh": -0.58,
+            "dyn_wan": 8.76,
+            "dyn_mdd": -14.8,
+            "dyn_sh": -0.63,
+            "bh_wan": 10.88
+          }
+        }
+      },
+      "blind_stress_2x_cost": {
+        "n_stocks": 3,
+        "dev_score": -24.978,
+        "b2s_wan": 9.53,
+        "bh_wan": 11.53,
+        "beat_bh": "0/3",
+        "b2s_sh": -0.2,
+        "b2s_mdd": -16.0,
+        "worst_mdd": -18.9,
+        "sw_ev": -1.12,
+        "dyn_wan": 9.47,
+        "dyn_sh": -0.26,
+        "dyn_mdd": -16.4
+      },
+      "blind_crash_head_auroc": 0.5831,
+      "elapsed_sec": 48.2
+    }
+  }
+}

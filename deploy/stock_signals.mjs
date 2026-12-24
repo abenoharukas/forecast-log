@@ -579,6 +579,174 @@ export const STOCK_REGISTRY = {
     ipo_offer_price: null,
     lockups: [],
   },
+  saiwei: {
+    slug: "saiwei",
+    symbol: "300456.SZ",
+    code: "300456",
+    exchange: "SZSE",
+    market_type: "cn",
+    currency: "CNY",
+    timezone: "Asia/Shanghai",
+    short_name: "赛微电子",
+    name: "赛微电子 (300456.SZ)",
+    full_name: "赛微电子 · 北京赛微电子股份有限公司",
+    holdout_from: "2022-01-01",
+    bench_symbol: "512480.SS",
+    bench_name: "半导体ETF (512480.SS)",
+    broad_symbol: "000001.SS",
+    broad_name: "上证综指 (000001.SS)",
+    peers: ["688981.SS", "688396.SS", "002156.SZ", "600584.SS"],
+    peer_labels: "688981 中芯 / 688396 华润微 / 002156 通富 / 600584 长电",
+    us_lead_symbol: "SOXX",
+    us_lead_label: "费城半导体 SOXX",
+    local_symbols: ["300456.SZ", "688981.SS", "688396.SS", "002156.SZ", "600584.SS", "512480.SS", "510300.SS", "159915.SZ", "000001.SS"],
+    macro_symbols: ["SOXX", "^TNX", "CNY=X", "SPY", "QQQ", "DX-Y.NYB", "HYG", "TLT", "^VIX"],
+    target_portfolio_vol: 0.18,
+    single_stock_max_weight: 0.18,
+    ipo_date: null,
+    ipo_offer_price: null,
+    lockups: [],
+  },
+  changshan: {
+    slug: "changshan",
+    symbol: "000158.SZ",
+    code: "000158",
+    exchange: "SZSE",
+    market_type: "cn",
+    currency: "CNY",
+    timezone: "Asia/Shanghai",
+    short_name: "常山北明",
+    name: "常山北明 (000158.SZ)",
+    full_name: "常山北明 · 石家庄常山北明科技股份有限公司",
+    holdout_from: "2022-01-01",
+    bench_symbol: "512720.SS",
+    bench_name: "计算机ETF (512720.SS)",
+    broad_symbol: "000001.SS",
+    broad_name: "上证综指 (000001.SS)",
+    peers: ["300339.SZ", "002261.SZ", "301236.SZ", "600536.SS"],
+    peer_labels: "300339 润和 / 002261 拓维 / 301236 软通 / 600536 中国软件",
+    us_lead_symbol: "IGV",
+    us_lead_label: "北美软件ETF IGV",
+    local_symbols: ["000158.SZ", "300339.SZ", "002261.SZ", "301236.SZ", "600536.SS", "300017.SZ", "512720.SS", "510300.SS", "159915.SZ", "000001.SS"],
+    macro_symbols: ["IGV", "QQQ", "^TNX", "CNY=X", "SPY", "DX-Y.NYB", "HYG", "TLT", "^VIX"],
+    target_portfolio_vol: 0.18,
+    single_stock_max_weight: 0.16,
+    ipo_date: null,
+    ipo_offer_price: null,
+    lockups: [],
+  },
+  wangsu: {
+    slug: "wangsu",
+    symbol: "300017.SZ",
+    code: "300017",
+    exchange: "SZSE",
+    market_type: "cn",
+    currency: "CNY",
+    timezone: "Asia/Shanghai",
+    short_name: "网宿科技",
+    name: "网宿科技 (300017.SZ)",
+    full_name: "网宿科技 · 网宿科技股份有限公司",
+    holdout_from: "2022-01-01",
+    bench_symbol: "512720.SS",
+    bench_name: "计算机ETF (512720.SS)",
+    broad_symbol: "000001.SS",
+    broad_name: "上证综指 (000001.SS)",
+    peers: ["300383.SZ", "300738.SZ", "300442.SZ", "000158.SZ"],
+    peer_labels: "300383 光环 / 300738 奥飞 / 300442 润泽 / 000158 常山",
+    us_lead_symbol: "IGV",
+    us_lead_label: "北美软件ETF IGV",
+    local_symbols: ["300017.SZ", "300383.SZ", "300738.SZ", "300442.SZ", "000158.SZ", "512720.SS", "510300.SS", "159915.SZ", "000001.SS"],
+    macro_symbols: ["IGV", "QQQ", "^TNX", "CNY=X", "SPY", "DX-Y.NYB", "HYG", "TLT", "^VIX"],
+    target_portfolio_vol: 0.18,
+    single_stock_max_weight: 0.18,
+    ipo_date: null,
+    ipo_offer_price: null,
+    lockups: [],
+  },
+  sanhua: {
+    slug: "sanhua",
+    symbol: "002050.SZ",
+    code: "002050",
+    exchange: "SZSE",
+    market_type: "cn",
+    currency: "CNY",
+    timezone: "Asia/Shanghai",
+    short_name: "三花智控",
+    name: "三花智控 (002050.SZ)",
+    full_name: "三花智控 · 浙江三花智能控制股份有限公司",
+    holdout_from: "2022-01-01",
+    bench_symbol: "515700.SS",
+    bench_name: "新能车ETF (515700.SS)",
+    broad_symbol: "000001.SS",
+    broad_name: "上证综指 (000001.SS)",
+    peers: ["601689.SS", "002126.SZ", "300124.SZ", "603728.SS"],
+    peer_labels: "601689 拓普 / 002126 银轮 / 300124 汇川 / 603728 鸣志",
+    us_lead_symbol: "TSLA",
+    us_lead_label: "特斯拉 TSLA",
+    local_symbols: ["002050.SZ", "601689.SS", "002126.SZ", "300124.SZ", "603728.SS", "688017.SS", "515700.SS", "510300.SS", "159915.SZ", "000001.SS"],
+    macro_symbols: ["TSLA", "QQQ", "^TNX", "CNY=X", "SPY", "DX-Y.NYB", "HYG", "TLT", "^VIX"],
+    target_portfolio_vol: 0.18,
+    single_stock_max_weight: 0.20,
+    ipo_date: null,
+    ipo_offer_price: null,
+    lockups: [],
+  },
+  guojifucai: {
+    slug: "guojifucai",
+    symbol: "301526.SZ",
+    code: "301526",
+    exchange: "SZSE",
+    market_type: "cn",
+    currency: "CNY",
+    timezone: "Asia/Shanghai",
+    short_name: "国际复材",
+    name: "国际复材 (301526.SZ)",
+    full_name: "国际复材 · 重庆国际复合材料股份有限公司",
+    holdout_from: "2024-01-01",
+    bench_symbol: "510300.SS",
+    bench_name: "沪深300ETF (510300.SS)",
+    broad_symbol: "000001.SS",
+    broad_name: "上证综指 (000001.SS)",
+    peers: ["600176.SS", "002080.SZ", "600183.SS"],
+    peer_labels: "600176 巨石 / 002080 中材 / 600183 生益",
+    us_lead_symbol: "SOXX",
+    us_lead_label: "费城半导体 SOXX",
+    local_symbols: ["301526.SZ", "600176.SS", "002080.SZ", "600183.SS", "002463.SZ", "510300.SS", "159915.SZ", "000001.SS"],
+    macro_symbols: ["SOXX", "^TNX", "CNY=X", "SPY", "QQQ", "DX-Y.NYB", "HYG", "TLT", "^VIX"],
+    target_portfolio_vol: 0.17,
+    single_stock_max_weight: 0.18,
+    ipo_date: null,
+    ipo_offer_price: null,
+    lockups: [],
+  },
+  fenghua: {
+    slug: "fenghua",
+    symbol: "000636.SZ",
+    code: "000636",
+    exchange: "SZSE",
+    market_type: "cn",
+    currency: "CNY",
+    timezone: "Asia/Shanghai",
+    short_name: "风华高科",
+    name: "风华高科 (000636.SZ)",
+    full_name: "风华高科 · 广东风华高新科技股份有限公司",
+    holdout_from: "2022-01-01",
+    bench_symbol: "512480.SS",
+    bench_name: "半导体ETF (512480.SS)",
+    broad_symbol: "000001.SS",
+    broad_name: "上证综指 (000001.SS)",
+    peers: ["300408.SZ", "002138.SZ", "600563.SS", "002859.SZ"],
+    peer_labels: "300408 三环 / 002138 顺络 / 600563 法拉 / 002859 洁美",
+    us_lead_symbol: "SOXX",
+    us_lead_label: "费城半导体 SOXX",
+    local_symbols: ["000636.SZ", "300408.SZ", "002138.SZ", "600563.SS", "002859.SZ", "512480.SS", "510300.SS", "159915.SZ", "000001.SS"],
+    macro_symbols: ["SOXX", "^TNX", "CNY=X", "SPY", "QQQ", "DX-Y.NYB", "HYG", "TLT", "^VIX"],
+    target_portfolio_vol: 0.17,
+    single_stock_max_weight: 0.18,
+    ipo_date: null,
+    ipo_offer_price: null,
+    lockups: [],
+  },
 };
 
 export const ALL_STOCK_ALIASES = {
@@ -666,6 +834,31 @@ export const ALL_STOCK_ALIASES = {
   "600584": "changdian",
   "600584.ss": "changdian",
   "600584.sh": "changdian",
+  saiwei: "saiwei",
+  silex: "saiwei",
+  "300456": "saiwei",
+  "300456.sz": "saiwei",
+  changshan: "changshan",
+  csbm: "changshan",
+  "000158": "changshan",
+  "000158.sz": "changshan",
+  wangsu: "wangsu",
+  ws: "wangsu",
+  "300017": "wangsu",
+  "300017.sz": "wangsu",
+  sanhua: "sanhua",
+  shzk: "sanhua",
+  "002050": "sanhua",
+  "002050.sz": "sanhua",
+  guojifucai: "guojifucai",
+  cpic: "guojifucai",
+  gjfc: "guojifucai",
+  "301526": "guojifucai",
+  "301526.sz": "guojifucai",
+  fenghua: "fenghua",
+  fhgk: "fenghua",
+  "000636": "fenghua",
+  "000636.sz": "fenghua",
 };
 
 export const UNIFIED_FACTOR_SPECS = [
@@ -796,7 +989,7 @@ export const SECTOR_AND_PEER_SPECS = {
     ],
     peers: [
       { symbol: "002080.SZ", name: "中材科技", relation: "泰山玻纤母公司 + Low-Dk 电子布龙头（直接同业）", sub_tag: "全球第二大玻纤 + 风电叶片 + 特种电子布", path: null },
-      { symbol: "301526.SZ", name: "国际复材", relation: "全球前四玻纤及细纱电子布同业（直接同业）", sub_tag: "风电高模玻纤 + 电子级细纱弹性标的", path: null },
+      { symbol: "301526.SZ", name: "国际复材", relation: "全球前四玻纤及细纱电子布同业（直接同业）", sub_tag: "风电高模玻纤 + 电子级细纱弹性标的", path: "/guojifucai" },
       { symbol: "002463.SZ", name: "沪电股份", relation: "下游 AI 服务器高速 PCB 核心龙头", sub_tag: "Low-Dk 电子布终端算力需求锚", path: "/hudian" },
     ],
   },
@@ -1014,6 +1207,104 @@ export const SECTOR_AND_PEER_SPECS = {
       { symbol: "603986.SS", name: "兆易创新", relation: "上游国产存储与 MCU 芯片设计白马龙头", sub_tag: "本土 Fabless 投片封测需求锚", path: "/zhaoyi" },
     ],
   },
+  saiwei: {
+    sector_name: "A 股 MEMS 微机电芯片纯晶圆代工与氮化镓半导体",
+    sub_industry: "全球领先 MEMS 纯代工 (Pure-Foundry) · 硅光子/BAW 滤波器/微振镜晶圆制造",
+    chain_position: "北京亦庄 FAB3 本土稀缺 8 英寸 MEMS 特色工艺纯代工龙头（半导体晶圆制造核心层）",
+    core_drivers: [
+      "北京 FAB3 产线在硅麦克风、BAW 射频滤波器、车载激光雷达微振镜与医疗生物芯片的良率爬坡放量",
+      "AI 数据中心光互连硅光子芯片与高频通信 MEMS 器件国产替代订单导入",
+      "全球半导体制造景气周期 (SOXX) 与本土晶圆代工/封测板块联动共振 (512480.SS)",
+    ],
+    peers: [
+      { symbol: "688981.SS", name: "中芯国际", relation: "国内晶圆代工总龙头（特色与先进工艺核心锚）", sub_tag: "本土晶圆厂稼动率与定价风向标", path: null },
+      { symbol: "688396.SS", name: "华润微", relation: "本土 MEMS 传感器与功率半导体特色工艺 IDM/代工龙头", sub_tag: "8英寸特色工艺代工直接对标", path: null },
+      { symbol: "002156.SZ", name: "通富微电", relation: "下游高端算力与 MEMS/SiP 先进封测龙头", sub_tag: "晶圆制造与封测稼动率联动", path: "/tongfu" },
+      { symbol: "600584.SS", name: "长电科技", relation: "全球第三先进封测与 SiP 微系统集成巨头", sub_tag: "传感器与射频微系统封测协同", path: "/changdian" },
+    ],
+  },
+  changshan: {
+    sector_name: "A 股华为鸿蒙/鲲鹏/昇腾全栈生态与政企信创软件服务",
+    sub_industry: "国产信创系统集成 · 华为原生鸿蒙与昇腾智算行业解决方案",
+    chain_position: "剥离纺织聚焦软件主业的华为钻石级全栈合作伙伴与政务国资云核心实施商（信创软件应用层）",
+    core_drivers: [
+      "华为鲲鹏/昇腾智算中心建设、原生鸿蒙政企应用迁移与央国企信创替代招标加速",
+      "北明软件在金融、政务、能源及智慧城市数字化综合解决方案的订单转化",
+      "全球云软件情绪映射 (IGV) 与 A 股国产软件/计算机信创板块资金抱团共振 (512720.SS)",
+    ],
+    peers: [
+      { symbol: "300339.SZ", name: "润和软件", relation: "开源鸿蒙 OpenHarmony 与欧拉操作系统核心龙头（最直接同业）", sub_tag: "华为鸿蒙软件生态最强情绪共振锚", path: null },
+      { symbol: "002261.SZ", name: "拓维信息", relation: "华为昇腾 AI 服务器 + 开源鸿蒙软硬一体核心伙伴（直接同业）", sub_tag: "昇腾算力+鸿蒙双主线直接对标", path: null },
+      { symbol: "301236.SZ", name: "软通动力", relation: "国内 IT 软件技术服务与鸿蒙生态总龙头", sub_tag: "华为生态软件研发与信创整机联动", path: null },
+      { symbol: "600536.SS", name: "中国软件", relation: "麒麟国产操作系统与党政信创国家队核心旗舰", sub_tag: "国产基础软件信创板块定价锚", path: null },
+      { symbol: "300017.SZ", name: "网宿科技", relation: "边缘云计算、CDN 安全与智算液冷 IDC 服务龙头", sub_tag: "云计算与 AI 应用基础设施横向联动", path: "/wangsu" },
+    ],
+  },
+  wangsu: {
+    sector_name: "A 股全球边缘云计算、CDN 安全与浸没式液冷智算中心",
+    sub_industry: "CDN 及边缘计算平台 · 云安全零信任 · 绿色液冷 IDC 算力服务",
+    chain_position: "拥有全球分布式边缘节点网络的 AI 边缘推理加速、出海分发与液冷算力服务龙头（云算力服务层）",
+    core_drivers: [
+      "中国互联网短剧/游戏/电商与多模态 AI 应用出海带来的海外 CDN 分发、边缘计算及安全高毛利增长",
+      "子公司绿色云图浸没式液冷技术在智算中心节能改造及边缘 GPU 推理节点的商业化落地",
+      "北美云计算软件景气映射 (IGV) 与国内计算机/IDC 算力服务板块共振 (512720.SS)",
+    ],
+    peers: [
+      { symbol: "300383.SZ", name: "光环新网", relation: "一线城市核心 IDC 数据中心与 AWS 云计算运营龙头（直接同业）", sub_tag: "云计算与算力中心上架率直接对标", path: null },
+      { symbol: "300738.SZ", name: "奥飞数据", relation: "高弹性 AI 智算 IDC 数据中心与海外云节点同业", sub_tag: "智算租赁与出海网络基础设施共振", path: null },
+      { symbol: "300442.SZ", name: "润泽科技", relation: "园区级超大规模液冷智算中心 (AIDC) 龙头", sub_tag: "液冷智算中心景气风向标", path: null },
+      { symbol: "000158.SZ", name: "常山北明", relation: "国产智算系统集成与信创云软件服务代表", sub_tag: "计算机信创与算力应用情绪联动", path: "/changshan" },
+    ],
+  },
+  sanhua: {
+    sector_name: "A 股全球新能源汽车热管理与人形机器人机电执行器总龙头",
+    sub_industry: "车规热管理阀泵集成组件 · 人形机器人旋转/直线机电执行器 · 制冷智控部件",
+    chain_position: "深度绑定北美电动车与人形机器人巨头的全球热管理流体控制霸主（特斯拉链精密制造核心层）",
+    core_drivers: [
+      "北美新能源车大客户全球排产交付与人形机器人 Optimus 机电执行器定点量产推进 (TSLA)",
+      "全球变频空调/热泵能效升级及储能/智算中心液冷温控阀门出海高确定性现金流 (USD/CNY)",
+      "新能源汽车热管理与人形机器人核心零部件板块机构资金共振 (515700.SS)",
+    ],
+    peers: [
+      { symbol: "601689.SS", name: "拓普集团", relation: "特斯拉汽车底盘热管理 + 人形机器人执行器双寡头（最直接同业）", sub_tag: "T链汽零+机器人执行器最强双生锚", path: null },
+      { symbol: "002126.SZ", name: "银轮股份", relation: "新能源汽车热管理与数据中心算力液冷龙头（直接同业）", sub_tag: "车规与储能/算力热管理直接对标", path: null },
+      { symbol: "300124.SZ", name: "汇川技术", relation: "国内工业伺服系统、新能源车电控与机器人核心部件总龙头", sub_tag: "高端机电控制与自动化制造业定价锚", path: null },
+      { symbol: "603728.SS", name: "鸣志电器", relation: "人形机器人灵巧手空心杯电机与精密运动控制核心龙头", sub_tag: "人形机器人板块高弹性共振标的", path: null },
+      { symbol: "002475.SZ", name: "立讯精密", relation: "北美科技大客户全球精密制造出海白马龙头", sub_tag: "出海精密制造大白马跨链估值参考", path: "/lixun" },
+    ],
+  },
+  guojifucai: {
+    sector_name: "A 股玻璃纤维新材料、风电高模纱与 AI 电子级细纱电子布",
+    sub_industry: "无碱玻纤粗纱 · LD 低介电特种电子细纱与超薄电子布",
+    chain_position: "全球前四玻璃纤维制造商 + 风电高模玻纤与 AI 高频高速 PCB 电子布高弹性供应商（新材料上游层）",
+    core_drivers: [
+      "行业池窑冷修控产与粗纱/电子纱多轮复价提价带来的吨净利底部反转弹性",
+      "5G/AI 高速服务器 PCB/CCL 用 LD 低介电电子细纱与超薄电子布国产替代放量 (SOXX)",
+      "大型海陆风电装机高模玻纤需求与玻纤新材料龙头联动修复 (600176.SS / 510300.SS)",
+    ],
+    peers: [
+      { symbol: "600176.SS", name: "中国巨石", relation: "全球第一大玻璃纤维与电子布绝对龙头（最直接同业）", sub_tag: "玻纤行业提价周期与成本定价总锚", path: "/jushi" },
+      { symbol: "002080.SZ", name: "中材科技", relation: "全球第二大玻纤 + Low-Dk 特种电子布核心龙头（直接同业）", sub_tag: "风电玻纤与 AI 特种电子布直接对标", path: null },
+      { symbol: "600183.SS", name: "生益科技", relation: "下游高频高速覆铜板 (CCL) 核心客户代表", sub_tag: "电子级玻纤布下游稼动率需求锚", path: null },
+      { symbol: "002463.SZ", name: "沪电股份", relation: "终端 AI 服务器高速 PCB 核心龙头", sub_tag: "AI 算力硬板上游电子布景气映射", path: "/hudian" },
+    ],
+  },
+  fenghua: {
+    sector_name: "A 股高端被动电子元器件与车规/AI 服务器高容 MLCC 龙头",
+    sub_industry: "片式多层陶瓷电容器 (MLCC) · 片式电阻器 · 电感与电子功能材料",
+    chain_position: "广晟控股旗下大陆第一大 MLCC 制造商，突破高端车规、工控与 AI 算力高容阻容元件（电子元器件基础层）",
+    core_drivers: [
+      "全球被动元件库存出清后的稼动率回升、MLCC/片式电阻结构性涨价周期与村田/三星高端份额替代",
+      "AI 服务器主板/电源单机 MLCC 用量翻倍及新能源汽车三电/智驾车规级高可靠阻容放量",
+      "全球半导体电子硬件周期 (SOXX) 与国内被动元件同业景气共振 (512480.SS)",
+    ],
+    peers: [
+      { symbol: "300408.SZ", name: "三环集团", relation: "国内高容 MLCC 与电子陶瓷劈刀/基座龙头（最直接同业）", sub_tag: "国产高容 MLCC 扩产与涨价最强共振锚", path: null },
+      { symbol: "002138.SZ", name: "顺络电子", relation: "国内片式电感与 AI 服务器一体成型电感龙头（直接同业）", sub_tag: "被动元器件稼动率与端侧/算力需求对标", path: null },
+      { symbol: "600563.SS", name: "法拉电子", relation: "全球新能源车与光伏风电薄膜电容器绝对龙头", sub_tag: "电容元器件细分白马估值锚", path: null },
+      { symbol: "002859.SZ", name: "洁美科技", relation: "上游 MLCC 纸质载带与高端离型膜全球龙头", sub_tag: "MLCC 行业下游开工率高频先行指标", path: null },
+    ],
+  },
 };
 
 export function resolveAnyStockSlug(key) {
@@ -1027,6 +1318,10 @@ const SECTOR_ARCHETYPE_EXTRA_SYMBOLS = [
   "CNY=X",
   "510880.SS",
   "512480.SS",
+  "512720.SS",
+  "515700.SS",
+  "IGV",
+  "TSLA",
 ];
 
 function clipVal(v, lo, hi) {
@@ -1173,6 +1468,310 @@ function limitPctAshare(sym) {
     return 0.195;
   }
   return 0.095;
+}
+
+const ADAPTIVE_EXIT_POLICY = {
+  version: "adaptive-regime-v2",
+  init_stop_atr_mult: 2.8,
+  init_stop_min_pct: 6.0,
+  init_stop_max_pct: 14.0,
+  be_trigger_atr_mult: 2.2,
+  be_trigger_max_pct: 11.0,
+  be_lock_pct: 0.8,
+  trail_trigger_atr_mult: 3.2,
+  trail_trigger_max_pct: 15.5,
+  trail_atr_mult: 3.2,
+  trail_min_pct: 8.5,
+  trail_max_pct: 17.0,
+  stagnation_days: 15,
+  bear_init_stop_atr_mult: 2.4,
+  bear_init_stop_min_pct: 5.5,
+  bear_init_stop_max_pct: 11.0,
+  bear_be_trigger_atr_mult: 1.5,
+  bear_be_trigger_min_pct: 3.5,
+  bear_be_trigger_max_pct: 7.0,
+  bear_trail_trigger_atr_mult: 2.2,
+  bear_trail_trigger_min_pct: 6.5,
+  bear_trail_trigger_max_pct: 11.5,
+  bear_trail_atr_mult: 2.2,
+  bear_trail_min_pct: 6.0,
+  bear_trail_max_pct: 12.0,
+  bear_stagnation_days: 10,
+  bear_require_sniper_buy: true,
+  dividend_disable_stagnation: true,
+  risk_budget_pct: 1.6,
+  sector_cap_pct: 45.0,
+};
+
+function computeStockRegimeCol(closes, isDividendStock = false) {
+  const n = closes.length;
+  const ma20C = new Array(n).fill(0);
+  const ma60C = new Array(n).fill(0);
+  const m60Slp = new Array(n).fill(0);
+  const regCol = new Array(n).fill("range");
+  for (let i = 0; i < n; i += 1) {
+    const lo20 = i < 19 ? 0 : i - 19;
+    let acc20 = 0;
+    let cnt20 = 0;
+    for (let j = lo20; j <= i; j += 1) {
+      if (closes[j] > 0) {
+        acc20 += closes[j];
+        cnt20 += 1;
+      }
+    }
+    ma20C[i] = cnt20 > 0 ? acc20 / cnt20 : closes[i];
+
+    const lo60 = i < 59 ? 0 : i - 59;
+    let acc60 = 0;
+    let cnt60 = 0;
+    for (let j = lo60; j <= i; j += 1) {
+      if (closes[j] > 0) {
+        acc60 += closes[j];
+        cnt60 += 1;
+      }
+    }
+    ma60C[i] = cnt60 > 0 ? acc60 / cnt60 : closes[i];
+    if (i >= 10 && ma60C[i - 10] > 0) {
+      m60Slp[i] = ma60C[i] / ma60C[i - 10] - 1;
+    }
+
+    const cR = closes[i];
+    const m20R = ma20C[i];
+    const m60R = ma60C[i];
+    const slpR = m60Slp[i];
+    if (cR > 0 && m60R > 0 && cR < m60R && m20R < m60R && slpR < -0.005) {
+      regCol[i] = "bear";
+    } else if (isDividendStock) {
+      regCol[i] = "dividend";
+    } else if (cR >= m60R && (m20R >= m60R || slpR >= 0)) {
+      regCol[i] = "bull";
+    } else {
+      regCol[i] = "range";
+    }
+  }
+  return [regCol, ma20C, ma60C];
+}
+
+function computeAdaptiveExitSeries({
+  targetSym,
+  opens,
+  highs,
+  lows,
+  closes,
+  trRawArr,
+  buyFlags,
+  sellFlags,
+  vol20AnnCol,
+  crashRiskZCol,
+  maxCap,
+  riskVolTarget,
+  crashDampZ,
+  startIdx,
+  atOpen,
+  rnd,
+  sniperBuyFlags = null,
+  isDividendStock = false,
+}) {
+  const n = closes.length;
+  const exitFlags = new Array(n).fill(0);
+  const exitReasons = new Array(n).fill(null);
+  const dynWCol = new Array(n).fill(0);
+  const portWCol = new Array(n).fill(0);
+
+  const atr20C = new Array(n).fill(0.025);
+  for (let i = 0; i < n; i += 1) {
+    if (i >= 1) {
+      const loA = i < 20 ? 1 : i - 19;
+      let accA = 0;
+      const cntA = i - loA + 1;
+      for (let j = loA; j <= i; j += 1) accA += trRawArr[j];
+      atr20C[i] = cntA > 0 ? accA / cntA : 0.025;
+    }
+  }
+  const [regCol, ma20C] = computeStockRegimeCol(closes, isDividendStock);
+
+  const isAshare = targetSym.endsWith(".SS") || targetSym.endsWith(".SZ");
+  const limBase = limitPctAshare(targetSym);
+  const limExec = limBase !== null ? (limBase > 0.15 ? 0.197 : 0.097) : null;
+
+  const isLimUp = (idx) => {
+    if (limExec === null || idx <= 0 || closes[idx - 1] <= 0) return false;
+    const pc = closes[idx - 1];
+    if (atOpen) {
+      const oV = opens[idx] > 0 ? opens[idx] : pc;
+      return oV >= pc * (1 + limExec);
+    }
+    const cV = closes[idx];
+    const hV = highs[idx] > 0 ? highs[idx] : cV;
+    const lV = lows[idx] > 0 ? lows[idx] : cV;
+    return (
+      cV >= pc * (1 + limExec) ||
+      (Math.abs(hV - lV) <= 1e-6 * Math.max(cV, 1) && cV > pc * (1 + limBase * 0.95))
+    );
+  };
+
+  const isLimDn = (idx) => {
+    if (limExec === null || idx <= 0 || closes[idx - 1] <= 0) return false;
+    const pc = closes[idx - 1];
+    if (atOpen) {
+      const oV = opens[idx] > 0 ? opens[idx] : pc;
+      return oV <= pc * (1 - limExec);
+    }
+    const cV = closes[idx];
+    const hV = highs[idx] > 0 ? highs[idx] : cV;
+    const lV = lows[idx] > 0 ? lows[idx] : cV;
+    return (
+      cV <= pc * (1 - limExec) ||
+      (Math.abs(hV - lV) <= 1e-6 * Math.max(cV, 1) && cV < pc * (1 - limBase * 0.95))
+    );
+  };
+
+  let inPos = false;
+  let entryI = -1;
+  let entryPx = 0;
+  let entryAtr = 0.025;
+  let entryReg = "bull";
+  let peakPx = 0;
+  let pendingReason = null;
+
+  for (let i = startIdx; i < n; i += 1) {
+    const cI = closes[i];
+    if (cI <= 0) continue;
+    const oI = opens[i] > 0 ? opens[i] : cI;
+    const refPx = atOpen ? oI : cI;
+    const fi = atOpen && i > 0 ? i - 1 : i;
+    const curReg = !atOpen || i > 0 ? regCol[fi] : (isDividendStock ? "dividend" : "bull");
+    const isHfB = buyFlags[i] === 1;
+    const isLfB = sniperBuyFlags !== null ? sniperBuyFlags[i] === 1 : isHfB;
+    const isB = curReg === "bear" ? isLfB : isHfB;
+    const isS = !isHfB && sellFlags[i] === 1;
+    const canSell = isAshare ? i > entryI : i > entryI || (i === entryI && atOpen);
+
+    if (inPos && canSell) {
+      if (atOpen && i > entryI && closes[i - 1] > peakPx) {
+        peakPx = closes[i - 1];
+      }
+      const holdLen = i - entryI;
+      const checkPx = atOpen ? (i > 0 && closes[i - 1] > 0 ? closes[i - 1] : oI) : cI;
+      const checkMa20 = atOpen ? (i > 0 ? ma20C[i - 1] : oI) : ma20C[i];
+      const curAtr = atOpen ? (i > 0 ? atr20C[i - 1] : 0.025) : atr20C[i];
+      const effAtr = Math.max(entryAtr, curAtr, 0.008);
+
+      let initD;
+      let beTrig;
+      let trTrig;
+      let trD;
+      let stagDays;
+      if (entryReg === "dividend") {
+        initD = Math.min(0.14, Math.max(0.065, 3.0 * entryAtr));
+        beTrig = Math.min(0.12, 2.5 * entryAtr);
+        trTrig = Math.min(0.16, 3.5 * entryAtr);
+        trD = Math.min(0.17, Math.max(0.09, 3.4 * effAtr));
+        stagDays = 0;
+      } else if (entryReg === "bear") {
+        initD = Math.min(0.11, Math.max(0.055, 2.4 * entryAtr));
+        beTrig = Math.min(0.07, Math.max(0.035, 1.5 * entryAtr));
+        trTrig = Math.min(0.115, Math.max(0.065, 2.2 * entryAtr));
+        trD = Math.min(0.12, Math.max(0.06, 2.2 * effAtr));
+        stagDays = 10;
+      } else {
+        initD = Math.min(0.14, Math.max(0.06, 2.8 * entryAtr));
+        beTrig = Math.min(0.11, 2.2 * entryAtr);
+        trTrig = Math.min(0.155, 3.2 * entryAtr);
+        trD = Math.min(0.17, Math.max(0.085, 3.2 * effAtr));
+        stagDays = 15;
+      }
+
+      let stopPx = entryPx * (1 - initD);
+      let stopTag = "stop_init_atr";
+
+      const peakGain = entryPx > 0 ? peakPx / entryPx - 1 : 0;
+      if (peakGain >= beTrig) {
+        const bePx = entryPx * 1.008;
+        if (bePx > stopPx) {
+          stopPx = bePx;
+          stopTag = "stop_breakeven_lock";
+        }
+      }
+      if (peakGain >= trTrig) {
+        const trPx = peakPx * (1 - trD);
+        if (trPx > stopPx) {
+          stopPx = trPx;
+          stopTag = "stop_chandelier_trail";
+        }
+      }
+
+      let exitNow = false;
+      let reason = "";
+      if (pendingReason !== null) {
+        if (!isLimDn(i)) {
+          exitNow = true;
+          reason = `${pendingReason}_deferred`;
+        }
+      } else if (checkPx <= stopPx) {
+        if (isLimDn(i)) pendingReason = stopTag;
+        else {
+          exitNow = true;
+          reason = stopTag;
+        }
+      } else if (stagDays > 0 && holdLen >= stagDays && checkPx <= entryPx && checkPx < checkMa20) {
+        if (isLimDn(i)) pendingReason = "time_stagnation";
+        else {
+          exitNow = true;
+          reason = "time_stagnation";
+        }
+      } else if (isS) {
+        if (isLimDn(i)) pendingReason = "signal_sell";
+        else {
+          exitNow = true;
+          reason = "signal_sell";
+        }
+      }
+
+      if (exitNow) {
+        exitFlags[i] = 1;
+        exitReasons[i] = reason;
+        inPos = false;
+        pendingReason = null;
+        peakPx = 0;
+      } else if (!atOpen && cI > peakPx) {
+        peakPx = cI;
+      }
+    } else if (!inPos && isB) {
+      if (!isLimUp(i)) {
+        inPos = true;
+        entryI = i;
+        entryPx = refPx;
+        entryAtr = atOpen ? (i > 0 ? atr20C[i - 1] : 0.025) : atr20C[i];
+        entryReg = curReg;
+        peakPx = atOpen ? oI : cI;
+        pendingReason = null;
+      }
+    }
+
+    if (inPos) {
+      const v20I =
+        vol20AnnCol[i] !== null && Number(vol20AnnCol[i]) > 0 ? Number(vol20AnnCol[i]) : 0.25;
+      const czI = crashRiskZCol[i] !== null ? Number(crashRiskZCol[i]) : null;
+      let stopDW;
+      if (entryReg === "dividend") stopDW = Math.min(0.14, Math.max(0.065, 3.0 * entryAtr));
+      else if (entryReg === "bear") stopDW = Math.min(0.11, Math.max(0.055, 2.4 * entryAtr));
+      else stopDW = Math.min(0.14, Math.max(0.06, 2.8 * entryAtr));
+      const vtW = Math.min(1, Math.max(0.35, riskVolTarget / Math.max(v20I, 0.08)));
+      const slotRbW = Math.min(1, 0.08 / stopDW);
+      let wSlot = Math.min(vtW, slotRbW);
+      if (entryReg === "bear") wSlot = Math.min(wSlot, 0.55);
+      if (czI !== null && czI >= crashDampZ) wSlot = Math.min(wSlot, 0.25);
+      dynWCol[i] = rnd(wSlot, 3);
+
+      let wPort = Math.min(maxCap, 0.016 / stopDW);
+      if (entryReg === "bear") wPort *= 0.75;
+      if (czI !== null && czI >= crashDampZ) wPort *= 0.65;
+      portWCol[i] = rnd(wPort, 4);
+    }
+  }
+
+  return [exitFlags, exitReasons, dynWCol, portWCol];
 }
 
 function evalGlobalTailAlpha(tailBundle, x12, dateIso) {
@@ -3250,26 +3849,6 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
           tailLfSellFlags[i] = lfSellFlags[i];
         }
       }
-
-      if (!inPosRisk && hfBuyFlags[i] === 1) inPosRisk = true;
-      else if (inPosRisk && hfSellFlags[i] === 1) inPosRisk = false;
-      if (inPosRisk) {
-        let vtW = Math.min(1, Math.max(0.35, riskVolTarget / Math.max(vol20AnnI, 0.08)));
-        if (crashRiskZCol[i] !== null && cRiskZ >= crashDampZ) vtW = Math.min(vtW, 0.25);
-        dynWeightCol[i] = rnd(vtW, 3);
-      } else {
-        dynWeightCol[i] = 0;
-      }
-
-      if (!tailInPos && tailHfBuyFlags[i] === 1) tailInPos = true;
-      else if (tailInPos && tailHfSellFlags[i] === 1) tailInPos = false;
-      if (tailInPos) {
-        let vtWt = Math.min(1, Math.max(0.35, riskVolTarget / Math.max(vol20AnnI, 0.08)));
-        if (crashRiskZCol[i] !== null && cRiskZ >= crashDampZ) vtWt = Math.min(vtWt, 0.25);
-        tailDynWeightCol[i] = rnd(vtWt, 3);
-      } else {
-        tailDynWeightCol[i] = 0;
-      }
     }
   }
 
@@ -3312,6 +3891,54 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
     pUp5d[lastI] = null;
     pTp5d[lastI] = null;
     pSniperBuy[lastI] = null;
+  }
+
+  const maxCapCfg = Number(cfg.single_stock_max_weight);
+  const isDivStock = String(archName || "").includes("dividend") || targetSym === "600900.SS" || targetSym === "601872.SS";
+  const [regimeCodeCol] = computeStockRegimeCol(closes, isDivStock);
+  const [hfExitFlags, hfExitReasons, dynWeightOut, portWeightCol] = computeAdaptiveExitSeries({
+    targetSym,
+    opens,
+    highs,
+    lows,
+    closes,
+    trRawArr,
+    buyFlags: hfBuyFlags,
+    sellFlags: hfSellFlags,
+    vol20AnnCol,
+    crashRiskZCol,
+    maxCap: maxCapCfg,
+    riskVolTarget,
+    crashDampZ,
+    startIdx: warmup,
+    atOpen: true,
+    rnd,
+    sniperBuyFlags: lfBuyFlags,
+    isDividendStock: isDivStock,
+  });
+  const [tailExitFlags, tailExitReasons, tailDynWeightOut, tailPortWeightCol] = computeAdaptiveExitSeries({
+    targetSym,
+    opens,
+    highs,
+    lows,
+    closes,
+    trRawArr,
+    buyFlags: tailHfBuyFlags,
+    sellFlags: tailHfSellFlags,
+    vol20AnnCol,
+    crashRiskZCol,
+    maxCap: maxCapCfg,
+    riskVolTarget,
+    crashDampZ,
+    startIdx: warmup,
+    atOpen: false,
+    rnd,
+    sniperBuyFlags: tailLfBuyFlags,
+    isDividendStock: isDivStock,
+  });
+  for (let i = 0; i < n; i += 1) {
+    dynWeightCol[i] = dynWeightOut[i];
+    tailDynWeightCol[i] = tailDynWeightOut[i];
   }
 
   const degradedFactors = [];
@@ -3619,11 +4246,55 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
   const volCap = Math.min(maxCap, tgtVol / Math.max(annVol, 0.14));
   const p5Live = pUp5d[lastI] !== null ? Number(pUp5d[lastI]) : 0.5;
   const qKelly = 0.25 * Math.max(0, p5Live - (1 - p5Live) / 1.15);
-  let activeCap = blindLive ? 0 : Math.min(volCap, Math.max(0.04, p5Live > 0.51 ? qKelly : volCap * 0.5));
-  if (degradedFactors.length && activeCap > 0) activeCap = Math.min(activeCap, 0.08);
-  const recPos = !blindLive && hfBuyFlags[lastI] === 1 ? activeCap : 0;
   const atrLast = Number.isFinite(atr20Pct[lastI]) && atr20Pct[lastI] > 0 ? atr20Pct[lastI] : sigLast * 1.25;
-  const stopLossPct = rnd(Math.min(12, Math.max(2.2, 2 * atrLast * 100)), 1);
+  const liveReg = regimeCodeCol[lastI];
+  let stopDistLast;
+  let breakevenTriggerPct;
+  let chandelierTrailPct;
+  let stagDaysLast;
+  let regimeLabel;
+  let regimePlaybook;
+  if (liveReg === "dividend") {
+    stopDistLast = Math.min(0.14, Math.max(0.065, 3.0 * atrLast));
+    breakevenTriggerPct = rnd(Math.min(12.0, 2.5 * atrLast * 100), 1);
+    chandelierTrailPct = rnd(Math.min(17.0, Math.max(9.0, 3.4 * atrLast * 100)), 1);
+    stagDaysLast = 0;
+    regimeLabel = "红利慢牛期";
+    regimePlaybook = "慢牛波段持有（去15d横盘洗盘）";
+  } else if (liveReg === "bear") {
+    stopDistLast = Math.min(0.11, Math.max(0.055, 2.4 * atrLast));
+    breakevenTriggerPct = rnd(Math.min(7.0, Math.max(3.5, 1.5 * atrLast * 100)), 1);
+    chandelierTrailPct = rnd(Math.min(12.0, Math.max(6.0, 2.2 * atrLast * 100)), 1);
+    stagDaysLast = 10;
+    regimeLabel = "空头防守期";
+    regimePlaybook = "仅接低频狙击 · 反弹快锁止盈";
+  } else if (liveReg === "bull") {
+    stopDistLast = Math.min(0.14, Math.max(0.06, 2.8 * atrLast));
+    breakevenTriggerPct = rnd(Math.min(11.0, 2.2 * atrLast * 100), 1);
+    chandelierTrailPct = rnd(Math.min(17.0, Math.max(8.5, 3.2 * atrLast * 100)), 1);
+    stagDaysLast = 15;
+    regimeLabel = "多头主升期";
+    regimePlaybook = "高频宽吊灯吃趋势";
+  } else {
+    stopDistLast = Math.min(0.14, Math.max(0.06, 2.8 * atrLast));
+    breakevenTriggerPct = rnd(Math.min(11.0, 2.2 * atrLast * 100), 1);
+    chandelierTrailPct = rnd(Math.min(17.0, Math.max(8.5, 3.2 * atrLast * 100)), 1);
+    stagDaysLast = 15;
+    regimeLabel = "震荡轮动期";
+    regimePlaybook = "封顶快锁 · 防冲高回吐";
+  }
+  const stopLossPct = rnd(stopDistLast * 100, 1);
+  const riskBudgetCap = Math.min(maxCap, 0.016 / stopDistLast);
+  const czLast = crashRiskZCol[lastI] !== null ? Number(crashRiskZCol[lastI]) : null;
+  let activeCap = blindLive ? 0 : Math.min(volCap, riskBudgetCap);
+  if (!blindLive && liveReg === "bear") activeCap *= 0.75;
+  if (!blindLive && czLast !== null && czLast >= crashDampZ) activeCap *= 0.65;
+  if (degradedFactors.length && activeCap > 0) activeCap = Math.min(activeCap, 0.08);
+  const liveBuyActive =
+    liveReg === "bear"
+      ? (lfBuyFlags[lastI] === 1 || tailLfBuyFlags[lastI] === 1)
+      : (hfBuyFlags[lastI] === 1 || tailHfBuyFlags[lastI] === 1);
+  const recPos = !blindLive && liveBuyActive ? activeCap : 0;
 
   const [, nextLk] = lockupActiveAt(ords[lastI], cfg.lockups);
 
@@ -3746,16 +4417,26 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
     }
   }
 
+  const stagTxtLast = stagDaysLast === 0 ? "无横盘强退" : `${stagDaysLast}d滞涨退`;
   const rwSummary = {
     target_portfolio_vol_pct: rnd(tgtVol * 100, 1),
     single_stock_hard_cap_pct: rnd(maxCap * 100, 1),
     vol_budget_cap_pct: rnd(volCap * 100, 1),
+    risk_budget_cap_pct: rnd(riskBudgetCap * 100, 1),
     quarter_kelly_pct: rnd(qKelly * 100, 1),
     active_cap_if_triggered_pct: rnd(activeCap * 100, 1),
     recommended_max_position_pct: rnd(recPos * 100, 1),
     stop_loss_pct: stopLossPct,
+    breakeven_trigger_pct: breakevenTriggerPct,
+    chandelier_trail_pct: chandelierTrailPct,
+    stagnation_exit_days: stagDaysLast,
+    regime_code: liveReg,
+    regime_label: regimeLabel,
+    regime_playbook: regimePlaybook,
+    risk_budget_pct: 1.6,
+    sector_cap_pct: 45.0,
     drift_tripped: false,
-    summary_cn: `风控仓位上限 ≤${rnd(activeCap * 100, 0)}%（止损 -${rnd(stopLossPct, 1).toFixed(1)}%）`,
+    summary_cn: `【${regimeLabel}】风控仓位上限 ≤${rnd(activeCap * 100, 0)}%（止损 -${rnd(stopLossPct, 1).toFixed(1)}% · 吊灯止盈 -${rnd(chandelierTrailPct, 1).toFixed(1)}% · ${stagTxtLast}）`,
   };
 
   const hfSigNow = hfBuyFlags[lastI] ? "BUY" : hfSellFlags[lastI] ? "SELL" : "HOLD";
@@ -3881,22 +4562,33 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       p_sniper_buy: pSniperBuy,
       buy_flag: hfBuyFlags,
       sell_flag: hfSellFlags,
+      exit_flag: hfExitFlags,
+      exit_reason: hfExitReasons,
+      portfolio_weight: portWeightCol,
       sniper_buy_flag: lfBuyFlags,
       sniper_sell_flag: lfSellFlags,
       tail_model_version: tailBundle && !isHk ? tailBundle.model_version : null,
       tail_buy_flag: tailHfBuyFlags,
       tail_sell_flag: tailHfSellFlags,
+      tail_exit_flag: tailExitFlags,
+      tail_exit_reason: tailExitReasons,
+      tail_portfolio_weight: tailPortWeightCol,
       tail_sniper_buy_flag: tailLfBuyFlags,
       tail_sniper_sell_flag: tailLfSellFlags,
       tail_micro_z: tailMicroZCol,
       tail_limit_up_skip: tailLimUpCol,
       tail_dyn_weight: tailDynWeightCol,
+      regime_code: regimeCodeCol,
+      exit_policy: { ...ADAPTIVE_EXIT_POLICY },
       tail_latest: {
         signal: tailHfBuyFlags[lastI] ? "BUY" : tailHfSellFlags[lastI] ? "SELL" : "HOLD",
         sniper_signal: tailLfBuyFlags[lastI] ? "BUY" : tailLfSellFlags[lastI] ? "SELL" : "HOLD",
+        exit_flag: tailExitFlags[lastI],
+        exit_reason: tailExitReasons[lastI],
         tail_micro_z: tailMicroZCol[lastI],
         limit_up_skip: tailLimUpCol[lastI],
         dyn_weight: tailDynWeightCol[lastI],
+        portfolio_weight: tailPortWeightCol[lastI],
         model_version: tailBundle && !isHk ? tailBundle.model_version : null,
       },
       crash_risk_z: crashRiskZCol,

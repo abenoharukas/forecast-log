@@ -90,6 +90,8 @@ STOCK_ARCHETYPES: tuple[str, ...] = (
     "shipping_tanker_dividend",
     "dividend_bond_proxy",
     "cash_defensive_medical",
+    "cn_ai_software_cloud",
+    "passive_components",
     "hk_ai_tech",
 )
 INDEX_ARCHETYPE = "core_indices"

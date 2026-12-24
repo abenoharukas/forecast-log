@@ -116,7 +116,13 @@ STOCK_ARCHETYPE: dict[str, str] = {
     "changjiang": "dividend_bond_proxy",
     "zhaoshang": "shipping_tanker_dividend",
     "jushi": "fiberglass_new_materials",
+    "guojifucai": "fiberglass_new_materials",
     "jiuan": "cash_defensive_medical",
+    "saiwei": "tech_high_beta",
+    "changshan": "cn_ai_software_cloud",
+    "wangsu": "cn_ai_software_cloud",
+    "sanhua": "apple_consumer_electronics",
+    "fenghua": "passive_components",
 }
 
 ARCHETYPE_ORDER: tuple[str, ...] = (
@@ -127,6 +133,8 @@ ARCHETYPE_ORDER: tuple[str, ...] = (
     "fiberglass_new_materials",
     "cash_defensive_medical",
     "apple_consumer_electronics",
+    "cn_ai_software_cloud",
+    "passive_components",
 )
 
 ARCHETYPE_META: dict[str, dict[str, Any]] = {
@@ -226,7 +234,6 @@ ARCHETYPE_META: dict[str, dict[str, Any]] = {
         ],
         "extra_panel_specs": [
             {"slug": "_peer_002080", "symbol": "002080.SZ", "bench": "510300.SS", "broad": "000001.SS", "us_lead": "SOXX", "peers": ("600176.SS", "301526.SZ")},
-            {"slug": "_peer_301526", "symbol": "301526.SZ", "bench": "510300.SS", "broad": "000001.SS", "us_lead": "SOXX", "peers": ("600176.SS", "002080.SZ")},
         ],
     },
     "cash_defensive_medical": {
@@ -261,6 +268,48 @@ ARCHETYPE_META: dict[str, dict[str, Any]] = {
             {"slug": "_peer_002241", "symbol": "002241.SZ", "bench": "515880.SS", "broad": "000001.SS", "us_lead": "AAPL", "peers": ("002475.SZ", "002938.SZ", "002384.SZ", "300433.SZ")},
             {"slug": "_peer_300433", "symbol": "300433.SZ", "bench": "515880.SS", "broad": "000001.SS", "us_lead": "AAPL", "peers": ("002475.SZ", "002938.SZ", "002384.SZ", "002241.SZ")},
             {"slug": "_peer_002600", "symbol": "002600.SZ", "bench": "515880.SS", "broad": "000001.SS", "us_lead": "AAPL", "peers": ("002475.SZ", "002938.SZ", "002384.SZ", "002241.SZ")},
+        ],
+    },
+    "cn_ai_software_cloud": {
+        "label": "原型 H · A 股国产信创软件、华为鸿蒙昇腾生态与边缘云计算族（常山北明 / 网宿科技）",
+        "short_label": "信创软件云计算族",
+        "curated_features": [
+            "us_comp", "tnx_d5_z", "tnx_d20_z", "dxy_r20_z", "hyg_tlt_r20_z",
+            "cny_r20_z", "qqq_spy_r20_z", "us_lead_r3_z", "us_lead_r20_z", "us_short_z20",
+            "bench_r5_z", "bench_r20_z", "div_vs_semi_r5_z", "div_vs_semi_r20_z",
+            "broad_r5_z", "broad_r20_z", "broad_vol20_z", "huijin_z20",
+            "peer_r5_z", "peer_lag_5d_z", "alpha_sec_20d_z",
+            "self_s5", "self_s20", "self_r60_z", "rsi_centered",
+            "vol_z20", "clv_wick", "vwap5_z", "tom_flag",
+        ],
+        "extra_panel_specs": [
+            {"slug": "_peer_300339", "symbol": "300339.SZ", "bench": "512720.SS", "broad": "000001.SS", "us_lead": "IGV", "peers": ("000158.SZ", "002261.SZ", "301236.SZ")},
+            {"slug": "_peer_002261", "symbol": "002261.SZ", "bench": "512720.SS", "broad": "000001.SS", "us_lead": "IGV", "peers": ("000158.SZ", "300339.SZ", "301236.SZ")},
+            {"slug": "_peer_301236", "symbol": "301236.SZ", "bench": "512720.SS", "broad": "000001.SS", "us_lead": "IGV", "peers": ("000158.SZ", "300339.SZ", "002261.SZ")},
+            {"slug": "_peer_600536", "symbol": "600536.SS", "bench": "512720.SS", "broad": "000001.SS", "us_lead": "IGV", "peers": ("000158.SZ", "300339.SZ", "688111.SS")},
+            {"slug": "_peer_688111", "symbol": "688111.SS", "bench": "512720.SS", "broad": "000001.SS", "us_lead": "IGV", "peers": ("600536.SS", "000158.SZ", "300339.SZ")},
+            {"slug": "_peer_300383", "symbol": "300383.SZ", "bench": "512720.SS", "broad": "000001.SS", "us_lead": "IGV", "peers": ("300017.SZ", "300738.SZ", "300442.SZ")},
+            {"slug": "_peer_300738", "symbol": "300738.SZ", "bench": "512720.SS", "broad": "000001.SS", "us_lead": "IGV", "peers": ("300017.SZ", "300383.SZ", "300442.SZ")},
+            {"slug": "_peer_300442", "symbol": "300442.SZ", "bench": "512720.SS", "broad": "000001.SS", "us_lead": "IGV", "peers": ("300017.SZ", "300383.SZ", "300738.SZ")},
+        ],
+    },
+    "passive_components": {
+        "label": "原型 J · 高端被动元器件与 MLCC 涨价景气周期族（风华高科）",
+        "short_label": "被动元件MLCC族",
+        "curated_features": [
+            "us_comp", "tnx_d5_z", "tnx_d20_z", "dxy_r20_z", "hyg_tlt_r20_z",
+            "cny_r20_z", "qqq_spy_r20_z", "us_lead_r3_z", "us_lead_r20_z", "us_short_z20",
+            "bench_r5_z", "bench_r20_z", "div_vs_semi_r5_z", "div_vs_semi_r20_z",
+            "broad_r5_z", "broad_r20_z", "huijin_z20",
+            "peer_r5_z", "peer_lag_5d_z", "alpha_sec_20d_z",
+            "self_s5", "self_s20", "self_r60_z", "rsi_centered",
+            "vol_z20", "clv_wick", "vwap5_z", "tom_flag",
+        ],
+        "extra_panel_specs": [
+            {"slug": "_peer_300408", "symbol": "300408.SZ", "bench": "512480.SS", "broad": "000001.SS", "us_lead": "SOXX", "peers": ("000636.SZ", "002138.SZ", "002859.SZ")},
+            {"slug": "_peer_002138", "symbol": "002138.SZ", "bench": "512480.SS", "broad": "000001.SS", "us_lead": "SOXX", "peers": ("000636.SZ", "300408.SZ", "600563.SS")},
+            {"slug": "_peer_600563", "symbol": "600563.SS", "bench": "512480.SS", "broad": "000001.SS", "us_lead": "SOXX", "peers": ("000636.SZ", "002138.SZ", "300408.SZ")},
+            {"slug": "_peer_002859", "symbol": "002859.SZ", "bench": "512480.SS", "broad": "000001.SS", "us_lead": "SOXX", "peers": ("000636.SZ", "300408.SZ", "002138.SZ")},
         ],
     },
 }

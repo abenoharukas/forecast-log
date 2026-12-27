@@ -1,0 +1,6 @@
+{
+  "init_atr_mult": 3.0,
+  "init_min_pct": 0.065,
+  "init_max_pct": 0.15,
+  "stop_exec_mode": "close"
+}

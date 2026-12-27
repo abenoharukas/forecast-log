@@ -1,0 +1,5 @@
+{
+  "profit_first": true,
+  "ignore_signal_sell": true,
+  "rule": "UR"
+}

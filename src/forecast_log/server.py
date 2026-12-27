@@ -360,7 +360,7 @@ LEGACY = {
 }
 
 # 顶层静态资源：/theme.css → /web/theme.css
-ASSET_FILES = {"/theme.css", "/theme.js", "/i18n.js", "/ctxbar.js"}
+ASSET_FILES = {"/theme.css", "/theme.js", "/i18n.js", "/ctxbar.js", "/exit-strategies.js"}
 ASSET_DIRS = ("/fonts/", "/vendor/")
 
 

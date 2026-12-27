@@ -339,7 +339,7 @@ const LEGACY = {
   "/fhgk": "/fenghua",
 };
 
-const ASSET_FILES = new Set(["/theme.css", "/theme.js", "/i18n.js", "/ctxbar.js"]);
+const ASSET_FILES = new Set(["/theme.css", "/theme.js", "/i18n.js", "/ctxbar.js", "/exit-strategies.js"]);
 const ASSET_DIRS = ["/fonts/", "/vendor/"];
 const LANGS = new Set(["zh", "en"]);
 

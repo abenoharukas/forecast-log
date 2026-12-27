@@ -5,6 +5,7 @@
  * 1:1 deterministic port of `src/forecast_log/stock_signals.py`.
  */
 
+import rotation from "../src/forecast_log/rotation.json" with { type: "json" };
 import { SECTOR_ARCHETYPES_MODEL } from "./sector_archetypes_weights.mjs";
 import { GLOBAL_CRASH_RISK_MODEL } from "./global_crash_risk_weights.mjs";
 import { GLOBAL_TAIL_ALPHA_V4_MODEL } from "./global_tail_alpha_v4_weights.mjs";
@@ -1471,7 +1472,7 @@ function limitPctAshare(sym) {
 }
 
 const ADAPTIVE_EXIT_POLICY = {
-  version: "adaptive-regime-v2",
+  version: "adaptive-regime-v3",
   init_stop_atr_mult: 2.8,
   init_stop_min_pct: 6.0,
   init_stop_max_pct: 14.0,
@@ -1497,11 +1498,378 @@ const ADAPTIVE_EXIT_POLICY = {
   bear_trail_min_pct: 6.0,
   bear_trail_max_pct: 12.0,
   bear_stagnation_days: 10,
-  bear_require_sniper_buy: true,
+  bear_require_sniper_buy: false,
+  recede_runup_120d_min: 0.65,
+  recede_drawdown_120d_min: 0.18,
+  crash_quick_cut_z: 0.9,
   dividend_disable_stagnation: true,
   risk_budget_pct: 1.6,
   sector_cap_pct: 45.0,
+  ...rotation.policy,
 };
+
+export const ROTATION_GROUP_LABELS = rotation.labels;
+export const ROTATION_GROUPS = rotation.groups;
+
+const ROLE_CN = {
+  breakout: "放量先锋",
+  leader: "龙头",
+  mid: "中段",
+  laggard: "弱势补涨",
+};
+
+function pyRound(val, ndigits = 0) {
+  if (!Number.isFinite(val)) return val;
+  const f = 10 ** ndigits;
+  const scaled = val * f;
+  const floor = Math.floor(scaled);
+  const diff = scaled - floor;
+  let r;
+  if (Math.abs(diff - 0.5) < 1e-12) {
+    r = floor % 2 === 0 ? floor : floor + 1;
+  } else {
+    r = Math.round(scaled);
+  }
+  return r / f;
+}
+
+export function computeSectorRotation(slug, rowsBySym, { cutoffIso, targetRows = null, alignDates = null, seriesOut = null } = {}) {
+  const group = Object.prototype.hasOwnProperty.call(ROTATION_GROUPS, slug) ? ROTATION_GROUPS[slug] : "def_other";
+  const groupLabel = ROTATION_GROUP_LABELS[group] || ROTATION_GROUP_LABELS.def_other;
+  const pol = ADAPTIVE_EXIT_POLICY;
+
+  if (seriesOut && Array.isArray(alignDates)) {
+    seriesOut.rot_entry_block = new Array(alignDates.length).fill(0);
+    seriesOut.rot_hold_weak = new Array(alignDates.length).fill(0);
+  }
+
+  const fallback = (note) => ({
+    group,
+    group_label: groupLabel,
+    as_of: cutoffIso,
+    rs_rank: null,
+    rs_total: 0,
+    n_stocks: 0,
+    ret20_pct: null,
+    ret60_pct: null,
+    breadth20: null,
+    breadth20_pct: null,
+    is_sector_turn: false,
+    stock_role: "mid",
+    stock_role_cn: ROLE_CN.mid,
+    entry_size_mult: 1.0,
+    entry_blocked: false,
+    hold_tighten: false,
+    trim_fraction: 0.0,
+    tighten_mult: 1.0,
+    risk_status: "正常开仓",
+    policy_version: String(pol.rot_policy_version),
+    degraded: true,
+    action_note_cn: note,
+  });
+
+  if (!pol.rot_enabled) return fallback("板块轮动已关闭");
+  const techs = {};
+  const dmaps = {};
+  const dateSet = new Set();
+
+  const candidateSlugs = Object.keys(ROTATION_GROUPS);
+  if (!Object.prototype.hasOwnProperty.call(ROTATION_GROUPS, slug)) {
+    candidateSlugs.push(slug);
+  }
+
+  for (const s of candidateSlugs) {
+    let raw;
+    if (s === slug && targetRows !== null) {
+      raw = targetRows;
+    } else {
+      const cfgS = STOCK_REGISTRY[s];
+      if (!cfgS) continue;
+      raw = (rowsBySym && rowsBySym[cfgS.symbol]) || [];
+    }
+    const bars = (raw || []).filter((r) => r && r.date && String(r.date) <= cutoffIso && Number(r.close || 0) > 0);
+    if (!bars.length) continue;
+
+    const opens = bars.map((r) => Number(r.open || r.close));
+    const closes = bars.map((r) => Number(r.close));
+    const vols = bars.map((r) => Number(r.volume || 0));
+    const datesS = bars.map((r) => String(r.date));
+    const m = closes.length;
+    const ma20 = new Array(m).fill(0);
+    const ret20 = new Array(m).fill(null);
+    const ret60 = new Array(m).fill(null);
+    const volRatio = new Array(m).fill(1.0);
+
+    for (let i = 0; i < m; i += 1) {
+      const loM = Math.max(0, i - 19);
+      let sWc = 0;
+      let nWc = 0;
+      for (let j = loM; j <= i; j += 1) {
+        if (closes[j] > 0) {
+          sWc += closes[j];
+          nWc += 1;
+        }
+      }
+      ma20[i] = nWc > 0 ? sWc / nWc : closes[i];
+      if (i >= 20 && closes[i - 20] > 0 && closes[i] > 0) {
+        ret20[i] = closes[i] / closes[i - 20] - 1.0;
+      }
+      if (i >= 60 && closes[i - 60] > 0 && closes[i] > 0) {
+        ret60[i] = closes[i] / closes[i - 60] - 1.0;
+      }
+      if (i >= 20) {
+        let sPv = 0;
+        let nPv = 0;
+        for (let j = i - 20; j < i; j += 1) {
+          if (vols[j] > 0) {
+            sPv += vols[j];
+            nPv += 1;
+          }
+        }
+        if (nPv > 0 && vols[i] > 0) {
+          volRatio[i] = vols[i] / (sPv / nPv);
+        }
+      }
+    }
+
+    const dm = {};
+    for (let i = 0; i < m; i += 1) {
+      dm[datesS[i]] = i;
+      dateSet.add(datesS[i]);
+    }
+    techs[s] = { opens, closes, ma20, ret20, ret60, volRatio };
+    dmaps[s] = dm;
+  }
+
+  if (!dateSet.size || !Object.prototype.hasOwnProperty.call(techs, slug)) {
+    return fallback("板块样本不足，按个股原生风控执行");
+  }
+
+  const calendar = Array.from(dateSet).sort();
+  const groups = Object.keys(ROTATION_GROUP_LABELS);
+  const groupSlugs = {};
+  for (const g of groups) groupSlugs[g] = [];
+  for (const s of Object.keys(techs)) {
+    const g = Object.prototype.hasOwnProperty.call(ROTATION_GROUPS, s) ? ROTATION_GROUPS[s] : "def_other";
+    if (!groupSlugs[g]) groupSlugs[g] = [];
+    groupSlugs[g].push(s);
+  }
+
+  const ret20Hist = {};
+  const lastTurnT = {};
+  for (const g of groups) {
+    ret20Hist[g] = [];
+    lastTurnT[g] = -999;
+  }
+  const finalRaw = {};
+  const alignIdxMap = Array.isArray(alignDates) ? new Map(alignDates.map((dd, idx) => [dd, idx])) : null;
+
+  for (let tIdx = 0; tIdx < calendar.length; tIdx += 1) {
+    const d = calendar[tIdx];
+    const dayRawG = {};
+    for (const g of groups) {
+      const r20s = [];
+      const r60s = [];
+      let aboveMa = 0;
+      let nMa = 0;
+      const perStkR20 = [];
+      for (const s of groupSlugs[g] || []) {
+        const i = dmaps[s][d];
+        if (i === undefined) continue;
+        const c = techs[s].closes[i];
+        const ma = techs[s].ma20[i];
+        if (ma > 0) {
+          nMa += 1;
+          if (c > ma) aboveMa += 1;
+        }
+        const r20 = techs[s].ret20[i];
+        const r60 = techs[s].ret60[i];
+        if (r20 !== null) {
+          r20s.push(r20);
+          perStkR20.push([s, r20]);
+        }
+        if (r60 !== null) {
+          r60s.push(r60);
+        }
+      }
+
+      const sR20 = r20s.length ? r20s.reduce((a, b) => a + b, 0) / r20s.length : null;
+      const sR60 = r60s.length ? r60s.reduce((a, b) => a + b, 0) / r60s.length : null;
+      const breadth = nMa > 0 ? aboveMa / nMa : 0.5;
+
+      const hist = ret20Hist[g];
+      const prevR20 = hist.length ? hist[hist.length - 1] : null;
+      let isTurn = false;
+      if (sR20 !== null && prevR20 !== null && prevR20 < 0.0 && sR20 >= 0.0) {
+        const recent = hist.slice(-10).filter((x) => x !== null);
+        if (recent.length && Math.min(...recent) <= -0.03 && tIdx - lastTurnT[g] >= 20) {
+          isTurn = true;
+          lastTurnT[g] = tIdx;
+        }
+      }
+      hist.push(sR20);
+
+      dayRawG[g] = {
+        ret20: sR20,
+        ret60: sR60,
+        breadth20: breadth,
+        is_turn: isTurn,
+        n_stocks: nMa,
+        per_stk_r20: perStkR20,
+      };
+      if (tIdx === calendar.length - 1) {
+        finalRaw[g] = dayRawG[g];
+      }
+    }
+    if (seriesOut && alignIdxMap) {
+      const ai = alignIdxMap.get(d);
+      if (ai !== undefined) {
+        const dRanked = groups
+          .filter((gg) => dayRawG[gg] && dayRawG[gg].n_stocks > 0)
+          .sort((a, b) => {
+            const aNone = dayRawG[a].ret20 === null ? 1 : 0;
+            const bNone = dayRawG[b].ret20 === null ? 1 : 0;
+            if (aNone !== bNone) return aNone - bNone;
+            const av = -(dayRawG[a].ret20 !== null ? dayRawG[a].ret20 : -999.0);
+            const bv = -(dayRawG[b].ret20 !== null ? dayRawG[b].ret20 : -999.0);
+            if (av !== bv) return av - bv;
+            return a < b ? -1 : a > b ? 1 : 0;
+          });
+        const dTot = dRanked.length;
+        const dIdx = dRanked.indexOf(group);
+        if (dTot >= 2 && dIdx >= 0) {
+          const dRank = dIdx + 1;
+          const dGd = dayRawG[group];
+          const dBr = Number(dGd.breadth20);
+          const dR60 = dGd.ret60;
+          const topKD = Number(pol.rot_top_k);
+          if (
+            dRank > topKD &&
+            (dBr < Number(pol.rot_weak_breadth_entry) || (dR60 !== null && dR60 < Number(pol.rot_weak_ret60_entry)))
+          ) {
+            seriesOut.rot_entry_block[ai] = 1;
+          }
+          if (dRank > topKD && dBr < Number(pol.rot_hold_weak_breadth)) {
+            seriesOut.rot_hold_weak[ai] = 1;
+          }
+        }
+      }
+    }
+  }
+
+  const ranked = groups
+    .filter((g) => finalRaw[g] && finalRaw[g].n_stocks > 0)
+    .sort((a, b) => {
+      const aNone = finalRaw[a].ret20 === null ? 1 : 0;
+      const bNone = finalRaw[b].ret20 === null ? 1 : 0;
+      if (aNone !== bNone) return aNone - bNone;
+      const av = -(finalRaw[a].ret20 !== null ? finalRaw[a].ret20 : -999.0);
+      const bv = -(finalRaw[b].ret20 !== null ? finalRaw[b].ret20 : -999.0);
+      if (av !== bv) return av - bv;
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
+  const rsTotal = ranked.length;
+  const rankIdx = ranked.indexOf(group);
+  if (rankIdx < 0) {
+    return fallback("板块样本不足，按个股原生风控执行");
+  }
+  const rsRank = rankIdx + 1;
+  const gd = finalRaw[group];
+  const lastD = calendar[calendar.length - 1];
+  const ti = dmaps[slug][lastD];
+  if (ti === undefined) {
+    return fallback("目标股最新日缺数据，按个股原生风控执行");
+  }
+
+  const oLast = techs[slug].opens[ti];
+  const cLast = techs[slug].closes[ti];
+  const maLast = techs[slug].ma20[ti];
+  const vrLast = techs[slug].volRatio[ti];
+  const r20Last = techs[slug].ret20[ti];
+  const isBreakout = cLast > oLast && vrLast >= 1.3 && maLast > 0 && cLast > maLast;
+
+  const perStkR20 = gd.per_stk_r20;
+  let isLeader = false;
+  let isLaggard = false;
+  if (perStkR20.length >= 2) {
+    const sortedP = perStkR20.slice().sort((a, b) => {
+      if (b[1] !== a[1]) return b[1] - a[1];
+      return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
+    });
+    isLeader = sortedP[0][0] === slug;
+    isLaggard = sortedP[sortedP.length - 1][0] === slug;
+  } else if (perStkR20.length === 1 && r20Last !== null && r20Last > 0) {
+    isLeader = true;
+  }
+
+  let stockRole = "mid";
+  if (isBreakout) stockRole = "breakout";
+  else if (isLeader) stockRole = "leader";
+  else if (isLaggard) stockRole = "laggard";
+
+  const sR20 = gd.ret20;
+  const sR60 = gd.ret60;
+  const breadth = Number(gd.breadth20);
+  const isTurn = Boolean(gd.is_turn);
+
+  const topK = Number(pol.rot_top_k);
+  const weakEntry =
+    rsTotal >= 2 &&
+    rsRank > topK &&
+    (breadth < Number(pol.rot_weak_breadth_entry) || (sR60 !== null && sR60 < Number(pol.rot_weak_ret60_entry)));
+  const holdWeak = rsTotal >= 2 && rsRank > topK && breadth < Number(pol.rot_hold_weak_breadth);
+  const trimFrac = holdWeak ? Number(pol.rot_trim_fraction) : 0.0;
+  const tightenMult = holdWeak ? Number(pol.rot_tighten_mult) : 1.0;
+
+  let riskStatus;
+  let actionNote;
+  if (weakEntry) {
+    riskStatus = "弱板块半仓";
+    if (holdWeak) {
+      actionNote = `${groupLabel} RS ${rsRank}/${rsTotal} 偏弱（宽度 ${pyRound(breadth * 100, 1).toFixed(1)}%）：照常保留买卖点，新开仓控半仓(50%)；满仓首次转弱时减半，持仓止损/吊灯距离收紧30%`;
+    } else {
+      actionNote = `${groupLabel} RS ${rsRank}/${rsTotal} 偏弱：照常保留买卖点，新开仓控半仓(50%)，持仓止损距离不变`;
+    }
+  } else if (holdWeak) {
+    riskStatus = "新开半仓，持仓收紧止盈";
+    actionNote = `${groupLabel} RS ${rsRank}/${rsTotal} 宽度 ${pyRound(breadth * 100, 1).toFixed(1)}% < 50%：新开半仓，满仓首次转弱时减半，持仓止损/吊灯距离收紧30%`;
+  } else if (isTurn && (stockRole === "breakout" || stockRole === "leader")) {
+    riskStatus = "正常开仓";
+    actionNote = `${groupLabel} 触发由弱转强拐点且个股为${ROLE_CN[stockRole]}：正常仓位执行`;
+  } else {
+    riskStatus = "正常开仓";
+    if (rsTotal < 2) {
+      actionNote = `${groupLabel} 单板块样本模式（${ROLE_CN[stockRole]}），按个股原生风控执行`;
+    } else {
+      actionNote = `${groupLabel} RS ${rsRank}/${rsTotal} · 宽度 ${pyRound(breadth * 100, 1).toFixed(1)}% · ${ROLE_CN[stockRole]}：正常开仓`;
+    }
+  }
+
+  return {
+    group,
+    group_label: groupLabel,
+    as_of: lastD,
+    rs_rank: rsRank,
+    rs_total: rsTotal,
+    n_stocks: Number(gd.n_stocks),
+    ret20_pct: sR20 !== null ? pyRound(sR20 * 100, 2) : null,
+    ret60_pct: sR60 !== null ? pyRound(sR60 * 100, 2) : null,
+    breadth20: pyRound(breadth, 4),
+    breadth20_pct: pyRound(breadth * 100, 1),
+    is_sector_turn: isTurn,
+    stock_role: stockRole,
+    stock_role_cn: ROLE_CN[stockRole],
+    entry_size_mult: weakEntry || holdWeak ? 0.5 : 1.0,
+    entry_blocked: false,
+    hold_tighten: Boolean(holdWeak),
+    trim_fraction: trimFrac,
+    tighten_mult: tightenMult,
+    risk_status: riskStatus,
+    policy_version: String(pol.rot_policy_version),
+    degraded: rsTotal < 2,
+    action_note_cn: actionNote,
+  };
+}
 
 function computeStockRegimeCol(closes, isDividendStock = false) {
   const n = closes.length;
@@ -1539,7 +1907,39 @@ function computeStockRegimeCol(closes, isDividendStock = false) {
     const m20R = ma20C[i];
     const m60R = ma60C[i];
     const slpR = m60Slp[i];
-    if (cR > 0 && m60R > 0 && cR < m60R && m20R < m60R && slpR < -0.005) {
+    let isRecede = false;
+    if (
+      !isDividendStock &&
+      i >= 20 &&
+      cR > 0 &&
+      m60R > 0 &&
+      cR < m60R &&
+      m20R >= m60R &&
+      cR < m20R &&
+      slpR < -0.005 &&
+      ma20C[i - 5] > 0 &&
+      m20R / ma20C[i - 5] - 1 < 0
+    ) {
+      const lo120 = i < 119 ? 0 : i - 119;
+      let hi120 = 0;
+      let pIdx = lo120;
+      for (let j = lo120; j <= i; j += 1) {
+        if (closes[j] > hi120) {
+          hi120 = closes[j];
+          pIdx = j;
+        }
+      }
+      let preLo = hi120;
+      const loPre = pIdx < 90 ? 0 : pIdx - 90;
+      for (let j = loPre; j <= pIdx; j += 1) {
+        if (closes[j] > 0 && closes[j] < preLo) preLo = closes[j];
+      }
+      const run120 = preLo > 0 ? hi120 / preLo - 1 : 0;
+      const dd120 = hi120 > 0 ? cR / hi120 - 1 : 0;
+      if (run120 >= 0.65 && dd120 <= -0.18) isRecede = true;
+    }
+
+    if ((cR > 0 && m60R > 0 && cR < m60R && m20R < m60R && slpR < -0.005) || isRecede) {
       regCol[i] = "bear";
     } else if (isDividendStock) {
       regCol[i] = "dividend";
@@ -1571,6 +1971,10 @@ function computeAdaptiveExitSeries({
   rnd,
   sniperBuyFlags = null,
   isDividendStock = false,
+  rotEntryBlockCol = null,
+  rotHoldWeakCol = null,
+  trimFlagsOut = null,
+  posFracOut = null,
 }) {
   const n = closes.length;
   const exitFlags = new Array(n).fill(0);
@@ -1631,8 +2035,21 @@ function computeAdaptiveExitSeries({
   let entryPx = 0;
   let entryAtr = 0.025;
   let entryReg = "bull";
+  let entryQc = false;
   let peakPx = 0;
   let pendingReason = null;
+  let trimmed = false;
+  let posFrac = 0.0;
+  const rotTightenMult = Number(ADAPTIVE_EXIT_POLICY.rot_tighten_mult ?? 0.7);
+  const rotTrimFrac = Number(ADAPTIVE_EXIT_POLICY.rot_trim_fraction ?? 0.5);
+  if (Array.isArray(trimFlagsOut)) {
+    trimFlagsOut.length = n;
+    trimFlagsOut.fill(0);
+  }
+  if (Array.isArray(posFracOut)) {
+    posFracOut.length = n;
+    posFracOut.fill(0.0);
+  }
 
   for (let i = startIdx; i < n; i += 1) {
     const cI = closes[i];
@@ -1642,8 +2059,9 @@ function computeAdaptiveExitSeries({
     const fi = atOpen && i > 0 ? i - 1 : i;
     const curReg = !atOpen || i > 0 ? regCol[fi] : (isDividendStock ? "dividend" : "bull");
     const isHfB = buyFlags[i] === 1;
-    const isLfB = sniperBuyFlags !== null ? sniperBuyFlags[i] === 1 : isHfB;
-    const isB = curReg === "bear" ? isLfB : isHfB;
+    const isB = isHfB;
+    const isRotWeakEntry = Boolean(ADAPTIVE_EXIT_POLICY.rot_enabled && rotEntryBlockCol && rotEntryBlockCol[fi] === 1);
+    const isRotWeak = Boolean(ADAPTIVE_EXIT_POLICY.rot_enabled && rotHoldWeakCol && rotHoldWeakCol[fi] === 1);
     const isS = !isHfB && sellFlags[i] === 1;
     const canSell = isAshare ? i > entryI : i > entryI || (i === entryI && atOpen);
 
@@ -1682,6 +2100,11 @@ function computeAdaptiveExitSeries({
         stagDays = 15;
       }
 
+      if (isRotWeak) {
+        initD *= rotTightenMult;
+        trD *= rotTightenMult;
+      }
+
       let stopPx = entryPx * (1 - initD);
       let stopTag = "stop_init_atr";
 
@@ -1699,6 +2122,12 @@ function computeAdaptiveExitSeries({
           stopPx = trPx;
           stopTag = "stop_chandelier_trail";
         }
+      }
+
+      const qcReady = atOpen ? holdLen >= 2 : holdLen >= 1;
+      if (entryQc && qcReady && checkPx < entryPx && entryPx > stopPx) {
+        stopPx = entryPx;
+        stopTag = "stop_crash_quick_cut";
       }
 
       let exitNow = false;
@@ -1732,10 +2161,20 @@ function computeAdaptiveExitSeries({
         exitFlags[i] = 1;
         exitReasons[i] = reason;
         inPos = false;
+        entryQc = false;
         pendingReason = null;
         peakPx = 0;
-      } else if (!atOpen && cI > peakPx) {
-        peakPx = cI;
+        trimmed = false;
+        posFrac = 0.0;
+      } else {
+        if (isRotWeak && !trimmed && !isLimDn(i)) {
+          trimmed = true;
+          posFrac = Math.max(0.0, 1.0 - rotTrimFrac);
+          if (Array.isArray(trimFlagsOut)) trimFlagsOut[i] = 1;
+        }
+        if (!atOpen && cI > peakPx) {
+          peakPx = cI;
+        }
       }
     } else if (!inPos && isB) {
       if (!isLimUp(i)) {
@@ -1744,8 +2183,17 @@ function computeAdaptiveExitSeries({
         entryPx = refPx;
         entryAtr = atOpen ? (i > 0 ? atr20C[i - 1] : 0.025) : atr20C[i];
         entryReg = curReg;
+        const czEntry = crashRiskZCol[i] !== null ? Number(crashRiskZCol[i]) : 0;
+        entryQc = Boolean(!isDividendStock && czEntry >= 0.9);
         peakPx = atOpen ? oI : cI;
         pendingReason = null;
+        if (isRotWeakEntry || isRotWeak) {
+          trimmed = true;
+          posFrac = Math.max(0.0, 1.0 - rotTrimFrac);
+        } else {
+          trimmed = false;
+          posFrac = 1.0;
+        }
       }
     }
 
@@ -1762,12 +2210,13 @@ function computeAdaptiveExitSeries({
       let wSlot = Math.min(vtW, slotRbW);
       if (entryReg === "bear") wSlot = Math.min(wSlot, 0.55);
       if (czI !== null && czI >= crashDampZ) wSlot = Math.min(wSlot, 0.25);
-      dynWCol[i] = rnd(wSlot, 3);
+      dynWCol[i] = rnd(wSlot * posFrac, 3);
 
       let wPort = Math.min(maxCap, 0.016 / stopDW);
       if (entryReg === "bear") wPort *= 0.75;
       if (czI !== null && czI >= crashDampZ) wPort *= 0.65;
-      portWCol[i] = rnd(wPort, 4);
+      portWCol[i] = rnd(wPort * posFrac, 4);
+      if (Array.isArray(posFracOut)) posFracOut[i] = pyRound(posFrac, 2);
     }
   }
 
@@ -1884,6 +2333,9 @@ function evalGlobalCrashRisk(crashBundle, x38, dateIso) {
 export function requiredSymbolsForStock(slug) {
   const cfg = STOCK_REGISTRY[slug];
   const extraPeers = (SECTOR_AND_PEER_SPECS[slug]?.peers || []).map((p) => p.symbol);
+  const rotSyms = Object.keys(ROTATION_GROUPS)
+    .filter((k) => Boolean(STOCK_REGISTRY[k]))
+    .map((k) => STOCK_REGISTRY[k].symbol);
   const seen = new Set([
     ...cfg.local_symbols,
     ...cfg.macro_symbols,
@@ -1891,6 +2343,7 @@ export function requiredSymbolsForStock(slug) {
     ...US_CORE_MACRO_SYMBOLS,
     ...SECTOR_ARCHETYPE_EXTRA_SYMBOLS,
     ...extraPeers,
+    ...rotSyms,
   ]);
   return [...seen];
 }
@@ -3425,6 +3878,51 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
   const dynWeightCol = new Array(n).fill(0);
   let inPosRisk = false;
 
+  // Strictly causal low-volume breakout veto (confirmed 5L/5R swing high + vol_ratio20 < 1.0)
+  const lowVolBoBar = new Array(n).fill(0);
+  let lastSh = NaN;
+  for (let k = 10; k < n; k += 1) {
+    const p = k - 5;
+    const hp = highs[p] !== null && Number.isFinite(highs[p]) && highs[p] > 0 ? highs[p] : NaN;
+    if (Number.isFinite(hp)) {
+      let isUniqMax = true;
+      for (let j = p - 5; j <= p + 5; j += 1) {
+        if (j === p) continue;
+        const hj = highs[j] !== null && Number.isFinite(highs[j]) && highs[j] > 0 ? highs[j] : NaN;
+        if (!Number.isFinite(hj) || hj >= hp) {
+          isUniqMax = false;
+          break;
+        }
+      }
+      if (isUniqMax) lastSh = hp;
+    }
+    if (
+      Number.isFinite(lastSh) &&
+      closes[k] > lastSh &&
+      closes[k - 1] <= lastSh &&
+      k >= 19 &&
+      volumes[k] !== null &&
+      volumes[k] > 0
+    ) {
+      let pvSum = 0;
+      let pvCnt = 0;
+      for (let j = k - 19; j <= k; j += 1) {
+        if (volumes[j] !== null && volumes[j] > 0) {
+          pvSum += Number(volumes[j]);
+          pvCnt += 1;
+        }
+      }
+      if (pvCnt >= 10) {
+        const volAvg = pvSum / pvCnt;
+        if (volAvg > 0 && Number(volumes[k]) / volAvg < 1.0) {
+          lowVolBoBar[k] = 1;
+        }
+      }
+    }
+  }
+  const lowVolBoPreCol = new Array(n).fill(0);
+  for (let k = 1; k < n; k += 1) lowVolBoPreCol[k] = lowVolBoBar[k - 1];
+
   const ret1RawArr = new Array(n).fill(0);
   const trRawArr = new Array(n).fill(0);
   for (let k = 1; k < n; k += 1) {
@@ -3562,7 +4060,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
 
         const baseTrig = Boolean(compTrigCol[i] || calCpiCol[i] || calNfpCol[i]);
         const confirmed = volConfirmCol[i] >= 1 || oversoldExemptCol[i] >= 1;
-        const vetoed = Boolean(tnxVetoCol[i] || gapVetoCol[i]);
+        const vetoed = Boolean(tnxVetoCol[i] || gapVetoCol[i] || lowVolBoPreCol[i]);
         const rb = opens[i] > 0 && ((baseTrig && confirmed) || Boolean(huijinBuyCol[i])) && !vetoed ? 1 : 0;
         const rs = opens[i] > 0 && !rb && Boolean(sellCompCol[i]) && shortResCol[i] >= 1 ? 1 : 0;
         ruleBuyFlags[i] = rb;
@@ -3828,7 +4326,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
         const qLfBuy = quantileSorted(priorHistSorted, lfBq);
         const qHfSell = quantileSorted(sellHistSorted, hfSq);
         const qLfSell = quantileSorted(sellHistSorted, lfSq);
-        const mlVetoNow = Boolean(tnxVetoCol[i] || lkAct || aVeto || crashVetoNow);
+        const mlVetoNow = Boolean(tnxVetoCol[i] || lkAct || aVeto || crashVetoNow || lowVolBoPreCol[i]);
         if (!mlVetoNow && sc >= qHfBuy) hfBuyFlags[i] = 1;
         if (!mlVetoNow && sc >= qLfBuy) lfBuyFlags[i] = 1;
         if (!hfBuyFlags[i] && scSell >= qHfSell) hfSellFlags[i] = 1;
@@ -3837,7 +4335,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
         if (tailBundle && !isHk) {
           const qHfBuyT = quantileSorted(tailHistSorted, hfBq);
           const qLfBuyT = quantileSorted(tailHistSorted, lfBq);
-          const tailVetoNow = Boolean(mlVetoNow || tailLimUpCol[i] === 1);
+          const tailVetoNow = Boolean(mlVetoNow || tailLimUpCol[i] === 1 || lowVolBoBar[i] === 1);
           if (!tailVetoNow && tailScI >= qHfBuyT) tailHfBuyFlags[i] = 1;
           if (!tailVetoNow && tailScI >= qLfBuyT) tailLfBuyFlags[i] = 1;
           if (!tailHfBuyFlags[i] && scSell >= qHfSell) tailHfSellFlags[i] = 1;
@@ -3896,6 +4394,20 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
   const maxCapCfg = Number(cfg.single_stock_max_weight);
   const isDivStock = String(archName || "").includes("dividend") || targetSym === "600900.SS" || targetSym === "601872.SS";
   const [regimeCodeCol] = computeStockRegimeCol(closes, isDivStock);
+  const rotSeriesBox = {};
+  const sectorRotation = computeSectorRotation(slug, rowsBySym, {
+    cutoffIso: dates[lastI],
+    targetRows: closedRows,
+    alignDates: dates,
+    seriesOut: rotSeriesBox,
+  });
+  const rotEntryBlockCol = rotSeriesBox.rot_entry_block || new Array(n).fill(0);
+  const rotHoldWeakCol = rotSeriesBox.rot_hold_weak || new Array(n).fill(0);
+  const hfTrimFlags = new Array(n).fill(0);
+  const hfPosFracCol = new Array(n).fill(0);
+  const tailTrimFlags = new Array(n).fill(0);
+  const tailPosFracCol = new Array(n).fill(0);
+
   const [hfExitFlags, hfExitReasons, dynWeightOut, portWeightCol] = computeAdaptiveExitSeries({
     targetSym,
     opens,
@@ -3915,6 +4427,10 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
     rnd,
     sniperBuyFlags: lfBuyFlags,
     isDividendStock: isDivStock,
+    rotEntryBlockCol,
+    rotHoldWeakCol,
+    trimFlagsOut: hfTrimFlags,
+    posFracOut: hfPosFracCol,
   });
   const [tailExitFlags, tailExitReasons, tailDynWeightOut, tailPortWeightCol] = computeAdaptiveExitSeries({
     targetSym,
@@ -3935,6 +4451,10 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
     rnd,
     sniperBuyFlags: tailLfBuyFlags,
     isDividendStock: isDivStock,
+    rotEntryBlockCol,
+    rotHoldWeakCol,
+    trimFlagsOut: tailTrimFlags,
+    posFracOut: tailPosFracCol,
   });
   for (let i = 0; i < n; i += 1) {
     dynWeightCol[i] = dynWeightOut[i];
@@ -4239,6 +4759,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
     rnd,
   });
 
+
   const sigLast = Number.isFinite(sig20[lastI]) && sig20[lastI] > 0 ? sig20[lastI] : 0.022;
   const annVol = sigLast * Math.sqrt(252);
   const tgtVol = cfg.target_portfolio_vol;
@@ -4267,7 +4788,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
     chandelierTrailPct = rnd(Math.min(12.0, Math.max(6.0, 2.2 * atrLast * 100)), 1);
     stagDaysLast = 10;
     regimeLabel = "空头防守期";
-    regimePlaybook = "仅接低频狙击 · 反弹快锁止盈";
+    regimePlaybook = "紧止损 · 反弹快锁止盈";
   } else if (liveReg === "bull") {
     stopDistLast = Math.min(0.14, Math.max(0.06, 2.8 * atrLast));
     breakevenTriggerPct = rnd(Math.min(11.0, 2.2 * atrLast * 100), 1);
@@ -4436,7 +4957,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
     risk_budget_pct: 1.6,
     sector_cap_pct: 45.0,
     drift_tripped: false,
-    summary_cn: `【${regimeLabel}】风控仓位上限 ≤${rnd(activeCap * 100, 0)}%（止损 -${rnd(stopLossPct, 1).toFixed(1)}% · 吊灯止盈 -${rnd(chandelierTrailPct, 1).toFixed(1)}% · ${stagTxtLast}）`,
+    summary_cn: `【${regimeLabel}】风控仓位上限 ≤${rnd(activeCap * 100, 0)}%（止损 -${rnd(stopLossPct, 1).toFixed(1)}% · 吊灯止盈 -${rnd(chandelierTrailPct, 1).toFixed(1)}% · ${stagTxtLast}${sectorRotation.rs_rank !== null && sectorRotation.rs_total >= 2 ? ` · 轮动 RS ${sectorRotation.rs_rank}/${sectorRotation.rs_total} ${sectorRotation.risk_status}` : ""}）`,
   };
 
   const hfSigNow = hfBuyFlags[lastI] ? "BUY" : hfSellFlags[lastI] ? "SELL" : "HOLD";
@@ -4549,6 +5070,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       : null,
     sector_analysis: sectorAnalysis,
     peer_analysis: peerAnalysis,
+    sector_rotation: sectorRotation,
     bands,
     reference: benchRefStats(hfBuyFlags),
     reference_rule: benchRefStats(ruleBuyFlags),
@@ -4564,6 +5086,12 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       sell_flag: hfSellFlags,
       exit_flag: hfExitFlags,
       exit_reason: hfExitReasons,
+      trim_flag: hfTrimFlags,
+      pos_frac: hfPosFracCol,
+      tail_trim_flag: tailTrimFlags,
+      tail_pos_frac: tailPosFracCol,
+      rot_entry_block: rotEntryBlockCol,
+      rot_hold_weak: rotHoldWeakCol,
       portfolio_weight: portWeightCol,
       sniper_buy_flag: lfBuyFlags,
       sniper_sell_flag: lfSellFlags,
@@ -4633,6 +5161,8 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
     gates: {
       tnx_surge_veto: Boolean(tnxVetoCol[lastI]),
       open_gap_or_stretch_veto: Boolean(gapVetoCol[lastI]),
+      low_vol_breakout_veto: Boolean(lowVolBoPreCol[lastI]),
+      low_vol_breakout_tail_veto: Boolean(lowVolBoBar[lastI]),
       lockup_veto: Boolean(lockupFlags[lastI]),
       next_lockup: nextLk,
     },

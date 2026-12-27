@@ -1,0 +1,7 @@
+{
+  "0_baseline_b2s": ["sellSignal"],
+  "QC": ["quickCut"],
+  "UR": ["firstProfit"],
+  "R5": ["redFive"],
+  "adaptive": ["aiStopParams", "aiStopLine"]
+}

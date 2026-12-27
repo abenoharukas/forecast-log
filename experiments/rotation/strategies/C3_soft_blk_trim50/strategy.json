@@ -1,0 +1,9 @@
+{
+  "kind": "research",
+  "mode": "soft",
+  "weak_entry_action": "block",
+  "hold_weak_mode": "and",
+  "tighten_mult": 0.7,
+  "trim_fraction": 0.5,
+  "prefer_turn_role": true
+}

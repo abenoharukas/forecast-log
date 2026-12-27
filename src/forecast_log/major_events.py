@@ -493,6 +493,23 @@ def load_major_events(root: Path, market: str = "spy") -> dict[str, Any]:
                 ret1d_by_day[iso] = (c / prev_close) - 1.0
             prev_close = c
 
+    # Prefer company-specific news stored in SQLite `news` table when available
+    from forecast_log.company_news import COMPANY_NEWS_CONFIG, load_company_events
+
+    if mkt in COMPANY_NEWS_CONFIG:
+        company_items = load_company_events(root, mkt, trading_dates, ret1d_by_day)
+        if company_items:
+            payload = {
+                "ok": True,
+                "market": mkt,
+                "symbol": symbol,
+                "scope": "company",
+                "count": len(company_items),
+                "items": company_items,
+            }
+            _CACHE[mkt] = (sig, payload)
+            return payload
+
     items: list[dict[str, Any]] = []
     landmark_bar_dates: set[str] = set()
 

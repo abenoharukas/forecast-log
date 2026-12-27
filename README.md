@@ -2,6 +2,12 @@
 
 Point-in-time market forecasting, cross-asset signal validation, gated LLM agent evaluation, and multi-agent policy simulation—built with strict anti-leakage cutoffs (`as_of`) so every probability and signal is scored against out-of-sample reality.
 
+## 策略研究
+
+[策略插件与组合实验](experiments/README.md) · 查看可用组合 `.venv/bin/python -m experiments.portfolio list`。
+
+[板块轮动策略目录](experiments/rotation/README.md) 收录各方案的配置、实验结果、未启用原因和切换命令。运行 `.venv/bin/python -m experiments.rotation list` 查看当前选择。
+
 ## Quick Start
 
 ```bash

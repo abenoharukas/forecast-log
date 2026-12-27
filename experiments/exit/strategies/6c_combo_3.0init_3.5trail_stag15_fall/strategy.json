@@ -1,0 +1,15 @@
+{
+  "init_atr_mult": 3.0,
+  "init_min_pct": 0.065,
+  "init_max_pct": 0.145,
+  "be_trigger_atr": 2.2,
+  "be_lock_pct": 0.008,
+  "trail_trigger_atr": 3.2,
+  "trail_atr_mult": 3.5,
+  "trail_min_pct": 0.09,
+  "trail_max_pct": 0.185,
+  "stag_days": 15,
+  "stag_ceil_pct": -0.005,
+  "stag_require_ma20_falling": true,
+  "stop_exec_mode": "close"
+}

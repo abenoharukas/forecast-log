@@ -1,0 +1,5 @@
+{
+  "mode": "equal_slot",
+  "max_single_weight": 0.2,
+  "sector_cap_weight": 1.0
+}

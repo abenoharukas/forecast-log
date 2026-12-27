@@ -1,0 +1,35 @@
+{
+  "labels": {
+    "semi": "半导体/存储/算力",
+    "pcb_hw": "PCB/果链/电子材料",
+    "ai_soft": "AI软件/云计算",
+    "def_other": "红利/航运/医疗/非纯科技"
+  },
+  "groups": {
+    "xiangnong": "semi",
+    "haiguang": "semi",
+    "changxin": "semi",
+    "tongfu": "semi",
+    "baiwei": "semi",
+    "zhaoyi": "semi",
+    "jingce": "semi",
+    "changdian": "semi",
+    "saiwei": "semi",
+    "jushi": "pcb_hw",
+    "hudian": "pcb_hw",
+    "dongshan": "pcb_hw",
+    "lixun": "pcb_hw",
+    "pengding": "pcb_hw",
+    "shenghong": "pcb_hw",
+    "guojifucai": "pcb_hw",
+    "fenghua": "pcb_hw",
+    "shuguang": "ai_soft",
+    "changshan": "ai_soft",
+    "wangsu": "ai_soft",
+    "minimax": "ai_soft",
+    "changjiang": "def_other",
+    "zhaoshang": "def_other",
+    "jiuan": "def_other",
+    "sanhua": "def_other"
+  }
+}

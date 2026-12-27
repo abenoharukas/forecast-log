@@ -1,0 +1,6 @@
+{
+  "profit_first": true,
+  "ignore_signal_sell": true,
+  "fixed_hold_days": 5,
+  "rule": "R5"
+}

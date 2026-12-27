@@ -1,0 +1,17 @@
+{
+  "init_atr_mult": 2.8,
+  "init_min_pct": 0.06,
+  "init_max_pct": 0.14,
+  "be_trigger_atr": 2.2,
+  "be_lock_pct": 0.008,
+  "trail_trigger_atr": 3.2,
+  "trail_atr_mult": 3.4,
+  "trail_min_pct": 0.088,
+  "trail_max_pct": 0.18,
+  "stag_days": 15,
+  "stag_ceil_pct": 0.0,
+  "stag_require_ma20_falling": true,
+  "cooldown_days": 3,
+  "cooldown_fast_stop_only": true,
+  "stop_exec_mode": "close"
+}

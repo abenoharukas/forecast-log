@@ -1424,8 +1424,10 @@ def _limit_pct_ashare(sym: str) -> float | None:
     return 0.095
 
 
+_ROTATION = json.loads(Path(__file__).with_name("rotation.json").read_text(encoding="utf-8"))
+
 ADAPTIVE_EXIT_POLICY: dict[str, Any] = {
-    "version": "adaptive-regime-v2",
+    "version": "adaptive-regime-v3",
     "init_stop_atr_mult": 2.8,
     "init_stop_min_pct": 6.0,
     "init_stop_max_pct": 14.0,
@@ -1451,11 +1453,310 @@ ADAPTIVE_EXIT_POLICY: dict[str, Any] = {
     "bear_trail_min_pct": 6.0,
     "bear_trail_max_pct": 12.0,
     "bear_stagnation_days": 10,
-    "bear_require_sniper_buy": True,
+    "bear_require_sniper_buy": False,
+    "recede_runup_120d_min": 0.65,
+    "recede_drawdown_120d_min": 0.18,
+    "crash_quick_cut_z": 0.90,
     "dividend_disable_stagnation": True,
     "risk_budget_pct": 1.6,
     "sector_cap_pct": 45.0,
+    **_ROTATION["policy"],
 }
+
+ROTATION_GROUP_LABELS = _ROTATION["labels"]
+ROTATION_GROUPS = _ROTATION["groups"]
+
+_ROLE_CN: dict[str, str] = {
+    "breakout": "放量先锋",
+    "leader": "龙头",
+    "mid": "中段",
+    "laggard": "弱势补涨",
+}
+
+
+def compute_sector_rotation(
+    slug: str,
+    rows_by_sym: dict[str, list[dict[str, Any]]],
+    *,
+    cutoff_iso: str,
+    target_rows: list[dict[str, Any]] | None = None,
+    align_dates: list[str] | None = None,
+    series_out: dict[str, list[int]] | None = None,
+) -> dict[str, Any]:
+    """Compute strictly point-in-time (<= cutoff_iso) sector rotation metrics and soft-rotation risk status.
+
+    Gracefully degrades when a stock is unknown (defaults to `def_other`) or when peer/group
+    history is sparse (falls back to native per-stock risk controls without raising).
+    """
+    group = ROTATION_GROUPS.get(slug, "def_other")
+    group_label = ROTATION_GROUP_LABELS.get(group, ROTATION_GROUP_LABELS["def_other"])
+    pol = ADAPTIVE_EXIT_POLICY
+
+    if series_out is not None and align_dates is not None:
+        series_out["rot_entry_block"] = [0] * len(align_dates)
+        series_out["rot_hold_weak"] = [0] * len(align_dates)
+
+    def _fallback(note: str) -> dict[str, Any]:
+        return {
+            "group": group,
+            "group_label": group_label,
+            "as_of": cutoff_iso,
+            "rs_rank": None,
+            "rs_total": 0,
+            "n_stocks": 0,
+            "ret20_pct": None,
+            "ret60_pct": None,
+            "breadth20": None,
+            "breadth20_pct": None,
+            "is_sector_turn": False,
+            "stock_role": "mid",
+            "stock_role_cn": _ROLE_CN["mid"],
+            "entry_size_mult": 1.0,
+            "entry_blocked": False,
+            "hold_tighten": False,
+            "trim_fraction": 0.0,
+            "tighten_mult": 1.0,
+            "risk_status": "正常开仓",
+            "policy_version": str(pol["rot_policy_version"]),
+            "degraded": True,
+            "action_note_cn": note,
+        }
+
+    if not pol["rot_enabled"]:
+        return _fallback("板块轮动已关闭")
+
+    # Collect strictly <= cutoff_iso bars for all known stocks present in rows_by_sym
+    techs: dict[str, dict[str, Any]] = {}
+    dmaps: dict[str, dict[str, int]] = {}
+    date_set: set[str] = set()
+
+    candidate_slugs = list(ROTATION_GROUPS.keys())
+    if slug not in ROTATION_GROUPS:
+        candidate_slugs.append(slug)
+
+    for s in candidate_slugs:
+        if s == slug and target_rows is not None:
+            raw = target_rows
+        else:
+            cfg_s = STOCK_REGISTRY.get(s)
+            if not cfg_s:
+                continue
+            raw = rows_by_sym.get(cfg_s["symbol"]) or []
+        bars = [r for r in raw if r.get("date") and str(r["date"]) <= cutoff_iso and float(r.get("close") or 0.0) > 0.0]
+        if not bars:
+            continue
+        opens = [float(r.get("open") or r["close"]) for r in bars]
+        closes = [float(r["close"]) for r in bars]
+        vols = [float(r.get("volume") or 0.0) for r in bars]
+        dates_s = [str(r["date"]) for r in bars]
+        m = len(closes)
+        ma20 = [0.0] * m
+        ret20: list[float | None] = [None] * m
+        ret60: list[float | None] = [None] * m
+        vol_ratio = [1.0] * m
+        for i in range(m):
+            lo_m = max(0, i - 19)
+            wc = [x for x in closes[lo_m : i + 1] if x > 0.0]
+            ma20[i] = sum(wc) / len(wc) if wc else closes[i]
+            if i >= 20 and closes[i - 20] > 0.0 and closes[i] > 0.0:
+                ret20[i] = closes[i] / closes[i - 20] - 1.0
+            if i >= 60 and closes[i - 60] > 0.0 and closes[i] > 0.0:
+                ret60[i] = closes[i] / closes[i - 60] - 1.0
+            if i >= 20:
+                pv = [v for v in vols[i - 20 : i] if v > 0.0]
+                if pv and vols[i] > 0.0:
+                    vol_ratio[i] = vols[i] / (sum(pv) / len(pv))
+        dm: dict[str, int] = {}
+        for i, d in enumerate(dates_s):
+            dm[d] = i
+            date_set.add(d)
+        techs[s] = {"opens": opens, "closes": closes, "ma20": ma20, "ret20": ret20, "ret60": ret60, "vol_ratio": vol_ratio}
+        dmaps[s] = dm
+
+    if not date_set or slug not in techs:
+        return _fallback("板块样本不足，按个股原生风控执行")
+
+    calendar = sorted(date_set)
+    groups = list(ROTATION_GROUP_LABELS.keys())
+    group_slugs: dict[str, list[str]] = {g: [] for g in groups}
+    for s in techs:
+        g = ROTATION_GROUPS.get(s, "def_other")
+        group_slugs.setdefault(g, []).append(s)
+
+    ret20_hist: dict[str, list[float | None]] = {g: [] for g in groups}
+    last_turn_t: dict[str, int] = {g: -999 for g in groups}
+    final_raw: dict[str, dict[str, Any]] = {}
+    align_idx_map = {dd: idx for idx, dd in enumerate(align_dates)} if align_dates is not None else None
+
+    for t_idx, d in enumerate(calendar):
+        day_raw_g: dict[str, dict[str, Any]] = {}
+        for g in groups:
+            r20s: list[float] = []
+            r60s: list[float] = []
+            above_ma = 0
+            n_ma = 0
+            per_stk_r20: list[tuple[str, float]] = []
+            for s in group_slugs.get(g, []):
+                i = dmaps[s].get(d)
+                if i is None:
+                    continue
+                c = techs[s]["closes"][i]
+                ma = techs[s]["ma20"][i]
+                if ma > 0.0:
+                    n_ma += 1
+                    if c > ma:
+                        above_ma += 1
+                r20 = techs[s]["ret20"][i]
+                r60 = techs[s]["ret60"][i]
+                if r20 is not None:
+                    r20s.append(r20)
+                    per_stk_r20.append((s, r20))
+                if r60 is not None:
+                    r60s.append(r60)
+
+            s_r20 = (sum(r20s) / len(r20s)) if r20s else None
+            s_r60 = (sum(r60s) / len(r60s)) if r60s else None
+            breadth = (above_ma / n_ma) if n_ma > 0 else 0.5
+
+            hist = ret20_hist[g]
+            prev_r20 = hist[-1] if hist else None
+            is_turn = False
+            if s_r20 is not None and prev_r20 is not None and prev_r20 < 0.0 and s_r20 >= 0.0:
+                recent = [x for x in hist[-10:] if x is not None]
+                if recent and min(recent) <= -0.03 and (t_idx - last_turn_t[g]) >= 20:
+                    is_turn = True
+                    last_turn_t[g] = t_idx
+            hist.append(s_r20)
+
+            day_raw_g[g] = {
+                "ret20": s_r20,
+                "ret60": s_r60,
+                "breadth20": breadth,
+                "is_turn": is_turn,
+                "n_stocks": n_ma,
+                "per_stk_r20": per_stk_r20,
+            }
+            if t_idx == len(calendar) - 1:
+                final_raw[g] = day_raw_g[g]
+
+        if series_out is not None and align_idx_map is not None:
+            ai = align_idx_map.get(d)
+            if ai is not None:
+                d_ranked = sorted(
+                    [gg for gg in groups if day_raw_g[gg]["n_stocks"] > 0],
+                    key=lambda gg: (day_raw_g[gg]["ret20"] is None, -(day_raw_g[gg]["ret20"] if day_raw_g[gg]["ret20"] is not None else -999.0), gg),
+                )
+                d_tot = len(d_ranked)
+                if d_tot >= 2 and group in d_ranked:
+                    d_rank = d_ranked.index(group) + 1
+                    d_gd = day_raw_g[group]
+                    d_br = float(d_gd["breadth20"])
+                    d_r60 = d_gd["ret60"]
+                    top_k_d = int(pol["rot_top_k"])
+                    if d_rank > top_k_d and (d_br < float(pol["rot_weak_breadth_entry"]) or (d_r60 is not None and d_r60 < float(pol["rot_weak_ret60_entry"]))):
+                        series_out["rot_entry_block"][ai] = 1
+                    if d_rank > top_k_d and d_br < float(pol["rot_hold_weak_breadth"]):
+                        series_out["rot_hold_weak"][ai] = 1
+
+    ranked = sorted(
+        [g for g in groups if final_raw.get(g, {}).get("n_stocks", 0) > 0],
+        key=lambda g: (final_raw[g]["ret20"] is None, -(final_raw[g]["ret20"] if final_raw[g]["ret20"] is not None else -999.0), g),
+    )
+    rs_total = len(ranked)
+    if group not in ranked:
+        return _fallback("板块样本不足，按个股原生风控执行")
+    rs_rank = ranked.index(group) + 1
+    gd = final_raw[group]
+    last_d = calendar[-1]
+    ti = dmaps[slug].get(last_d)
+    if ti is None:
+        return _fallback("目标股最新日缺数据，按个股原生风控执行")
+
+    o_last = techs[slug]["opens"][ti]
+    c_last = techs[slug]["closes"][ti]
+    ma_last = techs[slug]["ma20"][ti]
+    vr_last = techs[slug]["vol_ratio"][ti]
+    r20_last = techs[slug]["ret20"][ti]
+    is_breakout = (c_last > o_last) and (vr_last >= 1.3) and (ma_last > 0.0) and (c_last > ma_last)
+
+    per_stk_r20 = gd["per_stk_r20"]
+    is_leader = False
+    is_laggard = False
+    if len(per_stk_r20) >= 2:
+        sorted_p = sorted(per_stk_r20, key=lambda x: (-x[1], x[0]))
+        is_leader = sorted_p[0][0] == slug
+        is_laggard = sorted_p[-1][0] == slug
+    elif len(per_stk_r20) == 1 and r20_last is not None and r20_last > 0.0:
+        is_leader = True
+
+    if is_breakout:
+        stock_role = "breakout"
+    elif is_leader:
+        stock_role = "leader"
+    elif is_laggard:
+        stock_role = "laggard"
+    else:
+        stock_role = "mid"
+
+    s_r20 = gd["ret20"]
+    s_r60 = gd["ret60"]
+    breadth = float(gd["breadth20"])
+    is_turn = bool(gd["is_turn"])
+
+    # Soft rotation conditions (only enforce rank filter when >= 2 groups present)
+    top_k = int(pol["rot_top_k"])
+    weak_entry = (
+        rs_total >= 2
+        and rs_rank > top_k
+        and (breadth < float(pol["rot_weak_breadth_entry"]) or (s_r60 is not None and s_r60 < float(pol["rot_weak_ret60_entry"])))
+    )
+    hold_weak = rs_total >= 2 and rs_rank > top_k and breadth < float(pol["rot_hold_weak_breadth"])
+    trim_frac = float(pol["rot_trim_fraction"]) if hold_weak else 0.0
+    tighten_mult = float(pol["rot_tighten_mult"]) if hold_weak else 1.0
+
+    if weak_entry:
+        risk_status = "弱板块半仓"
+        if hold_weak:
+            action_note = f"{group_label} RS {rs_rank}/{rs_total} 偏弱（宽度 {round(breadth * 100.0, 1):.1f}%）：照常保留买卖点，新开仓控半仓(50%)；满仓首次转弱时减半，持仓止损/吊灯距离收紧30%"
+        else:
+            action_note = f"{group_label} RS {rs_rank}/{rs_total} 偏弱：照常保留买卖点，新开仓控半仓(50%)，持仓止损距离不变"
+    elif hold_weak:
+        risk_status = "新开半仓，持仓收紧止盈"
+        action_note = f"{group_label} RS {rs_rank}/{rs_total} 宽度 {round(breadth * 100.0, 1):.1f}% < 50%：新开半仓，满仓首次转弱时减半，持仓止损/吊灯距离收紧30%"
+    elif is_turn and stock_role in ("breakout", "leader"):
+        risk_status = "正常开仓"
+        action_note = f"{group_label} 触发由弱转强拐点且个股为{_ROLE_CN[stock_role]}：正常仓位执行"
+    else:
+        risk_status = "正常开仓"
+        if rs_total < 2:
+            action_note = f"{group_label} 单板块样本模式（{_ROLE_CN[stock_role]}），按个股原生风控执行"
+        else:
+            action_note = f"{group_label} RS {rs_rank}/{rs_total} · 宽度 {round(breadth * 100.0, 1):.1f}% · {_ROLE_CN[stock_role]}：正常开仓"
+
+    return {
+        "group": group,
+        "group_label": group_label,
+        "as_of": last_d,
+        "rs_rank": rs_rank,
+        "rs_total": rs_total,
+        "n_stocks": int(gd["n_stocks"]),
+        "ret20_pct": round(s_r20 * 100.0, 2) if s_r20 is not None else None,
+        "ret60_pct": round(s_r60 * 100.0, 2) if s_r60 is not None else None,
+        "breadth20": round(breadth, 4),
+        "breadth20_pct": round(breadth * 100.0, 1),
+        "is_sector_turn": is_turn,
+        "stock_role": stock_role,
+        "stock_role_cn": _ROLE_CN[stock_role],
+        "entry_size_mult": 0.5 if weak_entry or hold_weak else 1.0,
+        "entry_blocked": False,
+        "hold_tighten": bool(hold_weak),
+        "trim_fraction": trim_frac,
+        "tighten_mult": tighten_mult,
+        "risk_status": risk_status,
+        "policy_version": str(pol["rot_policy_version"]),
+        "degraded": bool(rs_total < 2),
+        "action_note_cn": action_note,
+    }
 
 
 def _compute_stock_regime_col(closes: list[float], is_dividend_stock: bool = False) -> tuple[list[str], list[float], list[float]]:
@@ -1489,7 +1790,37 @@ def _compute_stock_regime_col(closes: list[float], is_dividend_stock: bool = Fal
         m20_r = ma20_c[i]
         m60_r = ma60_c[i]
         slp_r = m60_slp[i]
-        if c_r > 0 and m60_r > 0 and c_r < m60_r and m20_r < m60_r and slp_r < -0.005:
+        is_recede = False
+        if (
+            not is_dividend_stock
+            and i >= 20
+            and c_r > 0
+            and m60_r > 0
+            and c_r < m60_r
+            and m20_r >= m60_r
+            and c_r < m20_r
+            and slp_r < -0.005
+            and ma20_c[i - 5] > 0
+            and (m20_r / ma20_c[i - 5] - 1.0) < 0.0
+        ):
+            lo120 = 0 if i < 119 else (i - 119)
+            hi120 = 0.0
+            p_idx = lo120
+            for j in range(lo120, i + 1):
+                if closes[j] > hi120:
+                    hi120 = closes[j]
+                    p_idx = j
+            pre_lo = hi120
+            lo_pre = 0 if p_idx < 90 else (p_idx - 90)
+            for j in range(lo_pre, p_idx + 1):
+                if 0 < closes[j] < pre_lo:
+                    pre_lo = closes[j]
+            run120 = (hi120 / pre_lo - 1.0) if pre_lo > 0 else 0.0
+            dd120 = (c_r / hi120 - 1.0) if hi120 > 0 else 0.0
+            if run120 >= 0.65 and dd120 <= -0.18:
+                is_recede = True
+
+        if (c_r > 0 and m60_r > 0 and c_r < m60_r and m20_r < m60_r and slp_r < -0.005) or is_recede:
             reg_col[i] = "bear"
         elif is_dividend_stock:
             reg_col[i] = "dividend"
@@ -1519,6 +1850,10 @@ def _compute_adaptive_exit_series(
     at_open: bool,
     sniper_buy_flags: list[int] | None = None,
     is_dividend_stock: bool = False,
+    rot_entry_block_col: list[int] | None = None,
+    rot_hold_weak_col: list[int] | None = None,
+    trim_flags_out: list[int] | None = None,
+    pos_frac_out: list[float] | None = None,
 ) -> tuple[list[int], list[str | None], list[float], list[float]]:
     n = len(closes)
     exit_flags = [0] * n
@@ -1576,8 +1911,17 @@ def _compute_adaptive_exit_series(
     entry_px = 0.0
     entry_atr = 0.025
     entry_reg = "bull"
+    entry_qc = False
     peak_px = 0.0
     pending_reason: str | None = None
+    trimmed = False
+    pos_frac = 0.0
+    rot_tighten_mult = float(ADAPTIVE_EXIT_POLICY.get("rot_tighten_mult", 0.70))
+    rot_trim_frac = float(ADAPTIVE_EXIT_POLICY.get("rot_trim_fraction", 0.50))
+    if trim_flags_out is not None:
+        trim_flags_out[:] = [0] * n
+    if pos_frac_out is not None:
+        pos_frac_out[:] = [0.0] * n
 
     for i in range(start_idx, n):
         c_i = closes[i]
@@ -1588,8 +1932,9 @@ def _compute_adaptive_exit_series(
         fi = (i - 1) if (at_open and i > 0) else i
         cur_reg = reg_col[fi] if (not at_open or i > 0) else ("dividend" if is_dividend_stock else "bull")
         is_hf_b = buy_flags[i] == 1
-        is_lf_b = (sniper_buy_flags[i] == 1) if sniper_buy_flags is not None else is_hf_b
-        is_b = is_lf_b if cur_reg == "bear" else is_hf_b
+        is_b = is_hf_b
+        is_rot_weak_entry = bool(ADAPTIVE_EXIT_POLICY["rot_enabled"] and rot_entry_block_col is not None and rot_entry_block_col[fi] == 1)
+        is_rot_weak = bool(ADAPTIVE_EXIT_POLICY["rot_enabled"] and rot_hold_weak_col is not None and rot_hold_weak_col[fi] == 1)
         is_s = (not is_hf_b) and (sell_flags[i] == 1)
         can_sell = (i > entry_i) if is_ashare else (i > entry_i or (i == entry_i and at_open))
 
@@ -1621,6 +1966,10 @@ def _compute_adaptive_exit_series(
                 tr_d = min(0.170, max(0.085, 3.2 * eff_atr))
                 stag_days = 15
 
+            if is_rot_weak:
+                init_d *= rot_tighten_mult
+                tr_d *= rot_tighten_mult
+
             stop_px = entry_px * (1.0 - init_d)
             stop_tag = "stop_init_atr"
 
@@ -1635,6 +1984,11 @@ def _compute_adaptive_exit_series(
                 if tr_px > stop_px:
                     stop_px = tr_px
                     stop_tag = "stop_chandelier_trail"
+
+            qc_ready = (hold_len >= 2) if at_open else (hold_len >= 1)
+            if entry_qc and qc_ready and check_px < entry_px and entry_px > stop_px:
+                stop_px = entry_px
+                stop_tag = "stop_crash_quick_cut"
 
             exit_now = False
             reason = ""
@@ -1666,10 +2020,19 @@ def _compute_adaptive_exit_series(
                 exit_flags[i] = 1
                 exit_reasons[i] = reason
                 in_pos = False
+                entry_qc = False
                 pending_reason = None
                 peak_px = 0.0
-            elif (not at_open) and c_i > peak_px:
-                peak_px = c_i
+                trimmed = False
+                pos_frac = 0.0
+            else:
+                if is_rot_weak and (not trimmed) and (not _is_lim_dn(i)):
+                    trimmed = True
+                    pos_frac = max(0.0, 1.0 - rot_trim_frac)
+                    if trim_flags_out is not None:
+                        trim_flags_out[i] = 1
+                if (not at_open) and c_i > peak_px:
+                    peak_px = c_i
         elif (not in_pos) and is_b:
             if not _is_lim_up(i):
                 in_pos = True
@@ -1677,8 +2040,16 @@ def _compute_adaptive_exit_series(
                 entry_px = ref_px
                 entry_atr = (atr20_c[i - 1] if i > 0 else 0.025) if at_open else atr20_c[i]
                 entry_reg = cur_reg
+                cz_entry = float(crash_risk_z_col[i]) if crash_risk_z_col[i] is not None else 0.0
+                entry_qc = bool((not is_dividend_stock) and cz_entry >= 0.90)
                 peak_px = o_i if at_open else c_i
                 pending_reason = None
+                if is_rot_weak_entry or is_rot_weak:
+                    trimmed = True
+                    pos_frac = max(0.0, 1.0 - rot_trim_frac)
+                else:
+                    trimmed = False
+                    pos_frac = 1.0
 
         if in_pos:
             v20_i = float(vol20_ann_col[i]) if (vol20_ann_col[i] is not None and float(vol20_ann_col[i]) > 0) else 0.25
@@ -1696,14 +2067,16 @@ def _compute_adaptive_exit_series(
                 w_slot = min(w_slot, 0.55)
             if cz_i is not None and cz_i >= crash_damp_z:
                 w_slot = min(w_slot, 0.25)
-            dyn_w_col[i] = round(w_slot, 3)
+            dyn_w_col[i] = round(w_slot * pos_frac, 3)
 
             w_port = min(max_cap, 0.016 / stop_d_w)
             if entry_reg == "bear":
                 w_port *= 0.75
             if cz_i is not None and cz_i >= crash_damp_z:
                 w_port *= 0.65
-            port_w_col[i] = round(w_port, 4)
+            port_w_col[i] = round(w_port * pos_frac, 4)
+            if pos_frac_out is not None:
+                pos_frac_out[i] = round(pos_frac, 2)
 
     return exit_flags, exit_reasons, dyn_w_col, port_w_col
 
@@ -1931,6 +2304,7 @@ def _eval_archetype_scores(arch_obj: dict[str, Any], x32: list[float], date_iso:
 def required_symbols_for_stock(slug: str) -> tuple[str, ...]:
     cfg = STOCK_REGISTRY[slug]
     extra_peers = tuple(p["symbol"] for p in (SECTOR_AND_PEER_SPECS.get(slug, {}).get("peers") or ()))
+    rot_syms = tuple(STOCK_REGISTRY[k]["symbol"] for k in ROTATION_GROUPS if k in STOCK_REGISTRY)
     seen: dict[str, None] = {}
     for s in (
         *cfg["local_symbols"],
@@ -1939,6 +2313,7 @@ def required_symbols_for_stock(slug: str) -> tuple[str, ...]:
         *US_CORE_MACRO_SYMBOLS,
         *SECTOR_ARCHETYPE_EXTRA_SYMBOLS,
         *extra_peers,
+        *rot_syms,
     ):
         seen[s] = None
     return tuple(seen.keys())
@@ -3285,6 +3660,40 @@ def compute_stock_signals_from_rows(
     dyn_weight_col = [0.0] * n
     in_pos_risk = False
 
+    # Strictly causal low-volume breakout veto (confirmed 5L/5R swing high + vol_ratio20 < 1.0)
+    low_vol_bo_bar = [0] * n
+    last_sh = float("nan")
+    for k in range(10, n):
+        p = k - 5
+        hp = highs[p] if (highs[p] is not None and math.isfinite(highs[p]) and highs[p] > 0.0) else float("nan")
+        if math.isfinite(hp):
+            is_uniq_max = True
+            for j in range(p - 5, p + 6):
+                if j == p:
+                    continue
+                hj = highs[j] if (highs[j] is not None and math.isfinite(highs[j]) and highs[j] > 0.0) else float("nan")
+                if not math.isfinite(hj) or hj >= hp:
+                    is_uniq_max = False
+                    break
+            if is_uniq_max:
+                last_sh = hp
+        if (
+            math.isfinite(last_sh)
+            and closes[k] > last_sh
+            and closes[k - 1] <= last_sh
+            and k >= 19
+            and volumes[k] is not None
+            and volumes[k] > 0
+        ):
+            pv = [float(volumes[j]) for j in range(k - 19, k + 1) if volumes[j] is not None and volumes[j] > 0]
+            if len(pv) >= 10:
+                vol_avg = sum(pv) / len(pv)
+                if vol_avg > 0.0 and (float(volumes[k]) / vol_avg) < 1.0:
+                    low_vol_bo_bar[k] = 1
+    low_vol_bo_pre_col = [0] * n
+    for k in range(1, n):
+        low_vol_bo_pre_col[k] = low_vol_bo_bar[k - 1]
+
     # Strictly causal (<= T-1) daily return & true-range series for Regime/Vol + Crash-Risk features
     ret1_raw_arr = [0.0] * n
     tr_raw_arr = [0.0] * n
@@ -3404,7 +3813,7 @@ def compute_stock_signals_from_rows(
 
                 base_trig = bool(comp_trig_col[i] or cal_cpi_col[i] or cal_nfp_col[i])
                 confirmed = vol_confirm_col[i] >= 1 or oversold_exempt_col[i] >= 1
-                vetoed = bool(tnx_veto_col[i] or gap_veto_col[i])
+                vetoed = bool(tnx_veto_col[i] or gap_veto_col[i] or low_vol_bo_pre_col[i])
                 rb = int(opens[i] > 0 and ((base_trig and confirmed) or bool(huijin_buy_col[i])) and not vetoed)
                 rs = int(opens[i] > 0 and not rb and bool(sell_comp_col[i]) and short_res_col[i] >= 1)
                 rule_buy_flags[i] = rb
@@ -3624,7 +4033,7 @@ def compute_stock_signals_from_rows(
                 q_lf_buy = _quantile_sorted(prior_hist_sorted, lf_bq)
                 q_hf_sell = _quantile_sorted(sell_hist_sorted, hf_sq)
                 q_lf_sell = _quantile_sorted(sell_hist_sorted, lf_sq)
-                ml_veto_now = bool(tnx_veto_col[i] or lk_act or a_veto or crash_veto_now)
+                ml_veto_now = bool(tnx_veto_col[i] or lk_act or a_veto or crash_veto_now or low_vol_bo_pre_col[i])
                 if not ml_veto_now and sc >= q_hf_buy:
                     hf_buy_flags[i] = 1
                 if not ml_veto_now and sc >= q_lf_buy:
@@ -3638,7 +4047,7 @@ def compute_stock_signals_from_rows(
                 if tail_bundle is not None and not is_hk:
                     q_hf_buy_t = _quantile_sorted(tail_hist_sorted, hf_bq)
                     q_lf_buy_t = _quantile_sorted(tail_hist_sorted, lf_bq)
-                    tail_veto_now = bool(ml_veto_now or tail_lim_up_col[i] == 1)
+                    tail_veto_now = bool(ml_veto_now or tail_lim_up_col[i] == 1 or low_vol_bo_bar[i] == 1)
                     if not tail_veto_now and tail_sc_i >= q_hf_buy_t:
                         tail_hf_buy_flags[i] = 1
                     if not tail_veto_now and tail_sc_i >= q_lf_buy_t:
@@ -3691,6 +4100,22 @@ def compute_stock_signals_from_rows(
     max_cap_cfg = float(cfg["single_stock_max_weight"])
     is_div_stock = ("dividend" in (arch_name or "")) or (target_sym in ("600900.SS", "601872.SS"))
     regime_code_col, _, _ = _compute_stock_regime_col(closes, is_div_stock)
+    rot_series_box: dict[str, list[int]] = {}
+    sector_rotation = compute_sector_rotation(
+        slug,
+        rows_by_sym,
+        cutoff_iso=dates[last_i],
+        target_rows=closed_rows,
+        align_dates=dates,
+        series_out=rot_series_box,
+    )
+    rot_entry_block_col = rot_series_box.get("rot_entry_block", [0] * n)
+    rot_hold_weak_col = rot_series_box.get("rot_hold_weak", [0] * n)
+    hf_trim_flags: list[int] = [0] * n
+    hf_pos_frac_col: list[float] = [0.0] * n
+    tail_trim_flags: list[int] = [0] * n
+    tail_pos_frac_col: list[float] = [0.0] * n
+
     hf_exit_flags, hf_exit_reasons, dyn_weight_col, port_weight_col = _compute_adaptive_exit_series(
         target_sym=target_sym,
         opens=opens,
@@ -3709,6 +4134,10 @@ def compute_stock_signals_from_rows(
         at_open=True,
         sniper_buy_flags=lf_buy_flags,
         is_dividend_stock=is_div_stock,
+        rot_entry_block_col=rot_entry_block_col,
+        rot_hold_weak_col=rot_hold_weak_col,
+        trim_flags_out=hf_trim_flags,
+        pos_frac_out=hf_pos_frac_col,
     )
     tail_exit_flags, tail_exit_reasons, tail_dyn_weight_col, tail_port_weight_col = _compute_adaptive_exit_series(
         target_sym=target_sym,
@@ -3728,6 +4157,10 @@ def compute_stock_signals_from_rows(
         at_open=False,
         sniper_buy_flags=tail_lf_buy_flags,
         is_dividend_stock=is_div_stock,
+        rot_entry_block_col=rot_entry_block_col,
+        rot_hold_weak_col=rot_hold_weak_col,
+        trim_flags_out=tail_trim_flags,
+        pos_frac_out=tail_pos_frac_col,
     )
 
     degraded_factors = [factor_keys[j] for j in range(5) if not math.isfinite(z_cols[j][last_i])]
@@ -4005,6 +4438,7 @@ def compute_stock_signals_from_rows(
         hit_1_5_col=hit_1_5_col,
     )
 
+
     sig_last = sig20[last_i] if (math.isfinite(sig20[last_i]) and sig20[last_i] > 0) else 0.022
     ann_vol = sig_last * math.sqrt(252.0)
     tgt_vol = float(cfg["target_portfolio_vol"])
@@ -4027,7 +4461,7 @@ def compute_stock_signals_from_rows(
         chandelier_trail_pct = round(min(12.0, max(6.0, 2.2 * atr_last * 100.0)), 1)
         stag_days_last = 10
         regime_label = "空头防守期"
-        regime_playbook = "仅接低频狙击 · 反弹快锁止盈"
+        regime_playbook = "紧止损 · 反弹快锁止盈"
     elif live_reg == "bull":
         stop_dist_last = min(0.140, max(0.060, 2.8 * atr_last))
         breakeven_trigger_pct = round(min(11.0, 2.2 * atr_last * 100.0), 1)
@@ -4193,7 +4627,13 @@ def compute_stock_signals_from_rows(
         "drift_tripped": False,
         "summary_cn": (
             f"【{regime_label}】风控仓位上限 ≤{round(active_cap * 100.0)}%（止损 -{stop_loss_pct:.1f}% · "
-            f"吊灯止盈 -{chandelier_trail_pct:.1f}% · {stag_txt_last}）"
+            f"吊灯止盈 -{chandelier_trail_pct:.1f}% · {stag_txt_last}"
+            + (
+                f" · 轮动 RS {sector_rotation['rs_rank']}/{sector_rotation['rs_total']} {sector_rotation['risk_status']}"
+                if sector_rotation.get("rs_rank") is not None and sector_rotation.get("rs_total", 0) >= 2
+                else ""
+            )
+            + "）"
         ),
     }
 
@@ -4318,6 +4758,7 @@ def compute_stock_signals_from_rows(
         ),
         "sector_analysis": sector_analysis,
         "peer_analysis": peer_analysis,
+        "sector_rotation": sector_rotation,
         "bands": bands,
         "reference": _bench_ref_stats(hf_buy_flags),
         "reference_rule": _bench_ref_stats(rule_buy_flags),
@@ -4335,6 +4776,12 @@ def compute_stock_signals_from_rows(
             "sell_flag": hf_sell_flags,
             "exit_flag": hf_exit_flags,
             "exit_reason": hf_exit_reasons,
+            "trim_flag": hf_trim_flags,
+            "pos_frac": hf_pos_frac_col,
+            "tail_trim_flag": tail_trim_flags,
+            "tail_pos_frac": tail_pos_frac_col,
+            "rot_entry_block": rot_entry_block_col,
+            "rot_hold_weak": rot_hold_weak_col,
             "portfolio_weight": port_weight_col,
             "sniper_buy_flag": lf_buy_flags,
             "sniper_sell_flag": lf_sell_flags,
@@ -4404,6 +4851,8 @@ def compute_stock_signals_from_rows(
         "gates": {
             "tnx_surge_veto": bool(tnx_veto_col[last_i]),
             "open_gap_or_stretch_veto": bool(gap_veto_col[last_i]),
+            "low_vol_breakout_veto": bool(low_vol_bo_pre_col[last_i]),
+            "low_vol_breakout_tail_veto": bool(low_vol_bo_bar[last_i]),
             "lockup_veto": bool(lockup_flags[last_i]),
             "next_lockup": next_lk,
         },

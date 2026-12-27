@@ -1,0 +1,7 @@
+{
+  "mode": "risk_budget",
+  "max_single_weight": 0.22,
+  "risk_budget_pct": 0.016,
+  "sector_cap_weight": 0.45,
+  "crash_damp_enable": true
+}

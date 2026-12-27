@@ -1,0 +1,9 @@
+{
+  "kind": "runtime",
+  "mode": "soft",
+  "weak_entry_action": "half",
+  "hold_weak_mode": "and",
+  "tighten_mult": 0.7,
+  "trim_fraction": 0.5,
+  "half_on_hold": true
+}

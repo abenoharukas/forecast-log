@@ -33,3 +33,8 @@ deploy/seed/
 artifacts/ml_champion/*.pt
 artifacts/ml_champion/*.parquet
 artifacts/ml_champion/*.npz
+
+# Local historical inputs and generated runs. Curated strategy reports live in experiments/.
+artifacts/ml_champion/docs_25_rotation_cache.pkl
+artifacts/ml_champion/rotation_runs/
+artifacts/ml_champion/strategy_runs/

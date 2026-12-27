@@ -1,0 +1,6 @@
+{
+  "kind": "research",
+  "mode": "soft",
+  "weak_entry_action": "half",
+  "hold_weak_mode": "and"
+}

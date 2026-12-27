@@ -1,0 +1,195 @@
+{
+  "start": "2020-01-02",
+  "end": "2026-12-24",
+  "fee": 0.002,
+  "sessions": 1702,
+  "input": "closed bars",
+  "execution": "same-close approximation",
+  "runtime": {
+    "labels": {
+      "semi": "半导体/存储/算力",
+      "pcb_hw": "PCB/果链/电子材料",
+      "ai_soft": "AI软件/云计算",
+      "def_other": "红利/航运/医疗/非纯科技"
+    },
+    "groups": {
+      "xiangnong": "semi",
+      "haiguang": "semi",
+      "changxin": "semi",
+      "tongfu": "semi",
+      "baiwei": "semi",
+      "zhaoyi": "semi",
+      "jingce": "semi",
+      "changdian": "semi",
+      "saiwei": "semi",
+      "jushi": "pcb_hw",
+      "hudian": "pcb_hw",
+      "dongshan": "pcb_hw",
+      "lixun": "pcb_hw",
+      "pengding": "pcb_hw",
+      "shenghong": "pcb_hw",
+      "guojifucai": "pcb_hw",
+      "fenghua": "pcb_hw",
+      "shuguang": "ai_soft",
+      "changshan": "ai_soft",
+      "wangsu": "ai_soft",
+      "minimax": "ai_soft",
+      "changjiang": "def_other",
+      "zhaoshang": "def_other",
+      "jiuan": "def_other",
+      "sanhua": "def_other"
+    },
+    "policy": {
+      "rot_enabled": true,
+      "rot_policy_version": "half_trim_v1",
+      "rot_top_k": 2,
+      "rot_weak_breadth_entry": 0.35,
+      "rot_weak_ret60_entry": -0.1,
+      "rot_hold_weak_breadth": 0.5,
+      "rot_tighten_mult": 0.7,
+      "rot_trim_fraction": 0.5
+    }
+  },
+  "strategies": {
+    "A_baseline": {
+      "settings": {
+        "name": "A_baseline",
+        "mode": "none",
+        "top_k": 2,
+        "weak_breadth_entry": 0.35,
+        "weak_ret60_entry": -0.1,
+        "weak_entry_action": "block",
+        "hold_weak_mode": "or",
+        "hold_breadth_thr": 0.5,
+        "tighten_mult": 1.0,
+        "trim_fraction": 0.0,
+        "prefer_turn_role": false,
+        "half_on_hold": false
+      },
+      "result": {
+        "valid": true,
+        "end_nav_wan": 4262.217768955314,
+        "tot_ret_pct": 4162.217768955314,
+        "cagr_pct": 71.2481112640622,
+        "max_dd_pct": -36.886750925080435,
+        "sharpe": 2.1114916604266036,
+        "avg_exp_pct": 75.21233869456853,
+        "trades": 572,
+        "win_rate_pct": 48.25174825174825,
+        "ann_turnover_x": 265.9286996559867
+      }
+    },
+    "half_trim_v1": {
+      "settings": {
+        "name": "half_trim_v1",
+        "mode": "soft",
+        "top_k": 2,
+        "weak_breadth_entry": 0.35,
+        "weak_ret60_entry": -0.1,
+        "weak_entry_action": "half",
+        "hold_weak_mode": "and",
+        "hold_breadth_thr": 0.5,
+        "tighten_mult": 0.7,
+        "trim_fraction": 0.5,
+        "prefer_turn_role": false,
+        "half_on_hold": true
+      },
+      "result": {
+        "valid": true,
+        "end_nav_wan": 6034.406699928207,
+        "tot_ret_pct": 5934.406699928207,
+        "cagr_pct": 80.00025157180268,
+        "max_dd_pct": -24.37564448199637,
+        "sharpe": 2.4454219591046895,
+        "avg_exp_pct": 67.5808634880958,
+        "trades": 1024,
+        "win_rate_pct": 50.1953125,
+        "ann_turnover_x": 280.8919018515728
+      }
+    },
+    "half_only": {
+      "settings": {
+        "name": "half_only",
+        "mode": "soft",
+        "top_k": 2,
+        "weak_breadth_entry": 0.35,
+        "weak_ret60_entry": -0.1,
+        "weak_entry_action": "half",
+        "hold_weak_mode": "and",
+        "hold_breadth_thr": 0.5,
+        "tighten_mult": 1.0,
+        "trim_fraction": 0.0,
+        "prefer_turn_role": false,
+        "half_on_hold": false
+      },
+      "result": {
+        "valid": true,
+        "end_nav_wan": 5377.909960622114,
+        "tot_ret_pct": 5277.909960622113,
+        "cagr_pct": 77.05249726814334,
+        "max_dd_pct": -31.848746024775178,
+        "sharpe": 2.259648190084295,
+        "avg_exp_pct": 72.44984554898626,
+        "trades": 670,
+        "win_rate_pct": 49.25373134328358,
+        "ann_turnover_x": 276.2391344446212
+      }
+    },
+    "C3_soft_blk_trim50": {
+      "settings": {
+        "name": "C3_soft_blk_trim50",
+        "mode": "soft",
+        "top_k": 2,
+        "weak_breadth_entry": 0.35,
+        "weak_ret60_entry": -0.1,
+        "weak_entry_action": "block",
+        "hold_weak_mode": "and",
+        "hold_breadth_thr": 0.5,
+        "tighten_mult": 0.7,
+        "trim_fraction": 0.5,
+        "prefer_turn_role": true,
+        "half_on_hold": false
+      },
+      "result": {
+        "valid": true,
+        "end_nav_wan": 3706.4296046862023,
+        "tot_ret_pct": 3606.429604686202,
+        "cagr_pct": 67.85206059828397,
+        "max_dd_pct": -21.669671696581894,
+        "sharpe": 2.378563319013846,
+        "avg_exp_pct": 61.868355137925235,
+        "trades": 909,
+        "win_rate_pct": 49.28492849284928,
+        "ann_turnover_x": 200.46641110311222
+      }
+    },
+    "C5_soft_half_t30_and": {
+      "settings": {
+        "name": "C5_soft_half_t30_and",
+        "mode": "soft",
+        "top_k": 2,
+        "weak_breadth_entry": 0.35,
+        "weak_ret60_entry": -0.1,
+        "weak_entry_action": "half",
+        "hold_weak_mode": "and",
+        "hold_breadth_thr": 0.5,
+        "tighten_mult": 0.7,
+        "trim_fraction": 0.0,
+        "prefer_turn_role": true,
+        "half_on_hold": false
+      },
+      "result": {
+        "valid": true,
+        "end_nav_wan": 7000.279345497862,
+        "tot_ret_pct": 6900.279345497862,
+        "cagr_pct": 83.87264659643479,
+        "max_dd_pct": -27.07589917495955,
+        "sharpe": 2.4089383368480775,
+        "avg_exp_pct": 70.6255819799328,
+        "trades": 750,
+        "win_rate_pct": 51.2,
+        "ann_turnover_x": 345.1178034550197
+      }
+    }
+  }
+}

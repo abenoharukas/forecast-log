@@ -70,6 +70,29 @@ Simulates cross-asset shock transmission across US (`^NDX` / `^VXN`) and China A
 - **Controls**: Switch `^NDX` and `000001.SS`, select date-agnostic policy archetypes or adjust 6 macro shock sliders, compare `rule` / `homogeneous` ablation / live `llm` (`DeepSeek × Qwen`) actor backends, and replay relative anchors or 252-day historical extremes over `3` / `5` / `10` sessions.
 - **Benchmark**: Across `488` macro events (`FOMC`, `CPI`, `NFP`), heterogeneous mandates lift event-day directional hit rate to `57.4%` (vs. `54.7%` homogeneous) and calibrate 5-day volatility propagation (`Brier 0.2467–0.2483`, `ECE <= 0.010`), while unshocked 5-day equity drift remains near coin-flip (`Brier 0.2506`).
 
+<a id="market-isolation"></a>
+## A 股个股与 QQQ 的策略隔离
+
+两个市场共用 `web/points.html` 看板，各自决定如何交易。此前两者都走 `computeAiMergedSignals`，调整个股熊市买点过滤时，共用分支也放行了 QQQ 的普通高频买点。即使预测模型没有变化，实际成交和收益也会变化。
+
+| 范围 | 信号与执行 | 维护边界 |
+|---|---|---|
+| A 股个股 | `stock_signals.py` 与 `deploy/stock_signals.mjs` 生成信号，按个股规则执行 | 保持 Python/JS 一致。T+1、涨停不追、跌停顺延、缩量突破拦截和板块风控限定在适用标的 |
+| QQQ 高频默认 | `resolveChampionFlags` 选择 `fixedFiveSignals`，直接使用 `champion.buy_flag` | 开盘买入，含当天第 5 个交易日收盘卖出。持仓期间不重复买入，忽略中途卖点，未收盘不算已平仓 |
+| QQQ 动态退出对照与低频模式 | 仍复用 `computeAiMergedSignals` | 改动个股参数时必须限定作用范围，保留 QQQ 原有行为。切换对照不得覆盖个股的入场设置 |
+
+QQQ 看板上，点击策略卡片或“选用”即可切换 K 线买卖点。蓝框和“✓ 已选”表示当前策略。第一张卡跟随下方执行方式，只有固定五日模式会标“到期卖”。高频和低频模式的第二张卡“按 AI 建议一买一卖”直接跟随对应频率的原始模型买卖点，持仓中忽略重复买点，不设持有期限或额外止损。未平仓收益按区间末收盘价估算，胜率只统计已平仓交易。
+
+第二张卡的 K 线逐日显示模型原始 BUY 和 SELL，持仓期间的买点、空仓期间的卖点也会保留。顶部显示最新交易日的信号和最近一次 BUY、SELL 日期。图内次数统计全部原始信号，买卖方向按钮只过滤箭头。密集信号逐个画箭头，间隔标字，可悬停查看日期和模拟成交状态。
+
+第一、三、四、五张卡画各自的模拟成交。后三张共用第一张卡的候选买点，持仓时不重复买。不限期见红从次日开始检查收盘净盈利，5 日内见红允许开盘买入当天收盘止盈，见绿即跑按所选止损线或卖点退出。选止损阈值会同时选中“见绿即跑”。同日开盘买入、收盘卖出保留上下两个箭头，点卖出箭头可核对入场日、出场原因和价格。
+
+选策略卡或时间按钮时，按当前回测区间从空仓开始。缩放、平移只改变观察范围，成交箭头保持原日期，第二张卡的模拟成交随图更新，原始信号保持不变。点击“按图回放”可按当前视野重新起算。填写“空仓起点”并点“从这天回放”可固定从指定日期回放至最新交易日，遇休市从下一交易日开始。切卡保留指定起点，点击“按图回放”或时间按钮解除固定。
+
+**验收方法**　修改前后使用同一份行情、信号、区间和费用。分别检查买卖日期、成交价、退出原因、仓位、已平仓笔数和净收益。切换 A 股个股 → QQQ → A 股个股，核对按钮、箭头、持仓提示和收益卡。QQQ 的五日预测允许信号重叠，交易回放只在空仓时买入，每轮扣 0.20%。比较死拿时使用相同入场时点，标明基准是否扣费。
+
+运行 `.venv/bin/python -m pytest -q tests/test_strategy_plugins.py tests/test_exit_and_risk_execution.py`。修改共享动态退出逻辑时，另用固定的 `/api/cross/qqq` 快照回放高频和低频、开盘和尾盘各模式，检查未授权的变化。
+
 ## Active Strategies & Factors (正在生效的策略与因子总表)
 
 所有预测信号严格遵守**盘前零未来函数契约**（交易日 `T` 开盘前仅读取 `bar.date < T AND is_closed = 1` 的已收盘序列 + `Open[T]` 开盘跳空，按 `Open[T] -> Close[T+2] / Close[T+4]` 结算；模型推理 **100% 纯 NumPy、0 条文字新闻入模**）：

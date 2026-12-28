@@ -133,7 +133,7 @@
       padding: 3px 9px; min-block-size: 28px; font-size: 11px; white-space: nowrap;
     }
     .header-dock .back-index-action { border-style: dashed; }
-    .header-dock .back-index-action[hidden] { display: none; }
+    #entry-mode button[hidden], .header-dock .back-index-action[hidden] { display: none; }
     .ui-ico {
       display: inline-block; inline-size: 12px; block-size: 12px;
       flex: none; vertical-align: -0.15em;
@@ -374,6 +374,24 @@
       border-color: color-mix(in oklab, var(--loss) 48%, var(--rule));
       background: color-mix(in oklab, var(--loss) 6%, var(--sheet));
     }
+    .hero-card[data-strategy] { cursor: pointer; }
+    .hero-card[data-strategy]:hover { border-color: var(--blue, #2463ac); }
+    .hero-card.is-selected {
+      outline: 2px solid var(--blue, #2463ac);
+      outline-offset: -2px;
+    }
+    .hero-card.is-selected .hero-card-title { color: var(--ink); }
+    .strategy-choice {
+      flex: none; cursor: pointer; border: 1px solid var(--rule);
+      border-radius: 5px; background: var(--sheet); color: var(--ink);
+      font: inherit; font-weight: 600; font-size: 11px; padding: 3px 6px;
+      white-space: nowrap;
+    }
+    .strategy-choice[aria-pressed="true"] {
+      background: #1758a6; color: white; border-color: #1758a6;
+    }
+    .strategy-choice:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+    .hero-card[data-strategy="qc"] .hero-tag { display: none; }
     .hero-card.is-regime-fit {
       outline: 2px solid color-mix(in oklab, var(--blue, #0284c7) 72%, var(--ink));
       outline-offset: -1px;
@@ -533,6 +551,15 @@
       font-size: 10px; color: var(--muted); margin-inline-start: auto;
       white-space: nowrap;
     }
+    #qqq-model-controls:not([hidden]) {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px;
+      font-size: 11px; color: var(--muted);
+    }
+    #qqq-model-controls input {
+      background: var(--sheet); color: inherit; font: inherit;
+      border: 1px solid var(--rule); border-radius: 4px; padding: 3px;
+    }
+    #qqq-model-controls .toggle { font-size: inherit; }
     .pane-row-util {
       flex-wrap: nowrap; justify-content: flex-start; align-items: center; gap: 10px;
       overflow-x: auto; overflow-y: hidden; scrollbar-width: none; white-space: nowrap;
@@ -1481,6 +1508,7 @@
                 <button class="toggle" type="button" data-dir="sell" aria-pressed="false">Sell</button>
               </span>
               <span class="group" id="entry-mode" role="group" aria-label="买入时机口径" style="display:inline-flex;gap:3px;">
+                <button class="toggle" type="button" data-entry="five" hidden aria-pressed="false" title="QQQ 高频信号日开盘买，含当日第 5 个交易日收盘卖，持仓中不重复买入">开盘买 · 第5日卖</button>
                 <button class="toggle active" type="button" data-entry="close" aria-pressed="true" title="按信号日当天尾盘收盘价 Close[T] 买入，拿满 5 个交易日至 Close[T+5] 平仓">尾盘买</button>
                 <button class="toggle" type="button" data-entry="open" aria-pressed="false" title="按信号日集合竞价开盘价 Open[T] 买入，拿 5 个交易日至 Close[T+4] 平仓">开盘买</button>
               </span>
@@ -1496,6 +1524,12 @@
               <button class="toggle" id="toggle-panel" type="button" aria-controls="side-panel" aria-expanded="true" title="Collapse the side panel">panel &#8250;</button>
             </div>
           </div>
+          <form id="qqq-model-controls" hidden>
+            <label>空仓起点 <input type="date" id="qqq-model-start" required></label>
+            <button type="submit" class="toggle">从这天回放</button>
+            <button type="button" id="qqq-model-reset" class="toggle">按图回放</button>
+            <span id="qqq-model-counts" aria-live="polite"></span>
+          </form>
           <div class="pane-row pane-row-util">
             <span class="sub" id="readout">悬停 K 线查看 OHLC 与 1~5d 结算</span>
             <span class="sub" id="marker-legend"></span>
@@ -1613,6 +1647,7 @@
         setText('#sig-filter button[data-dir="both"]', "买卖", "Buy+Sell");
         setText('#sig-filter button[data-dir="buy"]', "买入", "Buy");
         setText('#sig-filter button[data-dir="sell"]', "卖出", "Sell");
+        setText('#entry-mode button[data-entry="five"]', "开盘买 · 第5日卖", "Open → day 5 close");
         setText('#entry-mode button[data-entry="close"]', "尾盘买", "Close entry");
         setText('#entry-mode button[data-entry="open"]', "开盘买", "Open entry");
         setText('#ranges button[data-span="0"]', "全部", "All");
@@ -2125,7 +2160,13 @@
       let currentData = null;
       let span = 365;
       let signalFilter = "both";
+      let qqqExecution = "five";
+      let standardEntry = "close";
       let entryMode = "close"; // 默认按尾盘收盘价 Close[T] 买入（可一键切换 open 开盘买）
+      let qqqStrategy = "base";
+      let qqqStart = "";
+      let qqqWindow = null;
+      let qqqCutPct = 0;
       let quickCutPct = 0; // 第4策略 T+1 快刀止损阈值（0=见绿即跑，支持切换 -3 / -5）
       const initModeParam = new URLSearchParams(window.location.search).get("mode");
       let engineMode = initModeParam === "low" || initModeParam === "sniper" ? "low" : "high";
@@ -2178,13 +2219,15 @@
       function applySpan() {
         if (!currentData || !currentData.time.length) return;
         const times = currentData.time;
-        if (!span) {
-          chart.timeScale().fitContent();
-          scheduleEvRefresh(true);
-          return;
+        if (!span) chart.timeScale().fitContent();
+        else {
+          const from = barIndexOnOrAfter(times, shiftIso(times[times.length - 1], -span));
+          chart.timeScale().setVisibleLogicalRange({ from, to: times.length - 1 });
         }
-        const from = barIndexOnOrAfter(times, shiftIso(times[times.length - 1], -span));
-        chart.timeScale().setVisibleLogicalRange({ from, to: times.length - 1 });
+        if (shown.selectable && shown.data === currentData) {
+          qqqWindow = getVisibleDateBounds(currentData);
+          applyActiveEngine(currentData, "qqq");
+        }
         scheduleEvRefresh(true);
       }
 
@@ -2244,11 +2287,14 @@
 
         let rangeLabel = dateSpanText || (fromDate.slice(0, 4) + "起");
         const nearRightEdge = i1 >= n - 3;
+        let presetActive = false;
         if (nearRightEdge) {
           if (span === 0 && i0 <= 4) {
+            presetActive = true;
             rangeLabel = fromDate.slice(0, 4) + "起全样本";
           } else if (span > 0) {
             const expI0 = barIndexOnOrAfter(times, shiftIso(times[n - 1], -span));
+            presetActive = Math.abs(i0 - expI0) <= Math.max(2, (n - expI0) * 0.015);
             if (Math.abs(i0 - expI0) <= 6) {
               if (span === 90) rangeLabel = "近3月";
               else if (span === 365) rangeLabel = "近1年";
@@ -2257,7 +2303,7 @@
           }
         }
         if (isInSample) rangeLabel += "·训练期";
-        return { fromDate, toDate, rangeLabel, dateSpanText, isInSample };
+        return { fromDate, toDate, rangeLabel, dateSpanText, isInSample, presetActive, i0, i1 };
       }
       window.getVisibleDateBounds = getVisibleDateBounds;
 
@@ -2266,9 +2312,23 @@
       function refreshVisibleEvViews(force = false) {
         if (!shown || !shown.data || !Array.isArray(shown.data.time) || !shown.data.time.length) return;
         const b = getVisibleDateBounds(shown.data);
-        const key = [b.fromDate, b.toDate, shown.market, engineMode, signalFilter, entryMode].join("|");
+        document.querySelectorAll("#ranges [data-span]").forEach((button) => {
+          const active = Number(button.dataset.span) === span && (shown.market !== "qqq" || b.presetActive);
+          button.classList.toggle("active", active);
+          button.setAttribute("aria-pressed", String(active));
+        });
+        const key = [b.fromDate, b.toDate, b.i0, b.i1, shown.market, engineMode, signalFilter, entryMode, qqqExecution].join("|");
         if (!force && key === lastEvBoundsKey) return;
         lastEvBoundsKey = key;
+        if (shown.book?.model && !qqqStart) {
+          // 只更新模拟成交与区间末估值，保持 K 线的原始信号不动。
+          shown.selected = shown.book.model = qqqModelReplay(shown.data, shown.flags, shown.sellFlags, entryMode, b);
+          if (document.activeElement !== document.querySelector("#qqq-model-start")) {
+            document.querySelector("#qqq-model-start").value = b.fromDate;
+          }
+          renderRegimeBackground();
+          syncPopoverWithMarkers();
+        }
         if (engineMode !== "rules") {
           renderChampionRuleSummary(shown.flags, shown.sellFlags, shown.data, engineMode);
         } else if (typeof window.renderHeroMetricsGrid === "function") {
@@ -2373,17 +2433,150 @@
         return { resolved, hit, fast, hit13, hit35, hit15, base, c3, c5, entryLabel: "入场开" };
       }
 
-      function applyMarkers(flags, sellFlags, data, marketKey) {
+      // 仅回放当前频率的原始模型信号，区间内从空仓开始，不使用到期或风控卖点。
+      function qqqModelReplay(data, baseBuy, baseSell, mode, bounds) {
+        const buy = new Array(data.time.length).fill(0);
+        const sell = new Array(data.time.length).fill(0);
+        sell.atClose = mode === "close";
+        sell.kinds = new Array(data.time.length).fill(null);
+        let holding = false;
+        for (let i = 0; i < data.time.length; i++) {
+          if (data.time[i] < bounds.fromDate || data.time[i] > bounds.toDate) continue;
+          if (sell.atClose && !(data.is_closed?.[i] ?? true)) continue;
+          if (!((sell.atClose ? data.close[i] : data.open[i]) > 0)) continue;
+          const signal = baseBuy.rawBuy[i];
+          if (!holding && signal) {
+            buy[i] = 1;
+            holding = true;
+          } else if (holding && sellSignal(signal, baseSell.rawSell[i])) {
+            sell[i] = 1;
+            sell.kinds[i] = "sell";
+            holding = false;
+          }
+        }
+        const ev = computeExpectedValueSummary(data, buy, sell, {
+          useVisibleRange: false, fromDate: bounds.fromDate, toDate: bounds.toDate, entryMode: mode,
+        });
+        return { buy, sell, stats: ev.buyToSell, bhEndWan: ev.bhEndWan,
+          fromDate: bounds.fromDate, toDate: bounds.toDate, lastIdx: data.time.lastIndexOf(ev.lastDate) };
+      }
+
+      // 在计算每张卡收益的同一次回放中记录成交，避免图表继承区间外的历史仓位。
+      function qqqStrategyBook(data, buy, sell, mode, cut, bounds) {
+        const book = {};
+        for (const key of ["base", "ur", "r5", "qc"]) {
+          book[key] = { buy: new Array(data.time.length).fill(0), sell: new Array(data.time.length).fill(0) };
+          book[key].sell.kinds = new Array(data.time.length).fill(null);
+          book[key].sell.atClose = key === "ur" || key === "r5" || mode === "close" || (key === "base" && !!sell.fixedFive);
+        }
+        book.base.buy.halfEntry = buy.halfEntry;
+        book.base.sell.trim = sell.trim;
+        book.base.sell.posFrac = sell.posFrac;
+        book.summary = computeExpectedValueSummary(data, buy, sell, {
+          entryMode: mode, qcCutPct: cut, ...bounds, book,
+        });
+        book.lastIdx = data.time.lastIndexOf(book.summary.lastDate);
+        return book;
+      }
+
+      function qqqStrategyName(key) {
+        if (key === "model") return "按 AI 建议一买一卖";
+        if (key === "ur") return "不限期见红即卖";
+        if (key === "r5") return "5日内见红即卖";
+        if (key === "qc") return qqqCutPct === 0 ? "见绿即跑" : "跌 " + Math.abs(qqqCutPct) + "% 即跑";
+        if (engineMode === "high" && qqqExecution === "five") return "开盘买 · 第5日卖";
+        return entryMode === "close" ? "尾盘买 · 动态卖" : "开盘买 · 动态卖";
+      }
+
+      function applyMarkers(baseBuy, baseSell, data, marketKey) {
+        const selectable = marketKey === "qqq" && baseBuy?.aiMerged;
+        const hasModel = selectable && engineMode !== "rules" &&
+          Array.isArray(baseBuy.rawBuy) && Array.isArray(baseSell.rawSell);
+        if (selectable && qqqStrategy === "model" && !hasModel) qqqStrategy = "base";
+        const fullBounds = Array.isArray(data?.time) && data.time.length
+          ? { useVisibleRange: false, fromDate: data.time[0], toDate: data.time[data.time.length - 1] }
+          : { useVisibleRange: false };
+        const isModel = hasModel && qqqStrategy === "model";
+        let book = null;
+        if (isModel) {
+          const bounds = qqqStart ? { ...fullBounds, fromDate: qqqStart } : getVisibleDateBounds(data);
+          book = { model: qqqModelReplay(data, baseBuy, baseSell, entryMode, bounds) };
+        } else if (selectable) {
+          const bounds = qqqStart ? { ...fullBounds, fromDate: qqqStart } : (qqqWindow ??= getVisibleDateBounds(data));
+          book = qqqStrategyBook(data, baseBuy, baseSell, entryMode, qqqCutPct, bounds);
+        }
+        const controls = document.querySelector("#qqq-model-controls");
+        if (controls) {
+          controls.hidden = !selectable;
+          if (selectable) {
+            const input = controls.querySelector("input");
+            input.min = fullBounds.fromDate;
+            input.max = fullBounds.toDate;
+            input.value = (book.model || book.summary).fromDate;
+          }
+        }
+        const selected = book?.[qqqStrategy];
+        if (selectable) syncEntryMode();
+        const flags = selected ? selected.buy : baseBuy;
+        const sellFlags = selected ? selected.sell : baseSell;
+
         const cfg = MARKETS[marketKey];
         const mp = markerPalette(fcTheme.palette());
+        const legend = document.querySelector("#marker-legend");
+        if (legend && marketKey === "qqq") {
+          legend.innerHTML = INDEX_LEGEND_HTML;
+          if (isModel) {
+            legend.innerHTML = '<b style="color:' + mp.fast + '">▲ BUY</b><b style="color:' + mp.sellFast +
+              '">▼ SELL</b> 模型信号 · 持仓不重复买入';
+          } else if (selected) {
+            legend.innerHTML = '<b style="color:' + mp.fast + '">▲ ' + (entryMode === "open" ? "开盘买" : "尾盘买") +
+              '</b><b style="color:' + mp.sellFast + '">▼ ' + (sellFlags.atClose ? "收盘卖" : "开盘卖") +
+              '</b> · ' + qqqStrategyName(qqqStrategy);
+          }
+        }
         const markers = [];
         entryOf = {};
         sellEntryOf = {};
         arrowByMarkerId.clear();
+        const buyLabel = selectable ? (entryMode === "open" ? "开盘买" : "尾盘买") : "买";
         const showBuy = signalFilter === "both" || signalFilter === "buy";
         const showSell = signalFilter === "both" || signalFilter === "sell";
 
-        if (showBuy && Array.isArray(flags)) {
+        // AI 卡展示全部原始信号，其余卡展示对应回放的成交。买卖分开遍历，保留同日开盘买、收盘卖。
+        if (selectable) {
+          for (const direction of ["BUY", "SELL"]) {
+            const buy = direction === "BUY";
+            if (buy ? !showBuy : !showSell) continue;
+            const signals = isModel ? (buy ? baseBuy.rawBuy : baseSell.rawSell) : (buy ? flags : sellFlags);
+            const entries = buy ? entryOf : sellEntryOf;
+            let lastLabel = -Infinity;
+            signals.forEach((flag, index) => {
+              const when = data.time[index];
+              if (!flag || !when) return;
+              const markerId = marketKey + ":" + when + ":" + direction;
+              const label = buy ? (flags.halfEntry?.[index] ? "买50%" : buyLabel)
+                : (AI_EXIT_KIND_LABEL[sellFlags.kinds[index]] || "卖出");
+              const atClose = buy ? entryMode === "close" : sellFlags.atClose;
+              entries[when] = index;
+              arrowByMarkerId.set(markerId, {
+                markerId, markerDay: when, marketDay: when, sigDay: when, sigIndex: index,
+                direction, size: 1,
+                execution: isModel ? null : label + (!buy ? (atClose ? " · 收盘" : " · 开盘") : "") +
+                  " " + Number(atClose ? data.close[index] : data.open[index]).toFixed(2),
+                get filled() { return !isModel || Boolean((buy ? book.model.buy : book.model.sell)[index]); },
+              });
+              // 密集信号只间隔标字，每个交易日的箭头和点击详情都保留。
+              const text = isModel ? (index - lastLabel >= 35 ? direction : "") : label;
+              if (text) lastLabel = index;
+              markers.push({
+                id: markerId, time: when, position: buy ? "belowBar" : "aboveBar",
+                shape: buy ? "arrowUp" : "arrowDown", size: 1, color: buy ? mp.fast : mp.sellFast, text,
+              });
+            });
+          }
+        }
+
+        if (!selectable && showBuy && Array.isArray(flags)) {
           flags.forEach((flag, index) => {
             if (!flag) return;
             const when = cfg.markerOnEntryAt ? (data.entry_at[index] || data.time[index]) : data.time[index];
@@ -2426,12 +2619,12 @@
               shape: "arrowUp",
               size,
               color: !hit ? mp.miss : fast ? mp.fast : mp.hit,
-              text: isHalfBuy ? "买50%" : "买",
+              text: isHalfBuy ? "买50%" : buyLabel,
             });
           });
         }
 
-        if (showSell && Array.isArray(sellFlags)) {
+        if (!selectable && showSell && Array.isArray(sellFlags)) {
           sellFlags.forEach((flag, index) => {
             if (!flag) return;
             const when = cfg.markerOnEntryAt ? (data.entry_at[index] || data.time[index]) : data.time[index];
@@ -2500,7 +2693,8 @@
 
         markers.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
         candles.setMarkers(markers);
-        shown = { flags, sellFlags: sellFlags || [], data, market: marketKey };
+        shown = { flags: baseBuy, sellFlags: baseSell || [], data, market: marketKey, selectable, hasModel, book, selected };
+        if (selected) updateQqqStrategyCall(selected, data, isModel ? data.time.length - 1 : book.lastIdx);
         if (typeof syncPopoverWithMarkers === "function") {
           syncPopoverWithMarkers();
         }
@@ -2577,6 +2771,14 @@
         ];
         const volStr = data.volume ? formatVol(data.volume[index]) : null;
         if (volStr) ohlcParts.push("Vol " + volStr);
+        if (shown.selectable) {
+          const signals = ["BUY", "SELL"].map(dir => arrowByMarkerId.get("qqq:" + day + ":" + dir)).filter(Boolean);
+          if (signals.length) {
+            const labels = signals.map(a => a.direction + " · " + (a.execution || (day < shown.selected.fromDate ? "回放起点前" :
+              a.filled ? "模拟成交 " + (entryMode === "open" ? o : c).toFixed(2) : "回放未成交")));
+            return [day, ...labels, ...ohlcParts.slice(1)].join(" · ");
+          }
+        }
         const regInfoHover = computeDataRegimeInfo(data);
         if (regInfoHover && regInfoHover.regimeCol[index]) {
           const rCodeH = regInfoHover.regimeCol[index];
@@ -2613,6 +2815,10 @@
         }
         const sellSig = sellEntryOf[day];
         if (sellSig !== undefined) {
+          if (shown.sellFlags?.fixedFive) {
+            ohlcParts.push(tr("第5日收盘卖出 ", "Day 5 close exit ") + Number(data.close[sellSig]).toFixed(2));
+            return ohlcParts.join(" · ");
+          }
           const out = resolveEntryOutcome(data, sellSig, "SELL", entryMode);
           const { base, c3, c5, resolved, hit, fast } = out;
           const srcDate = shown.market === "ssec" ? data.us_date[sellSig] : data.time[sellSig];
@@ -2740,7 +2946,9 @@
         popEl.classList.toggle("pinned", popoverState.pinned);
 
         if (popTitleEl) {
-          if (mkt === "ssec") {
+          if (arrow.execution) {
+            popTitleEl.textContent = qqqStrategyName(qqqStrategy) + " · " + arrow.marketDay + " " + arrow.execution;
+          } else if (mkt === "ssec") {
             popTitleEl.textContent = "盘前信号（美股 " + arrow.sigDay + " · 宽基T-1）→ A股 " + arrow.marketDay;
           } else if (arrow.markerDay !== arrow.marketDay) {
             popTitleEl.textContent = "信号日 " + arrow.marketDay + " → 次日开盘 " + arrow.markerDay;
@@ -2754,6 +2962,18 @@
         }
 
         popBodyEl.textContent = "";
+
+        if (arrow.execution && arrow.direction === "SELL") {
+          const start = shown.selected.buy.lastIndexOf(1, idx);
+          const entry = entryMode === "open" ? data.open[start] : data.close[start];
+          const exit = shown.selected.sell.atClose ? data.close[idx] : data.open[idx];
+          const net = (exit / entry - 1) * 100 - EV_ROUND_TRIP_FEE_PCT;
+          popBodyEl.textContent = data.time[start] + " " + (entryMode === "open" ? "开盘买" : "尾盘买") +
+            " " + Number(entry).toFixed(2) + " → " + data.time[idx] + " " + arrow.execution +
+            " · 扣费后 " + net.toFixed(2) + "%";
+          popEl.hidden = false;
+          return;
+        }
 
         // ---- Step 1: 参考市场与宏观日历数据 ----
         const step1 = document.createElement("div");
@@ -3067,6 +3287,7 @@
         vmain.className = "sig-verdict-main";
         const sigText = document.createElement("span");
         sigText.textContent = isBuy ? "最终信号：▲ 买入 (BUY)" : "最终信号：▼ 卖出 (SELL)";
+        if (arrow.filled != null) sigText.textContent += arrow.filled ? " · 模拟成交" : " · 回放未成交";
         const popOut = resolveEntryOutcome(data, idx, arrow.direction, entryMode);
         const outBadge = document.createElement("span");
         if (!popOut.resolved) {
@@ -3114,7 +3335,7 @@
           const cmp5 = evalSingleBuy5Strategies(data, idx, data.time.length - 1, activeFlagsPop, activeSellsPop, {
             entryMode,
             mode: engineMode,
-            qcCutPct: quickCutPct,
+            qcCutPct: shown.selectable ? qqqCutPct : quickCutPct,
           });
           if (cmp5) {
             const step5 = document.createElement("div");
@@ -3175,6 +3396,10 @@
         popoverState.activeArrow = arrow;
         if (pin) popoverState.pinned = true;
         positionPopoverAwayFromArrow(arrow, pointX);
+        if (arrow.execution && arrow.direction === "SELL") {
+          renderSignalPopover(arrow, null, false);
+          return;
+        }
 
         const cacheKey = shown.market + "|" + arrow.marketDay + "|" + arrow.sigDay;
         const cached = signalDetailCache.get(cacheKey);
@@ -3759,7 +3984,8 @@
         if (r2 == null) r2 = (lastClose / entryPx - 1) * 100 - fee;
 
         // ③ 不限期见红即卖(死扛)
-        const blockedClose = (j) => limExec != null && j > 0 && closes[j] <= closes[j - 1] * (1 - limExec);
+        const blockedClose = (j) => (data.instrument === "QQQ" && !(data.is_closed?.[j] ?? true)) ||
+          (limExec != null && j > 0 && closes[j] <= closes[j - 1] * (1 - limExec));
         const { net: r3, index: ex3, open: open3 } =
           firstProfit(closes, entryIdx + 1, toIdx, entryPx, fee, blockedClose);
         const { net: r4, index: ex4, open: open4 } =
@@ -3795,9 +4021,14 @@
 
         // 信号已合成风控时①等价于原始一买一卖，去掉冗余的 s2；规则模式下 s2 作为不编号的无止损对照保留
         const mergedSig = Boolean(buyFlags && buyFlags.aiMerged);
+        if (buyFlags?.fixedFive) {
+          ex1 = Math.min(entryIdx + 4, toIdx);
+          open1 = !sellFlags[ex1];
+          r1 = (closes[ex1] / entryPx - 1) * 100 - fee;
+        }
         if (exAnte.chosenKey === "s2") exAnte.chosenKey = "s1";
         const rawItems = [
-          { key: "s1", short: FIVE_STRAT_META.s1.short, ret: r1, exitIdx: ex1, holdDays: Math.max(1, ex1 - entryIdx), isOpen: open1 },
+          { key: "s1", short: FIVE_STRAT_META.s1.short, ret: r1, exitIdx: ex1, holdDays: Math.max(1, ex1 - entryIdx + (buyFlags?.fixedFive ? 1 : 0)), isOpen: open1 },
           ...(mergedSig ? [] : [{ key: "s2", short: FIVE_STRAT_META.s2.short, ret: r2, exitIdx: ex2, holdDays: Math.max(1, ex2 - entryIdx), isOpen: open2 }]),
           { key: "s3", short: FIVE_STRAT_META.s3.short, ret: r3, exitIdx: ex3, holdDays: Math.max(1, ex3 - entryIdx), isOpen: open3 },
           { key: "s4", short: FIVE_STRAT_META.s4.short, ret: r4, exitIdx: ex4, holdDays: Math.max(1, ex4 - entryIdx + (isCloseEntry ? 0 : 1)), isOpen: open4 },
@@ -4063,8 +4294,8 @@
         const visToIdx = Math.min(times.length - 1, Math.ceil(lr.to) + 1);
         const halfStep = Math.max(1, (chart.timeScale().options().barSpacing || 6) * 0.5);
         const isCloseE = (entryMode || "close") === "close";
-        const activeFlagsBg = shown && Array.isArray(shown.flags) ? shown.flags : (data.flag || []);
-        const activeSellsBg = shown && Array.isArray(shown.sellFlags) ? shown.sellFlags : (data.sell_flag || []);
+        const activeFlagsBg = shown.selected?.buy || shown.flags || data.flag || [];
+        const activeSellsBg = shown.selected?.sell || shown.sellFlags || data.sell_flag || [];
         const fmtS = (v, d = 0) => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(d) + "%";
         const HEAD_PAD_PX = 76;
 
@@ -4076,8 +4307,8 @@
         row1.className = "regime-track-row is-exante";
         const h1 = document.createElement("span");
         h1.className = "regime-row-head";
-        h1.textContent = "当时AI操作";
-        const h1Tip = "【第 1 行 · 当时AI买卖操作】\n• 按交易时间轴直接标注每轮 AI 实际给出的买入（含弱板块半仓买50%）、持仓减半50%、清仓/止损/止盈卖出\n• 悬停任一操作胶囊即可即时高亮对应 K 线区间并查看逐笔价格与原因";
+        h1.textContent = shown.book?.model ? "模拟成交" : shown.selectable ? "策略操作" : "当时AI操作";
+        const h1Tip = shown.selectable ? "当前策略 · " + qqqStrategyName(qqqStrategy) + "，悬停查看每笔交易的价格和原因" : "【第 1 行 · 当时AI买卖操作】\n• 按交易时间轴直接标注每轮 AI 实际给出的买入（含弱板块半仓买50%）、持仓减半50%、清仓/止损/止盈卖出\n• 悬停任一操作胶囊即可即时高亮对应 K 线区间并查看逐笔价格与原因";
         row1.appendChild(h1);
 
         const row2 = document.createElement("div");
@@ -4211,14 +4442,14 @@
         const rotBlkBg = (data.champion && Array.isArray(data.champion.rot_entry_block)) ? data.champion.rot_entry_block : null;
         const trimBg = (activeSellsBg && Array.isArray(activeSellsBg.trim)) ? activeSellsBg.trim : null;
         const kindsBg = (activeSellsBg && Array.isArray(activeSellsBg.kinds)) ? activeSellsBg.kinds : null;
-        const exitShortMap = { stop: "止损", trail: "止盈", stag: "滞涨卖", sell: "卖" };
-        const exitFullMap = { stop: "止损卖出", trail: "移动止盈卖出", stag: "滞涨退出", sell: "模型卖点" };
+        const exitShortMap = { profit: "止盈", deadline: "第5日卖", expiry: "到期卖", stop: "止损", trail: "止盈", stag: "滞涨卖", sell: "卖" };
+        const exitFullMap = { profit: "收盘净盈利止盈", deadline: "第5日收盘平仓", expiry: "到期卖", stop: "止损卖出", trail: "移动止盈卖出", stag: "滞涨退出", sell: "模型卖点" };
 
         const aiRounds = [];
         let curRd = null;
         for (let i = 0; i < times.length; i += 1) {
           const isBuyI = Boolean(activeFlagsBg && activeFlagsBg[i]);
-          const isSellI = !isBuyI && Boolean(activeSellsBg && activeSellsBg[i]);
+          const isSellI = Boolean(activeSellsBg[i]) && (!isBuyI || Boolean(shown.selected));
           const isTrimI = !isBuyI && !isSellI && Boolean(trimBg && trimBg[i]);
           const isHalfI = Boolean(activeFlagsBg && activeFlagsBg.halfEntry && activeFlagsBg.halfEntry[i]);
           const pxI = pxAt(i);
@@ -4230,18 +4461,20 @@
               sellIdx: null, sellDate: null, sellPx: null, sellKind: null,
               posFrac: isHalfI ? 0.5 : 1.0, realizedPart: 0.0, isOpen: true, retPct: 0,
             };
-          } else if (curRd && isTrimI && curRd.posFrac > 0.5 && Number.isFinite(pxI) && pxI > 0) {
+          }
+          const exitPx = activeSellsBg.fixedFive || activeSellsBg.atClose ? closesBg[i] : pxI;
+          if (curRd && isTrimI && curRd.posFrac > 0.5 && Number.isFinite(pxI) && pxI > 0) {
             curRd.trimIdx = i;
             curRd.trimDate = times[i];
             curRd.trimPx = pxI;
             curRd.realizedPart += 0.5 * ((pxI / curRd.buyPx - 1) * 100 - EV_ROUND_TRIP_FEE_PCT);
             curRd.posFrac = 0.5;
-          } else if (curRd && isSellI && Number.isFinite(pxI) && pxI > 0) {
+          } else if (curRd && isSellI && Number.isFinite(exitPx) && exitPx > 0) {
             curRd.sellIdx = i;
             curRd.sellDate = times[i];
-            curRd.sellPx = pxI;
+            curRd.sellPx = exitPx;
             curRd.sellKind = (kindsBg && kindsBg[i]) ? kindsBg[i] : "sell";
-            const legR = (pxI / curRd.buyPx - 1) * 100 - EV_ROUND_TRIP_FEE_PCT;
+            const legR = (exitPx / curRd.buyPx - 1) * 100 - EV_ROUND_TRIP_FEE_PCT;
             curRd.retPct = curRd.realizedPart + curRd.posFrac * legR;
             curRd.isOpen = false;
             aiRounds.push(curRd);
@@ -4249,7 +4482,7 @@
           }
         }
         if (curRd) {
-          const lastIdx = times.length - 1;
+          const lastIdx = shown.book?.model?.lastIdx ?? shown.book?.lastIdx ?? (times.length - 1);
           const lastPx = closesBg[lastIdx] != null ? Number(closesBg[lastIdx]) : curRd.buyPx;
           const legR = (lastPx / curRd.buyPx - 1) * 100 - EV_ROUND_TRIP_FEE_PCT;
           curRd.retPct = curRd.realizedPart + curRd.posFrac * legR;
@@ -4275,7 +4508,7 @@
           const xS = chart.timeScale().timeToCoordinate(times[Math.min(rd.sellIdx, visToIdx)]);
           if (xB === null || xS === null || !Number.isFinite(xB) || !Number.isFinite(xS)) return;
           const xMid = (xB + xS) * 0.5;
-          const bMd = rd.buyDate.slice(5);
+          const bMd = shown.selectable && rd.isOpen ? rd.buyDate : rd.buyDate.slice(5);
           const sMd = rd.sellDate.slice(5);
           const isHalfPos = Boolean(rd.halfEntry || rd.trimIdx != null);
           const buyLbl = rd.halfEntry ? "买50%" : "买";
@@ -4293,7 +4526,7 @@
             ? (isHalfPos ? "is-trim" : "is-hold")
             : (rd.retPct >= 0 ? "is-gain" : "is-loss");
           const tipLines = [
-            "【AI 实际买卖操作】",
+            shown.selectable ? "【" + qqqStrategyName(qqqStrategy) + "】" : "【AI 实际买卖操作】",
             "• 买入：" + rd.buyDate + " @ " + rd.buyPx.toFixed(2) + (rd.halfEntry ? "（半仓 50% · 弱板块降仓）" : "（满仓 100%）"),
           ];
           if (rd.trimIdx != null) {
@@ -4307,7 +4540,7 @@
               "（" + (isHalfPos ? "清仓剩余50% · " : "全仓 · ") + (exitFullMap[rd.sellKind] || "卖出") + "）"
             );
           }
-          tipLines.push("• 持仓 " + Math.max(1, rd.sellIdx - rd.buyIdx) + " 交易日 · 扣费净收益 " + fmtS(rd.retPct, 2));
+          tipLines.push("• 持仓 " + Math.max(1, rd.sellIdx - rd.buyIdx + (!isCloseE && (activeSellsBg.fixedFive || activeSellsBg.atClose) ? 1 : 0)) + " 交易日 · 扣费净收益 " + fmtS(rd.retPct, 2));
           const trimXs = [];
           if (rd.trimIdx != null && rd.trimIdx >= visFromIdx && rd.trimIdx <= visToIdx) {
             const xT = chart.timeScale().timeToCoordinate(times[rd.trimIdx]);
@@ -4414,7 +4647,7 @@
           const emptyPill = document.createElement("div");
           emptyPill.className = "ai-op-pill is-blk";
           emptyPill.style.left = usableLeft + "px";
-          emptyPill.textContent = "当前可视区间无 AI 买卖操作（空仓观望）";
+          emptyPill.textContent = shown.selectable ? "图内无模拟成交" : "当前可视区间无 AI 买卖操作（空仓观望）";
           row1.appendChild(emptyPill);
         }
 
@@ -4431,8 +4664,8 @@
           if (widthPx < 3) return;
 
           const startedInView = sIdx > 0 && sp.startIdx >= visFromIdx && leftPx > 2;
-          const spanEval = evaluateSpan5StrategiesExPost(data, sp.startIdx, sp.endIdx, activeFlagsBg, activeSellsBg, {
-            entryMode, mode: engineMode, qcCutPct: quickCutPct,
+          const spanEval = evaluateSpan5StrategiesExPost(data, sp.startIdx, sp.endIdx, shown.flags, shown.sellFlags, {
+            entryMode, mode: engineMode, qcCutPct: shown.selectable ? qqqCutPct : quickCutPct,
           });
           const phaseLbl = sp.regime === "bull" ? ("真主升" + fmtS(sp.movePct, 0))
             : sp.regime === "dividend" ? ("真慢牛" + fmtS(sp.movePct, 0))
@@ -5287,7 +5520,9 @@
         let adRcEq = 1, adRcPeak = 1, adRcMaxDd = 0, adRcCurW = 0, adRcPrevPx = null;
 
         // 卖法五（T+1 见绿/跌破即跑 + 盈利等卖点）：A 股严格 T+1（次日起才能卖）+ 跌停顺延；只要跌破阈值立马全清，不跌则一直拿到卖点
-        const qcCutPct = Number.isFinite(Number(quickCutPct)) ? Number(quickCutPct) : 0;
+        const qcCutPct = opts.qcCutPct ?? quickCutPct;
+        const book = opts.book;
+        const qqq = data.instrument === "QQQ";
         let qcEq = 1, qcHold = false, qcEntry = null, qcEntryIdx = -1, qcPendingReason = null;
         let qcTrades = 0, qcWins = 0, qcDaysHeld = 0, qcTotalDays = 0, qcCurHoldDays = 0;
         let qcHasOpen = false, qcOpenRet = null, qcOpenDays = 0;
@@ -5310,7 +5545,7 @@
         // 若传入的是已合成风控的 AI 最终信号：统计每轮买入时段与卖出原因（止损/移动止盈/滞涨/模型卖点）
         const isAiMerged = Boolean(buyFlags && buyFlags.aiMerged);
         const b2sRegCounts = { bull: 0, dividend: 0, range: 0, bear: 0 };
-        const b2sExitCounts = { stop: 0, trail: 0, stag: 0, sell: 0 };
+        const b2sExitCounts = { expiry: 0, stop: 0, trail: 0, stag: 0, sell: 0 };
 
         // AI 风控动态控仓（波动率目标 35% + GlobalCrashRiskNet 风险减仓至 25%）
         const crashZArr = (data.champion && Array.isArray(data.champion.crash_risk_z)) ? data.champion.crash_risk_z : null;
@@ -5352,7 +5587,8 @@
         const tpLossRets = [];
         const tpHoldLens = [];
         const randTpNets = [];
-        const blockedClose = (j) => limExec != null && j > 0 && closes[j] <= closes[j - 1] * (1 - limExec);
+        const blockedClose = (j) => (qqq && !(data.is_closed?.[j] ?? true)) ||
+          (limExec != null && j > 0 && closes[j] <= closes[j - 1] * (1 - limExec));
         let tpBound = n - 1;
         while (tpBound >= 0 && (times[tpBound] > toDate || !(closes[tpBound] > 0))) tpBound--;
 
@@ -5372,7 +5608,11 @@
 
           const rawSignal = Boolean(buyFlags && buyFlags[i]);
           const isB = rawSignal && !checkLimUp(i);
-          const isS = sellSignal(rawSignal, sellFlags && sellFlags[i]);
+          const canEnterAlternative = isB && !(qqq && isCloseEntry && !(data.is_closed?.[i] ?? true));
+          const exitSignal = sellSignal(rawSignal, sellFlags && sellFlags[i]);
+          // 到期卖出仅用于五日持仓，其他退出策略仍使用模型卖点。
+          const isS = sellFlags?.fixedFive ? sellSignal(rawSignal, sellFlags.rawSell[i]) : exitSignal;
+          const executionPx = sellFlags?.fixedFive && exitSignal ? cPx : refPx;
 
           // 纯现货：买点全买 → 等到卖点全卖
           if (refPx != null) {
@@ -5383,21 +5623,27 @@
             }
             const isTrim = Boolean(isAiMerged && sellFlags && sellFlags.trim && sellFlags.trim[i]);
             if (!b2sHold && isB) {
+              if (book) book.base.buy[i] = 1;
               b2sHold = true;
               b2sEntry = refPx;
-              b2sCurHoldDays = 0;
+              b2sCurHoldDays = buyFlags.fixedFive ? 1 : 0;
+              if (buyFlags.fixedFive) b2sDaysHeld += 1;
               const isHalfB = Boolean(isAiMerged && buyFlags && buyFlags.halfEntry && buyFlags.halfEntry[i]);
               b2sPosFrac = isHalfB ? 0.5 : 1.0;
               b2sRealizedPart = 0.0;
               const regB = isAiMerged && buyFlags.regs ? buyFlags.regs[i] : null;
               if (regB && b2sRegCounts[regB] !== undefined) b2sRegCounts[regB] += 1;
-            } else if (b2sHold && (b2sPending || isS) && checkLimDn(i)) {
+            } else if (b2sHold && (b2sPending || exitSignal) && checkLimDn(i)) {
               b2sPending = true;
-            } else if (b2sHold && (b2sPending || isS)) {
+            } else if (b2sHold && (b2sPending || exitSignal)) {
               b2sPending = false;
               const kindS = isAiMerged && sellFlags && sellFlags.kinds ? sellFlags.kinds[i] : null;
+              if (book) {
+                book.base.sell[i] = 1;
+                book.base.sell.kinds[i] = kindS || "sell";
+              }
               if (kindS && b2sExitCounts[kindS] !== undefined) b2sExitCounts[kindS] += 1;
-              const legRet = (refPx / b2sEntry - 1) * 100 - fee;
+              const legRet = (executionPx / b2sEntry - 1) * 100 - fee;
               const r = b2sRealizedPart + b2sPosFrac * legRet;
               b2sEq *= Math.max(0.05, 1 + r / 100);
               b2sRets.push(r);
@@ -5418,7 +5664,7 @@
 
             // AI 风控动态控仓净值曲线（严格按当日收盘调仓并扣单边费率）
             if (rcPrevPx != null && rcPrevPx > 0 && rcCurW > 0) {
-              rcEq *= Math.max(0.05, 1 + rcCurW * (refPx / rcPrevPx - 1));
+              rcEq *= Math.max(0.05, 1 + rcCurW * (executionPx / rcPrevPx - 1));
             }
             const czI = (crashZArr && crashZArr[i] != null && Number.isFinite(Number(crashZArr[i]))) ? Number(crashZArr[i]) : null;
             const v20I = (vol20Arr && vol20Arr[i] != null && Number.isFinite(Number(vol20Arr[i]))) ? Number(vol20Arr[i]) : 0.28;
@@ -5435,7 +5681,7 @@
             if (rcEq > rcPeak) rcPeak = rcEq;
             const ddNow = rcPeak > 0 ? (rcEq / rcPeak - 1) : 0;
             if (ddNow < rcMaxDd) rcMaxDd = ddNow;
-            rcPrevPx = refPx;
+            rcPrevPx = executionPx;
             rcLatestW = rcCurW;
             rcLatestZ = czI;
 
@@ -5545,7 +5791,7 @@
               qcDaysHeld += 1;
               qcCurHoldDays += 1;
             }
-            if (qcHold && canQcSell) {
+            if (qcHold && canQcSell && !(qqq && isCloseEntry && !(data.is_closed?.[i] ?? true))) {
               const prevCloseQc = (i > 0 && closes[i - 1] != null && Number(closes[i - 1]) > 0) ? Number(closes[i - 1]) : refPx;
               const checkPxQc = isCloseEntry ? (cPx != null ? cPx : refPx) : prevCloseQc;
               const hitCutQc = quickCut(checkPxQc, qcEntry, qcCutPct);
@@ -5561,6 +5807,10 @@
                 else { exitQcNow = true; exitQcKind = "sell"; }
               }
               if (exitQcNow) {
+                if (book) {
+                  book.qc.sell[i] = 1;
+                  book.qc.sell.kinds[i] = exitQcKind;
+                }
                 const rQc = (refPx / qcEntry - 1) * 100 - fee;
                 qcEq *= Math.max(0.05, 1 + rQc / 100);
                 qcRets.push(rQc);
@@ -5574,8 +5824,9 @@
                 qcPendingReason = null;
                 qcCurHoldDays = 0;
               }
-            } else if (!qcHold && isB) {
+            } else if (!qcHold && canEnterAlternative) {
               if (!checkLimUp(i)) {
+                if (book) book.qc.buy[i] = 1;
                 qcHold = true;
                 qcEntryIdx = i;
                 qcEntry = refPx;
@@ -5592,8 +5843,12 @@
               if (cPx != null) {
                 const r = (cPx / urEntry - 1) * 100 - fee;
                 if ((urPending || r > 0) && blockedClose(i)) {
-                  urPending = true;
+                  if (!qqq) urPending = true;
                 } else if (urPending || r > 0) {
+                  if (book) {
+                    book.ur.sell[i] = 1;
+                    book.ur.sell.kinds[i] = "profit";
+                  }
                   urPending = false;
                   urEq *= Math.max(0.05, 1 + r / 100);
                   urRets.push(r);
@@ -5605,7 +5860,8 @@
                   urCurHoldDays = 0;
                 }
               }
-            } else if (isB) {
+            } else if (canEnterAlternative) {
+              if (book) book.ur.buy[i] = 1;
               urHold = true;
               urEntry = refPx;
               urCurHoldDays = 0;
@@ -5647,7 +5903,14 @@
           if (entry > 0 && i <= tpBound && !checkLimUp(i)) {
             const trade = redFive(closes, i, tpBound, entry, fee, isCloseEntry, isAshareSym, blockedClose);
             if (!trade.open && trade.deadline <= tpBound) randTpNets.push(trade.net);
-            if (isB && i >= tpNextFreeIdx) {
+            if (canEnterAlternative && i >= tpNextFreeIdx) {
+              if (book) {
+                book.r5.buy[i] = 1;
+                if (!trade.open) {
+                  book.r5.sell[trade.index] = 1;
+                  book.r5.sell.kinds[trade.index] = trade.net > 0 ? "profit" : "deadline";
+                }
+              }
               tpEq *= Math.max(0.05, 1 + trade.net / 100);
               tpRets.push(trade.net);
               tpHoldLens.push(Math.max(1, trade.days));
@@ -5664,6 +5927,7 @@
             }
           }
 
+          if (buyFlags?.fixedFive && (i + 4 > tpBound || !(data.is_closed?.[i + 4] ?? true))) continue;
           if (entry == null || exitPx == null) continue;
           holdoutDays += 1;
           const r5Buy = (exitPx / entry - 1) * 100;
@@ -5676,7 +5940,7 @@
             if (sh13 === 1) sb13 += 1;
             if (sh15 === 1) sb15 += 1;
             if (isB) { mbN += 1; if (h13 === 1) mb13 += 1; if (h15 === 1) mb15 += 1; }
-            else if (isS) { msN += 1; if (sh13 === 1) ms13 += 1; if (sh15 === 1) ms15 += 1; }
+            else if (isS && !sellFlags.fixedFive) { msN += 1; if (sh13 === 1) ms13 += 1; if (sh15 === 1) ms15 += 1; }
           }
 
           if (isB) {
@@ -5689,7 +5953,7 @@
             };
             if (i - lastB >= 5) { lastB = i; buyIndep.push(rec); }
             if (i - lastA >= 5) { lastA = i; totIndep.push(rec); }
-          } else if (isS) {
+          } else if (isS && !sellFlags.fixedFive) {
             const r5Sell = (entry / exitPx - 1) * 100;
             const rec = {
               gross: r5Sell,
@@ -5792,14 +6056,19 @@
           b2sVerdict = { tone: "neg", shortLabel: "✗ 亏钱且输死拿" };
         }
         const b2sEs = calcEs5(b2sRets);
+        const closedTrades = b2sTrades - Number(b2sHasOpen);
+        const closedWins = b2sWins - Number(b2sHasOpen && b2sRets.at(-1) > 0);
         const buyToSell = {
+          closedTrades, closedWins,
           aiMerged: isAiMerged,
           regimeCounts: b2sRegCounts,
           exitCounts: b2sExitCounts,
           live: isAiMerged ? (buyFlags.live || null) : null,
           trades: b2sTrades,
           wins: b2sWins,
-          winRate: b2sTrades > 0 ? b2sWins / b2sTrades : null,
+          winRate: buyFlags?.fixedFive
+            ? (closedTrades ? closedWins / closedTrades : null)
+            : (b2sTrades > 0 ? b2sWins / b2sTrades : null),
           netEv: b2sNetEv,
           perTradeYuan: b2sNetEv != null ? 1000 * b2sNetEv : null,
           profitFactor: b2sPf,
@@ -6169,7 +6438,7 @@
       // 卖点：模型卖点 + ATR 硬止损 + 保本/吊灯移动止盈 + 横盘滞涨退出（红利期关闭）；A股 T+1、跌停卖不出顺延
       // 输出严格一买一卖交替，图上箭头 = 实际该做的操作，卡片“按 AI 建议一买一卖”= 这套信号的真实回放
       const aiMergedCache = new WeakMap();
-      const AI_EXIT_KIND_LABEL = { stop: "止损", trail: "移动止盈", stag: "滞涨退出", sell: "模型卖点" };
+      const AI_EXIT_KIND_LABEL = { profit: "止盈", deadline: "第5日卖", expiry: "到期卖", stop: "止损", trail: "移动止盈", stag: "滞涨退出", sell: "模型卖点" };
 
       function computeAiMergedSignals(data, rawBuy, rawSell, sniperBuy, eMode, cacheKey) {
         if (!data || !Array.isArray(data.time) || !Array.isArray(data.close)) return null;
@@ -6382,6 +6651,36 @@
         return out;
       }
 
+      // QQQ 高频模型的预测区间为 Open[T] → Close[T+4]。到期平仓没有看跌含义。
+      function fixedFiveSignals(data, rawBuy) {
+        const n = data.time.length;
+        const buy = new Array(n).fill(0);
+        const sell = new Array(n).fill(0);
+        sell.kinds = new Array(n).fill(null);
+        sell.rawSell = data.champion?.sell_flag || [];
+        buy.aiMerged = sell.aiMerged = true;
+        buy.fixedFive = sell.fixedFive = true;
+        buy.rawBuy = rawBuy;
+        let start = -1;
+        for (let i = 0; i < n; i++) {
+          if (start < 0) {
+            if (rawBuy[i] && data.open[i] > 0) {
+              buy[i] = 1;
+              start = i;
+            }
+          } else if (i >= start + 4 && data.close[i] > 0 && (data.is_closed?.[i] ?? true)) {
+            sell[i] = 1;
+            sell.kinds[i] = "expiry";
+            start = -1;
+          }
+        }
+        buy.live = start < 0 ? { holding: false } : {
+          holding: true, entryDate: data.time[start], entryPx: data.open[start],
+          day: n - start, posFrac: 1,
+        };
+        return { buy, sell };
+      }
+
       function resolveChampionFlags(data, mode = engineMode, eMode = entryMode) {
         const ch = (data && data.champion) || {};
         const useTail = eMode === "close" && Array.isArray(ch.tail_buy_flag);
@@ -6393,7 +6692,8 @@
           ? (ch.tail_sniper_buy_flag || ch.sniper_buy_flag || null)
           : (ch.sniper_buy_flag || null);
         // 模型原始买卖点 → 合成为带风控的最终 AI 买卖信号（图上箭头、今日操作、所有卡片统一用这一套）
-        const hfM = hfB.length ? computeAiMergedSignals(data, hfB, hfS, sniperArr || hfB, eMode, "hf:" + eMode) : null;
+        const fixed = hfB.length > 0 && data.instrument === "QQQ" && mode === "high" && eMode === "open" && qqqExecution === "five";
+        const hfM = fixed ? fixedFiveSignals(data, hfB) : hfB.length ? computeAiMergedSignals(data, hfB, hfS, sniperArr || hfB, eMode, "hf:" + eMode) : null;
         const lfM = lfB.length ? computeAiMergedSignals(data, lfB, lfS, sniperArr || lfB, eMode, "lf:" + eMode) : null;
         const hfBuy = hfM ? hfM.buy : hfB;
         const hfSell = hfM ? hfM.sell : hfS;
@@ -6426,11 +6726,36 @@
       function renderHeroMetricsGrid(ruleEl, data, flags, sellFlags, opts = {}) {
         if (!ruleEl || !data || !Array.isArray(data.time)) return;
         syncColorConvention(activeMarket, data);
-        const dirMode = opts.dirMode || signalFilter || "both";
+        const selectable = shown.data === data && shown.selectable;
+        // 买入/卖出筛选只影响图上箭头，不改变可选的策略卡片。
+        const dirMode = selectable ? "both" : opts.dirMode || signalFilter || "both";
         const eMode = opts.entryMode || entryMode || "close";
-        const evAll = computeExpectedValueSummary(data, flags, sellFlags, { entryMode: eMode });
+        const evAll = (selectable && shown.book?.summary) || computeExpectedValueSummary(data, flags, sellFlags, {
+          entryMode: eMode, qcCutPct: selectable ? qqqCutPct : quickCutPct,
+          ...(selectable && qqqStart ? { fromDate: qqqStart, toDate: data.time.at(-1) } : {}),
+        });
+        if (selectable) {
+          const { i0, i1 } = getVisibleDateBounds(data);
+          const model = qqqStrategy === "model";
+          const buy = model ? flags.rawBuy : shown.selected.buy;
+          const sell = model ? sellFlags.rawSell : shown.selected.sell;
+          const count = raw => raw.slice(i0, i1 + 1).filter(Boolean).length;
+          const buys = count(buy), sells = count(sell);
+          const filter = signalFilter === "both" ? "" : signalFilter === "buy" ? " · 仅画买点" : " · 仅画卖点";
+          let note = "";
+          if (!model) {
+            const lastBuy = buy.lastIndexOf(1, i1), lastSell = sell.lastIndexOf(1, i1);
+            if (data.time[i1] < evAll.fromDate || data.time[i0] > evAll.toDate) note = "图已移出回放区间，可按图回放";
+            else if (lastBuy > lastSell) note = data.time[lastBuy] + " 买入，尚未触发卖出";
+            else if (sells) note = data.time[lastSell] + " " + AI_EXIT_KIND_LABEL[sell.kinds[lastSell]];
+            else if (!buys) note = "图内无新开仓，可按图回放或扩大区间";
+          }
+          document.querySelector("#qqq-model-counts").textContent =
+            "回放至 " + evAll.toDate + " · 图内" + (model ? "信号" : "成交") +
+            " BUY " + buys + " 次 · SELL " + sells + " 次" + filter + (note ? " · " + note : "");
+        }
         // A股/港股与上证指数实际只能做多（不做空）：Buy+Sell 模式下卡片统计只算做多买点，不把“假想做空卖点”的亏损混进来误导收益
-        const isLongOnly = Boolean(data && (data.slug || data.market_type === "cn" || data.market_type === "hk" || data.symbol === "000001.SS"));
+        const isLongOnly = Boolean(flags?.fixedFive || data && (data.slug || data.market_type === "cn" || data.market_type === "hk" || data.symbol === "000001.SS"));
         const effectiveDir = (isLongOnly && dirMode === "both") ? "buy" : dirMode;
         const focusEv = effectiveDir === "buy" ? evAll.buy : effectiveDir === "sell" ? evAll.sell : evAll.total;
         const focusRs = effectiveDir === "buy" ? evAll.range.buy : effectiveDir === "sell" ? evAll.range.sell : evAll.range.total;
@@ -6549,15 +6874,47 @@
           return svg;
         };
 
-        const makeCard = ({ title, tagText, tagTone, fitBadge, isRegimeFit, headCtrl, bigText, bigTone, deltaText, deltaTone, subLines, cardCls, endWan, bhEndWan }) => {
+        const selectStrategy = (key, focus = false) => {
+          if (shown.data !== data || shown.market !== "qqq") return;
+          qqqWindow = getVisibleDateBounds(data);
+          qqqStrategy = key;
+          closeSignalPopover();
+          applyActiveEngine(data, "qqq");
+          const button = ruleEl.querySelector('.hero-card.is-selected .strategy-choice');
+          if (focus) button?.focus({ preventScroll: true });
+          button?.closest(".hero-card").scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" });
+        };
+        const makeCard = ({ strategy, title, tagText, tagTone, fitBadge, isRegimeFit, headCtrl, bigText, bigTone, deltaText, deltaTone, subLines, cardCls, endWan, bhEndWan }) => {
           const card = document.createElement("article");
+          const choice = selectable && strategy;
+          if (choice) {
+            isRegimeFit = false;
+            fitBadge = null;
+          }
           card.className = "hero-card" + (cardCls ? " " + cardCls : "") + (isRegimeFit ? " is-regime-fit" : "");
 
           const head = document.createElement("div");
           head.className = "hero-card-head";
           const tEl = document.createElement("span");
           tEl.className = "hero-card-title";
-          tEl.textContent = title;
+          tEl.textContent = choice ? qqqStrategyName(strategy) : title;
+          if (choice) {
+            const active = qqqStrategy === strategy;
+            card.dataset.strategy = strategy;
+            card.classList.toggle("is-selected", active);
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "strategy-choice";
+            button.setAttribute("aria-label", "在图上显示" + tEl.textContent + "的买卖点");
+            button.setAttribute("aria-pressed", String(active));
+            button.textContent = active ? tr("✓ 已选", "✓ Active") : tr("选用", "Select");
+            card.title = title + " · " + evAll.fromDate + " 至 " + evAll.toDate + "，每轮扣费 0.20%";
+            card.addEventListener("click", (event) => {
+              event.stopPropagation();
+              selectStrategy(strategy, event.detail === 0);
+            });
+            head.appendChild(button);
+          }
           head.appendChild(tEl);
           if (headCtrl) {
             head.appendChild(headCtrl);
@@ -6729,9 +7086,11 @@
           : "比瞎买" + (focusRs.lift15 >= 0 ? "高 +" : "低 −") + Math.abs(focusRs.lift15 * 100).toFixed(1) + "%";
 
         const prevScrollLeft = ruleEl.scrollLeft;
+        const focusedChoice = ruleEl.querySelector(".strategy-choice:focus")?.closest(".hero-card").dataset.strategy;
         ruleEl.textContent = "";
         ruleEl.title = "当前统计区间：" + (evAll.firstDate || evAll.fromDate) + " ~ " + (evAll.lastDate || evAll.toDate) + "（随下方 3M/1Y/5Y/All 及 K 线缩放拖拽实时重算，已实扣 0.20% 双边费率；点击可展开规则开关）";
 
+        if (selectable) ruleEl.title = "选择卡片切换图上买卖点，收益按卡片所示区间计算";
         const b2s = evAll.buyToSell;
         const ad = evAll.adaptiveExit;
         // AI 信号已合成风控（高频/低频模式）：原①自适应 + ②一买一卖合并为一张“按 AI 建议一买一卖”卡；规则模式仍保留两张对照
@@ -6827,12 +7186,12 @@
               ].filter((x) => x !== "")
             : ["当前视野内无买点（可切 1Y / 5Y / All 或切换高频/低频）"];
           const ec = b2s.exitCounts || {};
-          const ecParts = [["stop", "止损"], ["trail", "止盈"], ["stag", "滞涨"], ["sell", "卖点"]]
+          const ecParts = [["expiry", "到期"], ["stop", "止损"], ["trail", "止盈"], ["stag", "滞涨"], ["sell", "卖点"]]
             .filter(([k]) => (ec[k] || 0) > 0)
             .map(([k, lbl]) => lbl + " " + ec[k]);
           const mLine2 = [
             "卖出原因 ", { b: ecParts.length ? ecParts.join(" / ") : "—" },
-            " · 胜率 ", { b: fmtR(b2s.winRate) },
+            flags.fixedFive ? " · 已平仓胜率 " : " · 胜率 ", { b: fmtR(b2s.winRate) },
             " · PF ", { b: b2s.profitFactor != null ? b2s.profitFactor.toFixed(2) : "—" },
           ];
           const mLine3 = [
@@ -6842,14 +7201,14 @@
             evAll.bhEndWan != null ? { b: fmtWan(evAll.bhEndWan) } : "",
           ].filter((x) => x !== "");
           ruleEl.appendChild(makeCard({
-            title: "投 10 万 · " + rangePrefix + " 按 AI 建议一买一卖",
-            fitBadge: adFitBadge,
-            isRegimeFit: true,
+            strategy: "base", title: "投 10 万 · " + rangePrefix + (flags.fixedFive ? " 开盘买 · 第5日收盘卖" : " 按 AI 建议一买一卖"),
+            fitBadge: flags.fixedFive ? null : adFitBadge,
+            isRegimeFit: !flags.fixedFive,
             tagText: b2s.verdict.shortLabel,
             tagTone: mTone,
             bigText: b2s.endWan != null ? "变 " + fmtWan(b2s.endWan) : "区间无成交",
             bigTone: mProfTone,
-            deltaText: b2s.profitWan != null ? fmtSignedWan(b2s.profitWan) : "",
+            deltaText: flags.fixedFive ? fmtSignedPct(b2s.stratCum, 2) : b2s.profitWan != null ? fmtSignedWan(b2s.profitWan) : "",
             deltaTone: mProfTone,
             cardCls: mCardCls,
             endWan: b2s.endWan,
@@ -6918,7 +7277,30 @@
           }));
         }
 
-        // 卡片 3（原卡片 2）：不限期见红即卖（买点进 → 只要哪天收盘扣费真翻红就卖，不割肉、不设5天限制；Sell 单独视图下回退 5 天基准）
+        if (selectable && shown.hasModel) {
+          const model = shown.book?.model || qqqModelReplay(data, flags, sellFlags, eMode,
+            qqqStart ? { fromDate: qqqStart, toDate: data.time.at(-1) } : evAll);
+          const m = model.stats;
+          const tone = m.stratCum == null ? "" : m.stratCum >= 0 ? "pos" : "neg";
+          const lastBuy = data.time[model.buy.lastIndexOf(1)];
+          const winRate = m.closedTrades ? fmtR(m.closedWins / m.closedTrades) : "—";
+          ruleEl.appendChild(makeCard({
+            strategy: "model", title: "按 AI 建议一买一卖 · 只跟随模型原始买卖点",
+            tagText: (qqqStart ? "指定回放" : "区间回测") + (m.hasOpen ? "持仓" : "空仓"),
+            bigText: m.endWan == null ? "区间无成交" : "变 " + fmtWan(m.endWan),
+            bigTone: tone, deltaTone: tone,
+            deltaText: m.trades ? (m.hasOpen ? "含浮盈亏 " : "") + fmtSignedPct(m.stratCum) : "",
+            endWan: m.endWan, bhEndWan: model.bhEndWan,
+            subLines: [
+              [qqqStart ? qqqStart + " 至最新" : model.fromDate + " 至 " + model.toDate,
+                eMode === "open" ? " · 开盘成交" : " · 尾盘成交"],
+              ["已平仓 ", { b: m.closedTrades + " 笔" }, " · 盈利 ", { b: m.closedWins + " 笔" }, " · 胜率 ", { b: winRate }],
+              [m.hasOpen ? lastBuy + " 买入 · 等待模型卖点" : "空仓等待模型买点"],
+            ],
+          }));
+        }
+
+        // 不限期见红即卖
         const ur = evAll.unlimitedRedExit;
         if (dirMode !== "sell" && ur) {
           const urTone = ur.verdict.tone === "pos" ? "pos" : ur.verdict.tone === "neg" ? "neg" : ur.verdict.tone === "warn" ? "warn" : "";
@@ -6953,7 +7335,7 @@
                 ].filter((x) => x !== ""))
             : ["买点全仓进 → 不设时间上限，收盘扣费真翻红即全仓卖出"];
           ruleEl.appendChild(makeCard({
-            title: "不限期见红即卖（不割肉·死扛解套）",
+            strategy: "ur", title: "不限期见红即卖（不割肉·死扛解套）",
             fitBadge: urFitBadge,
             tagText: ur.verdict.shortLabel,
             tagTone: urTone,
@@ -7039,7 +7421,7 @@
               tp && tp.profitFactor != null ? (" · 盈亏比 " + tp.profitFactor.toFixed(2)) : "",
             ];
         ruleEl.appendChild(makeCard({
-          title: "5天内见红即卖（不红第5天强平）",
+          strategy: "r5", title: "5天内见红即卖（不红第5天强平）",
           fitBadge: tpFitBadge,
           isRegimeFit: Boolean(dirMode !== "sell" && tpFitBadge),
           tagText: tpAlphaTag || lift15Tag,
@@ -7077,9 +7459,15 @@
             btn.className = "hero-qc-pill" + (qc.thresholdPct === opt.val ? " active" : "");
             btn.textContent = opt.label;
             btn.setAttribute("aria-pressed", String(qc.thresholdPct === opt.val));
-            btn.title = opt.val === 0 ? "A股T+1：次日起收盘低于买入价立刻止损，不跌拿到卖点" : ("A股T+1：次日起收盘跌破 " + opt.val + "% 立刻止损，未破拿到卖点");
+            btn.title = selectable ? (eMode === "open" ? "收盘触发后下个交易日开盘卖出" : "收盘触发时卖出") : opt.val === 0 ? "A股T+1：次日起收盘低于买入价立刻止损，不跌拿到卖点" : ("A股T+1：次日起收盘跌破 " + opt.val + "% 立刻止损，未破拿到卖点");
             btn.addEventListener("click", (ev) => {
               ev.stopPropagation();
+              if (selectable) {
+                qqqCutPct = opt.val;
+                selectStrategy("qc");
+                if (ev.detail === 0) ruleEl.querySelector(".hero-qc-pill.active")?.focus({ preventScroll: true });
+                return;
+              }
               if (quickCutPct === opt.val) return;
               quickCutPct = opt.val;
               renderHeroMetricsGrid(ruleEl, data, flags, sellFlags, opts);
@@ -7096,7 +7484,7 @@
                 qc.avgHoldDays != null ? (" · 均持 " + qc.avgHoldDays.toFixed(1) + "天") : "",
                 qc.hasOpen ? " (含持仓)" : "",
               ].filter((x) => x !== "")
-            : ["当前视野内无买卖信号（A股严格T+1，次日起跌破即割）"];
+            : [selectable ? "当前区间无买点" : "当前视野内无买卖信号（A股严格T+1，次日起跌破即割）"];
           const qcLine2 = qc.trades > 0
             ? [
                 "胜率 ", { b: fmtR(qc.winRate) },
@@ -7106,9 +7494,9 @@
                 evAll.bhEndWan != null ? " · 死拿 " : "",
                 evAll.bhEndWan != null ? { b: fmtWan(evAll.bhEndWan) } : "",
               ].filter((x) => x !== "")
-            : ["买点进 → 次日起收盘跌破即割，不跌一直拿到卖点（跌停顺延）"];
+            : [selectable ? "触及止损阈值或出现卖点时退出" : "买点进 → 次日起收盘跌破即割，不跌一直拿到卖点（跌停顺延）"];
           ruleEl.appendChild(makeCard({
-            title: qcTitleLabel,
+            strategy: "qc", title: qcTitleLabel,
             headCtrl: qcCtrl,
             fitBadge: qcFitBadge,
             isRegimeFit: Boolean(qcFitBadge),
@@ -7135,6 +7523,7 @@
           card.setAttribute("aria-label", "第 " + (idx + 1) + " 项，共 " + totalCards + " 项" + (cardTitle ? "：" + cardTitle : ""));
         });
         ruleEl.dataset.cols = String(totalCards || 3);
+        if (focusedChoice) ruleEl.querySelector('[data-strategy="' + focusedChoice + '"] .strategy-choice')?.focus({ preventScroll: true });
         if (prevScrollLeft > 0) {
           ruleEl.scrollTo({ left: Math.min(prevScrollLeft, Math.max(0, ruleEl.scrollWidth - ruleEl.clientWidth)), behavior: "auto" });
         }
@@ -7216,7 +7605,7 @@
             }
           }
           if (base !== null && base !== undefined && c5 !== null && c5 !== undefined) {
-            if (sellFlags && sellFlags[i]) {
+            if (sellFlags && !sellFlags.fixedFive && sellFlags[i]) {
               sN += 1;
               if (c5 < base) sHit5 += 1;
               if (hasRange && sr15 !== null) sHit15 += sr15;
@@ -7249,6 +7638,40 @@
         };
       }
 
+      function renderQqqComparison(aside, data, bounds) {
+        const ch = data.champion;
+        const fixed = fixedFiveSignals(data, ch.buy_flag);
+        const open = computeAiMergedSignals(data, ch.buy_flag, ch.sell_flag, ch.sniper_buy_flag, "open", "hf:open");
+        const close = computeAiMergedSignals(data, ch.buy_flag, ch.sell_flag, ch.sniper_buy_flag, "close", "hf:close");
+        const rows = [];
+        let hits = 0, calls = 0;
+        for (let i = 0; i + 4 < data.time.length; i++) {
+          if (!ch.buy_flag[i] || data.time[i] < bounds.fromDate || data.time[i + 4] > bounds.toDate) continue;
+          if (!(data.open[i] > 0 && data.close[i + 4] > 0 && (data.is_closed?.[i + 4] ?? true))) continue;
+          calls++;
+          if (data.close[i + 4] > data.open[i]) hits++;
+        }
+        const block = addBlock(aside, "QQQ 高频 · 同期执行对照");
+        const note = document.createElement("p");
+        note.className = "note";
+        note.textContent = "原始预测 · 开盘至第5日收盘上涨 " +
+          (calls ? hits + "/" + calls + "（" + (100 * hits / calls).toFixed(1) + "%）" : "暂无已结算信号") +
+          "。预测含重叠信号，交易只在空仓时买入。收益含持仓浮盈亏，每轮扣 0.20%，死拿按对应入场价计算，未扣费。";
+        block.appendChild(note);
+        for (const [label, signals, mode] of [
+          ["开盘买 · 第5日卖", fixed, "open"],
+          ["开盘买 · 动态卖", open, "open"],
+          ["尾盘买 · 动态卖", close, "close"],
+        ]) {
+          const ev = computeExpectedValueSummary(data, signals.buy, signals.sell, {
+            entryMode: mode, useVisibleRange: false, fromDate: bounds.fromDate, toDate: bounds.toDate,
+          });
+          const b = ev.buyToSell;
+          rows.push([label, b.closedWins + "/" + b.closedTrades, fmtSignedPct(b.stratCum, 2), fmtSignedPct(ev.bhCum, 2)]);
+        }
+        block.appendChild(wrapScrollTable(makeTable(rows, ["执行方式", "盈利/平仓", "净收益", "死拿"]), "QQQ 高频执行对照"));
+      }
+
       function renderFreqModeComparison(aside, data) {
         if (!data || !data.champion || !Array.isArray(data.champion.buy_flag)) return;
         const resolved = resolveChampionFlags(data, engineMode, entryMode);
@@ -7265,7 +7688,8 @@
         const activeFlags = ruleMerged ? ruleMerged.flags : resolved.flags;
         const activeSellFlags = ruleMerged ? ruleMerged.sellFlags : resolved.sellFlags;
         const activeEv = computeExpectedValueSummary(data, activeFlags, activeSellFlags);
-        const isLongOnlyIdx = Boolean(data && data.symbol === "000001.SS");
+        if (data.instrument === "QQQ") renderQqqComparison(aside, data, activeEv);
+        const isLongOnlyIdx = Boolean(activeFlags.fixedFive || data && data.symbol === "000001.SS");
         const effIdxDir = (isLongOnlyIdx && signalFilter === "both") ? "buy" : signalFilter;
         const focusEv = effIdxDir === "buy" ? activeEv.buy : effIdxDir === "sell" ? activeEv.sell : activeEv.total;
         const focusRangeB = effIdxDir === "buy" ? activeEv.range.buy : effIdxDir === "sell" ? activeEv.range.sell : activeEv.range.total;
@@ -9214,7 +9638,46 @@
         return { iso, isWeekday };
       }
 
-      function updateLiveCall(flags, sellFlags, data, marketKey) {
+      function updateQqqStrategyCall({ buy, sell }, data, i) {
+        const el = document.querySelector("#live-call");
+        if (!el || i < 0) return;
+        if (qqqStrategy === "model") {
+          const rawBuy = shown.flags.rawBuy, rawSell = shown.sellFlags.rawSell;
+          const last = raw => data.time[raw.findLastIndex(Boolean)] || "暂无";
+          const day = data.time.length - 1;
+          el.dataset.state = rawSell[day] ? "sell" : rawBuy[day] ? "buy" : "hold";
+          el.textContent = data.time[day] + (rawBuy[day] ? " BUY" : rawSell[day] ? " SELL" : " 无新信号") +
+            " · 最近 BUY " + last(rawBuy) + " · 最近 SELL " + last(rawSell);
+          el.title = "模型原始信号。回放只在空仓时买入，持仓时仅等模型卖点，不限天数。";
+          return;
+        }
+        const latest = i === data.time.length - 1;
+        const start = buy.lastIndexOf(1);
+        const holding = start > sell.lastIndexOf(1);
+        if (qqqStrategy === "base" && latest && Boolean(shown.flags.live?.holding) === holding &&
+            Boolean(shown.sellFlags[i]) === Boolean(sell[i])) {
+          updateLiveCall(shown.flags, shown.sellFlags, data, "qqq", true);
+          return;
+        }
+        const price = (v) => Number(v).toFixed(2);
+        const actions = [];
+        if (buy[i]) actions.push((entryMode === "open" ? "开盘买 " : "收盘买 ") + price(entryMode === "open" ? data.open[i] : data.close[i]));
+        if (sell[i]) actions.push((sell.atClose ? "收盘" : "开盘") + AI_EXIT_KIND_LABEL[sell.kinds[i]] + " " + price(sell.atClose ? data.close[i] : data.open[i]));
+        if (!actions.length && holding) actions.push("持仓中 · " + data.time[start] + " 买入");
+        if (!actions.length) actions.push("观望 · 空仓");
+        if (holding && qqqStrategy === "r5") {
+          const left = start + (entryMode === "open" ? 4 : 5) - i;
+          actions.push(left > 0 ? "距强平 " + left + " 个交易日" : "收盘平仓");
+        }
+        if (latest && holding && qqqStrategy === "qc" && entryMode === "open" && (data.is_closed?.[i] ?? true) &&
+            quickCut(data.close[i], data.open[start], qqqCutPct)) actions.push("下个交易日开盘止损");
+        el.dataset.state = sell[i] ? "sell" : buy[i] ? "buy" : "hold";
+        el.textContent = qqqStrategyName(qqqStrategy) + " · " + data.time[i] + " · " + actions.join(" → ");
+        el.title = "按当前策略回放，起点 " + shown.book.summary.fromDate;
+      }
+
+      function updateLiveCall(flags, sellFlags, data, marketKey, fromReplay = false) {
+        if (!fromReplay && shown.data === data && shown.selected) return;
         const el = document.querySelector("#live-call");
         if (!el || !data || !data.time.length) return;
         const idx = data.time.length - 1;
@@ -9254,7 +9717,10 @@
                   : (engineMode === "low" ? "低频待机 空仓" : "今日观望 空仓");
         el.appendChild(act);
 
-        if (aiHolding) {
+        if (flags?.fixedFive && aiLive.holding) {
+          act.textContent = buySig ? "▲ 当日开盘买入" : aiLive.day >= 5 ? "今日收盘到期卖出" : "持有中 HOLD";
+          act.textContent += " · 第 " + aiLive.day + "/5 个交易日";
+        } else if (aiHolding) {
           const hSpan = document.createElement("span");
           hSpan.className = "live-meta";
           const stopLbl = aiLive.stopKind === "trail" ? "止盈线 " : "止损线 ";
@@ -9296,7 +9762,7 @@
         if (liveRegLbl) {
           const regSpan = document.createElement("span");
           regSpan.className = "live-meta";
-          regSpan.textContent = "【" + liveRegLbl + "】" + liveRegPlay;
+          regSpan.textContent = "【" + liveRegLbl + "】" + (flags?.fixedFive ? "固定第5日收盘卖" : liveRegPlay);
           el.appendChild(regSpan);
         }
 
@@ -9395,7 +9861,27 @@
         }
       }
 
+      function syncEntryMode() {
+        const qqq = activeMarket === "qqq" && engineMode === "high";
+        const choice = qqq ? qqqExecution : standardEntry;
+        entryMode = choice === "five" ? "open" : choice;
+        for (const button of entryModeEl.querySelectorAll("button")) {
+          const value = button.dataset.entry;
+          if (value === "five") button.hidden = !qqq;
+          else {
+            const label = value === "open" ? tr("开盘买", "Open entry") : tr("尾盘买", "Close entry");
+            button.textContent = label + (qqq ? tr(" · 动态卖", " · dynamic exit") : "");
+            button.dataset.originalTitle ??= button.title;
+            button.title = qqq ? (value === "open" ? "开盘买入，按动态规则卖出" : "尾盘买入，按动态规则卖出") : button.dataset.originalTitle;
+          }
+          const active = value === choice && !(qqq && qqqStrategy !== "base");
+          button.classList.toggle("active", active);
+          button.setAttribute("aria-pressed", String(active));
+        }
+      }
+
       function syncEngineButtons() {
+        syncEntryMode();
         const grp = document.querySelector("#engine-mode");
         if (!grp) return;
         grp.querySelectorAll("button").forEach((b) => {
@@ -9442,7 +9928,7 @@
             const d3 = c3 !== null && c3 !== undefined && c3 < base;
             dnTot += 1;
             dnHit += d5;
-            if (sellFlags && sellFlags[i]) {
+            if (sellFlags && !sellFlags.fixedFive && sellFlags[i]) {
               sHeld += 1;
               sHeldHit5 += d5;
               if (d5 === 1 || d3) sHeldHit35 += 1;
@@ -9596,6 +10082,7 @@
         const cfg = MARKETS[marketKey] || MARKETS.spy;
         const seq = ++loadSeq;
         activeMarket = cfg.key;
+        syncEntryMode();
         syncColorConvention(cfg.key);
         closeSignalPopover();
         closeEventPopover();
@@ -9648,6 +10135,7 @@
           if (seq !== loadSeq) return;
 
           currentData = data;
+          qqqWindow = null;
           indexOf = {};
           data.time.forEach((day, idx) => { indexOf[day] = idx; });
 
@@ -9839,6 +10327,7 @@
           engineMode = btn.dataset.engine;
           syncEngineButtons();
           if (currentData) {
+            if (activeMarket === "qqq") qqqWindow = getVisibleDateBounds(currentData);
             applyActiveEngine(currentData, activeMarket);
             renderAside(activeMarket, currentData);
           }
@@ -9871,12 +10360,13 @@
         entryModeEl.addEventListener("click", (e) => {
           const btn = e.target.closest("button");
           if (!btn || !btn.dataset.entry) return;
-          entryMode = btn.dataset.entry;
-          entryModeEl.querySelectorAll("button").forEach((b) => {
-            const isActive = b === btn;
-            b.classList.toggle("active", isActive);
-            b.setAttribute("aria-pressed", String(isActive));
-          });
+          if (activeMarket === "qqq" && engineMode === "high") {
+            qqqWindow = getVisibleDateBounds(shown.data);
+            qqqStrategy = "base";
+            qqqExecution = btn.dataset.entry;
+            document.querySelector("#rule").scrollLeft = 0;
+          } else standardEntry = btn.dataset.entry;
+          syncEntryMode();
           if (shown.data) {
             applyActiveEngine(shown.data, shown.market);
             renderAside(shown.market, shown.data);
@@ -9884,12 +10374,26 @@
         });
       }
 
+      function replayQqqFrom(day) {
+        if (!shown.selectable) return;
+        qqqWindow = getVisibleDateBounds(shown.data);
+        qqqStart = day;
+        closeSignalPopover();
+        applyActiveEngine(shown.data, shown.market);
+      }
+      document.querySelector("#qqq-model-controls").addEventListener("submit", (event) => {
+        event.preventDefault();
+        replayQqqFrom(document.querySelector("#qqq-model-start").value);
+      });
+      document.querySelector("#qqq-model-reset").addEventListener("click", () => replayQqqFrom(""));
+
       const rangesEl = document.querySelector("#ranges");
       if (rangesEl) {
         rangesEl.addEventListener("click", (e) => {
           const btn = e.target.closest("button");
           if (!btn) return;
           span = Number(btn.dataset.span);
+          if (shown.selectable) qqqStart = "";
           rangesEl.querySelectorAll("button").forEach((b) => {
             const isActive = b === btn;
             b.classList.toggle("active", isActive);

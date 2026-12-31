@@ -368,15 +368,15 @@ function select(key, dir = "both") {
   return lastMarkers.map(m => [later.time.indexOf(m.time), m.shape, m.text]);
 }
 qqqWindow = {fromDate: later.time[0], toDate: later.time[9]};
-assert.deepEqual(select("qc"), [[0, "arrowUp", "开盘买"]]);
+assert.deepEqual(select("qc"), [[0, "arrowUp", "买100%"]]);
 qqqWindow = {fromDate: later.time[4], toDate: later.time[9]};
-for (const [key, summary, day, reason] of [
-    ["base","buyToSell",9,"到期卖"],
-    ["ur","unlimitedRedExit",6,"止盈"],
-    ["r5","firstRedExit",5,"止盈"],
-    ["qc","quickCutExit",8,"止损"],
-    ["base","buyToSell",9,"到期卖"]]) {
-  const enter = [5,"arrowUp","开盘买"], exit = [day,"arrowDown",reason];
+for (const [key, summary, day] of [
+    ["base","buyToSell",9],
+    ["ur","unlimitedRedExit",6],
+    ["r5","firstRedExit",5],
+    ["qc","quickCutExit",8],
+    ["base","buyToSell",9]]) {
+  const enter = [5,"arrowUp","买100%"], exit = [day,"arrowDown","卖100%"];
   assert.deepEqual(select(key), [enter,exit]);
   assert.equal(shown.book.summary[summary].trades,1);
   assert.equal(shown.book.summary[summary].hasOpen,false);
@@ -389,7 +389,7 @@ for (const [key, summary, day, reason] of [
   assert.equal(shown.book.summary[summary].trades,1);
 }
 qqqCutPct = -5;
-assert.deepEqual(select("qc"), [[5,"arrowUp","开盘买"]]);
+assert.deepEqual(select("qc"), [[5,"arrowUp","买100%"]]);
 assert.equal(shown.book.summary.quickCutExit.hasOpen,true);
 qqqStart = later.time[7];
 assert.deepEqual(select("ur"),[]);

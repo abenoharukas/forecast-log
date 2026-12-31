@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light">
   <meta name="description" content="Nasdaq fear index (VXN): each session's forecast against the realised close, with forecast error by horizon and the error ledger.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23ffd41f'/%3E%3Cpath d='M5 23 13 13l5 5 9-11' fill='none' stroke='%23181c22' stroke-width='3'/%3E%3C/svg%3E">
@@ -12,10 +12,10 @@
   <link rel="preload" href="/fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/ibm-plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/ibm-plex-mono-500.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/theme.css?v=20261201a">
+  <link rel="stylesheet" href="/theme.css?v=20261228a">
   <script src="/vendor/lightweight-charts.standalone.production.js" defer></script>
   <script src="/i18n.js?v=20261224a"></script>
-  <script src="/theme.js?v=20261201a" defer></script>
+  <script src="/theme.js?v=20261228a" defer></script>
   <style>
     * { box-sizing: border-box; }
     html, body { height: 100%; }
@@ -209,12 +209,47 @@
     }
     @media (max-width: 720px) {
       body { overflow: auto; }
-      main { height: auto; padding: 16px 12px 24px; }
+      main {
+        height: auto;
+        padding: max(12px, env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px)) max(24px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
+      }
+      header { gap: 8px 10px; }
+      #horizons {
+        width: 100%;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overflow-y: hidden;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        padding-bottom: 2px;
+      }
+      #horizons::-webkit-scrollbar { display: none; }
+      #horizons button { flex: none; white-space: nowrap; }
+      #ranges { margin-left: 0; }
+      .readout { gap: 6px 14px; font-size: 11.5px; padding: 8px 10px; }
+      .readout b { font-size: 15px; }
+      #range-label { margin-left: 0; flex-basis: 100%; }
       .board { flex-direction: column; }
       .chart-wrap { flex: none; }
-      .chart-wrap #chart { height: 60vh; }
+      .chart-wrap #chart {
+        height: clamp(320px, 54vh, 500px);
+        height: clamp(320px, 54dvh, 500px);
+      }
       #ladder { width: auto; font-size: 10.5px; }
+      #ladder .lad-block { overflow-x: auto; -webkit-overflow-scrolling: touch; }
       .group { margin-left: 0; }
+    }
+    @media (pointer: coarse) {
+      button,
+      .link-button,
+      #horizons button {
+        min-block-size: 36px;
+        padding: 6px 11px;
+      }
+      #lad-close {
+        min-block-size: 34px;
+        min-inline-size: 34px;
+      }
     }
   </style>
 </head>
@@ -349,7 +384,10 @@
     );
 
     const palette = fcTheme.palette();
-    const chart = LightweightCharts.createChart(document.querySelector("#chart"), {
+    const chartEl = document.querySelector("#chart");
+    const chartWrapEl = document.querySelector(".chart-wrap");
+    const isNarrowViewport = () => window.matchMedia && window.matchMedia("(max-width: 640px)").matches;
+    const chart = LightweightCharts.createChart(chartEl, {
       autoSize: true,
       layout: {
         background: { type: "solid", color: palette.sheet },
@@ -358,15 +396,22 @@
       },
       grid: { vertLines: { color: palette.grid }, horzLines: { visible: false } },
       // Fixed axis width: otherwise the canvas resizes when the first labels render.
-      rightPriceScale: { borderColor: palette.rule, minimumWidth: 64 },
+      rightPriceScale: { borderColor: palette.rule, minimumWidth: isNarrowViewport() ? 50 : 64 },
       // Keep the viewport inside the data: no empty bars before the first
       // session or after the last one, and zoom-out stops at the full history.
       timeScale: { borderColor: palette.rule, rightOffset: 0, minBarSpacing: 0.04,
         fixLeftEdge: true, fixRightEdge: true },
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
-      handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: { time: true, price: true } },
+      handleScale: { mouseWheel: true, pinch: false, axisPressedMouseMove: { time: true, price: true } },
     });
+    if (fcTheme.installChartTouchGuard && chartWrapEl) {
+      fcTheme.installChartTouchGuard(chartWrapEl, chart, {
+        chartEl,
+        minBars: 8,
+        getMaxBars: () => (timeline && timeline[symbolOf()] ? timeline[symbolOf()].time.length : 0),
+      });
+    }
       // Forecast: ochre dashed, drawn on the resolution date.
     const forecastSeries = chart.addLineSeries({
       color: palette.ochre,
@@ -799,7 +844,7 @@
     }
 
     loadTimeline().then(() => {
-      fetch("/api/refresh", { method: "POST" })
+      fetch("/api/refresh?market=vxn", { method: "POST" })
         .then((res) => (res.ok ? res.json() : null))
         .then((payload) => {
           if (payload && !payload.cached) {

@@ -11,8 +11,12 @@ from __future__ import annotations
 
 import argparse
 import http.server
+import ipaddress
 import json
+import os
 import re
+import socket
+import subprocess
 import sys
 import threading
 from datetime import datetime
@@ -21,7 +25,13 @@ from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[2]
 SHANGHAI = ZoneInfo("Asia/Shanghai")
-_REFRESH_LOCK = threading.Lock()
+_SCOPE_LOCKS: dict[str, threading.Lock] = {
+    "us": threading.Lock(),
+    "ssec": threading.Lock(),
+    "core": threading.Lock(),
+    "all": threading.Lock(),
+}
+_REFRESH_LOCK = _SCOPE_LOCKS["core"]
 _TIMELINE_LOCK = threading.Lock()
 _SIM_RELOAD_LOCK = threading.Lock()
 _SIM_MTIME: float = 0.0
@@ -43,6 +53,7 @@ _CORE_MODULES = (
     "forecast_log.commands",
 )
 INTRADAY_COOLDOWN_SECONDS = 300
+DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8731
 
 
@@ -401,8 +412,59 @@ def _refresh_timeline_bg(root: Path = ROOT) -> None:
         _TIMELINE_LOCK.release()
 
 
-def refresh_cross_data(sync_timeline: bool = False) -> dict:
-    """从 Yahoo 并发增量拉取全库所有品种的未收盘（is_closed=0）及新增 K 线，更新 bars 与 signals 表。"""
+def _normalize_refresh_scope(market: str | None) -> str:
+    raw = (market or "").strip().lower()
+    if raw in ("qqq", "spy", "ndx", "us", "vxn"):
+        return "us"
+    if raw in ("ssec", "a-shares", "cn"):
+        return "ssec"
+    if raw == "all":
+        return "all"
+    return "core"
+
+
+def _scope_markets(scope: str) -> tuple[str, ...]:
+    if scope == "us":
+        return ("ndx", "spy", "qqq")
+    if scope == "ssec":
+        return ("ssec",)
+    return ("ndx", "spy", "qqq", "ssec")
+
+
+def refresh_symbols_for_scope(root: Path = ROOT, market: str | None = None) -> list[str]:
+    """按刷新作用域严格隔离品种列表：
+    - `us` (`qqq`/`spy`/`ndx`/`vxn`): 仅美股核心指数/ETF 与美股跨资产/波动率因子，绝不碰 A 股与个股
+    - `ssec` (`ssec`/`a-shares`): 仅上证与中国侧跨资产 8 标的，复用库内美股历史，绝不重刷美股与 25 只个股
+    - `core` (默认无参数): 4 大核心指数/ETF 与跨资产因子（秒级完成，不拖慢为 90 秒全库大刷）
+    - `all` (`?market=all`): 显式全库 120 品种（含 25 只个股，供 CLI 离线全量同步）
+    """
+    scope = _normalize_refresh_scope(market)
+    if scope == "all":
+        return all_refresh_symbols(root)
+
+    from forecast_log.china import CHINA_SYMBOLS
+    from forecast_log.commands import COMPARE_SYMBOLS, SYMBOLS
+    from forecast_log.cross import CROSS_SYMBOLS
+    from forecast_log.features import FEATURE_SYMBOLS
+
+    if scope == "ssec":
+        return list(dict.fromkeys(("000001.SS", *CHINA_SYMBOLS)))
+    us_syms = (*SYMBOLS, *COMPARE_SYMBOLS, *FEATURE_SYMBOLS, *CROSS_SYMBOLS)
+    if scope == "us":
+        return list(dict.fromkeys(us_syms))
+    return list(dict.fromkeys((*us_syms, *CHINA_SYMBOLS)))
+
+
+def _ssec_us_closed_dep_symbols() -> list[str]:
+    """上证策略因子按需读取的隔夜已收盘美股依赖（仅在缺最新已收盘美股时级联补齐，美股盘中绝不触发）。"""
+    from forecast_log.commands import COMPARE_SYMBOLS
+    from forecast_log.cross import CROSS_SYMBOLS
+
+    return list(dict.fromkeys(("^NDX", *COMPARE_SYMBOLS, *CROSS_SYMBOLS)))
+
+
+def refresh_cross_data(sync_timeline: bool = False, market: str | None = None) -> dict:
+    """按作用域并发增量拉取所需品种的未收盘及新增 K 线，仅重算对应作用域的 signals（绝不跨界拖累）。"""
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     from forecast_log.artifacts_db import (
@@ -411,12 +473,22 @@ def refresh_cross_data(sync_timeline: bool = False) -> dict:
     )
     from forecast_log.bars import save_series
     from forecast_log.commands import cross_command
-    from forecast_log.db import get_series, unclosed_bars_summary
+    from forecast_log.db import get_series, symbol_needs_refresh, unclosed_bars_summary
     from forecast_log.fuyao import fetch_market_incremental
 
+    scope = _normalize_refresh_scope(market)
+    target_markets = _scope_markets(scope)
+    symbols = refresh_symbols_for_scope(ROOT, market=scope)
+    if scope == "ssec":
+        # 上证因子依赖昨晚已收盘美股：仅当确实缺最新已收盘美股数据时级联补齐 bars，绝不改写美股 signals
+        missing_us_deps = [
+            sym
+            for sym in _ssec_us_closed_dep_symbols()
+            if sym not in symbols and symbol_needs_refresh(sym, get_series(ROOT, sym), closed_only=True)
+        ]
+        symbols = [*symbols, *missing_us_deps]
     pre_unclosed_bars = unclosed_bars_summary(ROOT)
 
-    symbols = all_refresh_symbols(ROOT)
     updated: dict[str, str] = {}
     symbol_closed: dict[str, bool] = {}
     errors: dict[str, str] = {}
@@ -438,14 +510,17 @@ def refresh_cross_data(sync_timeline: bool = False) -> dict:
             except Exception as exc:
                 errors[sym] = str(exc)
 
-    cross_command(ROOT)
+    cross_command(ROOT, markets=target_markets, include_stocks=(scope == "all"))
 
-    if sync_timeline:
-        _refresh_timeline_bg(ROOT)
-        timeline_updating = False
+    if scope in ("us", "core", "all"):
+        if sync_timeline:
+            _refresh_timeline_bg(ROOT)
+            timeline_updating = False
+        else:
+            threading.Thread(target=_refresh_timeline_bg, args=(ROOT,), daemon=True).start()
+            timeline_updating = True
     else:
-        threading.Thread(target=_refresh_timeline_bg, args=(ROOT,), daemon=True).start()
-        timeline_updating = True
+        timeline_updating = False
 
     post_status = cross_market_status(ROOT)
     post_unclosed_bars = unclosed_bars_summary(ROOT)
@@ -470,6 +545,7 @@ def refresh_cross_data(sync_timeline: bool = False) -> dict:
 
     return {
         "ok": True,
+        "scope": scope,
         "refreshed_at": datetime.now(SHANGHAI).isoformat(timespec="seconds"),
         "beijing_date": datetime.now(SHANGHAI).date().isoformat(),
         "sessions": cross_sessions_summary(ROOT),
@@ -499,31 +575,64 @@ def _parse_fetched_dt(raw: str | None) -> datetime | None:
         return None
 
 
-def _needs_refresh(intraday_cooldown_sec: int = INTRADAY_COOLDOWN_SECONDS) -> bool:
-    from forecast_log.artifacts_db import cross_fetched_at
-    from forecast_log.db import refresh_check_summary
+def _needs_refresh(
+    intraday_cooldown_sec: int = INTRADAY_COOLDOWN_SECONDS,
+    market: str | None = None,
+    now: datetime | None = None,
+) -> bool:
+    from datetime import timezone as _tz
+    from forecast_log.artifacts_db import cross_fetched_at, cross_market_status, cross_sessions_summary
+    from forecast_log.db import expected_last_weekday, refresh_check_summary
 
-    # 1. 检查全库未收盘行：
-    #    - 已过收盘时间但仍是 is_closed=0 的残缺行 -> 无视冷却立即重抓！
-    #    - 仍在盘中交易的 is_closed=0 行 -> 超过冷却时间（默认 5 分钟）才自动重抓，避免频繁刷页白跑。
-    check = refresh_check_summary(ROOT, intraday_cooldown_sec=intraday_cooldown_sec)
+    scope = _normalize_refresh_scope(market)
+    check_markets = _scope_markets(scope)
+    scope_syms = refresh_symbols_for_scope(ROOT, market=scope)
+    now_utc = now if now is not None else datetime.now(_tz.utc)
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=_tz.utc)
+
+    # 1. 只检查当前作用域内的未收盘行（看美股时绝不被 A 股/个股盘中未收盘行触发刷新！）
+    check = refresh_check_summary(
+        ROOT,
+        now=now_utc,
+        intraday_cooldown_sec=intraday_cooldown_sec,
+        symbols=None if scope == "all" else scope_syms,
+    )
     if check["needs_refresh"]:
         return True
 
-    ny_tz = ZoneInfo("America/New_York")
-    now_sh = datetime.now(SHANGHAI)
-    now_ny = datetime.now(ny_tz)
+    # 1b. 若当前作用域的核心市场 bars 与 signals 最新日期不一致（如 Yahoo 已出 ^NDX T 日但 QQQ/SPY 滞留在 T-1），
+    #     立即判定需要刷新，避免被 signals.fetched_at 误判为已最新。
+    mkt_status = cross_market_status(ROOT)
+    sig_sessions = cross_sessions_summary(ROOT)
+    for mkt in check_markets:
+        bar_last = (mkt_status.get(mkt) or {}).get("last_session")
+        sig_last = sig_sessions.get(mkt)
+        if not bar_last or not sig_last or bar_last != sig_last:
+            return True
+    if "ndx" in check_markets:
+        ndx_bar_last = (mkt_status.get("ndx") or {}).get("last_session")
+        if ndx_bar_last:
+            for us_etf in ("qqq", "spy"):
+                if us_etf in check_markets and ((mkt_status.get(us_etf) or {}).get("last_session") or "") < ndx_bar_last:
+                    return True
 
-    # 2. 按各市场所在时区的开盘/收盘时间点检查是否已有新交易时段开启或刚跨过收盘点
-    for market in ("ndx", "spy", "qqq", "ssec"):
-        fetched_dt = _parse_fetched_dt(cross_fetched_at(ROOT, market))
+    ny_tz = ZoneInfo("America/New_York")
+    now_sh = now_utc.astimezone(SHANGHAI)
+    now_ny = now_utc.astimezone(ny_tz)
+
+    # 2. 按当前作用域各市场所在时区的开盘/收盘时间点 + 期望最新工作日兜底（15 分钟冷却）检查
+    for mkt in check_markets:
+        fetched_dt = _parse_fetched_dt(cross_fetched_at(ROOT, mkt))
         if fetched_dt is None:
             return True
-        if market == "ssec":
+        if mkt == "ssec":
+            tz_name = "Asia/Shanghai"
             local_now = now_sh
             local_fetched = fetched_dt.astimezone(SHANGHAI)
             open_hm, close_hm = (9, 25), (15, 5)
         else:
+            tz_name = "America/New_York"
             local_now = now_ny
             local_fetched = fetched_dt.astimezone(ny_tz)
             open_hm, close_hm = (9, 30), (16, 15)
@@ -535,6 +644,21 @@ def _needs_refresh(intraday_cooldown_sec: int = INTRADAY_COOLDOWN_SECONDS) -> bo
                 return True
         elif local_fetched.date() == local_now.date():
             if (local_fetched.hour, local_fetched.minute) < close_hm <= (local_now.hour, local_now.minute):
+                return True
+
+        # 若最新交易日 bar 仍落后于理论最新工作日（例如收盘后 Yahoo 延迟出数），按 15 分钟冷却自动重试
+        bar_last = (mkt_status.get(mkt) or {}).get("last_session") or ""
+        exp_day = expected_last_weekday(tz_name, now=now_utc, open_hm=open_hm).isoformat()
+        age_sec = (now_utc - fetched_dt.astimezone(_tz.utc)).total_seconds()
+        if bar_last < exp_day and age_sec >= 900:
+            return True
+
+    # 3. 上证因子按需级联检查：若昨晚已收盘的美股依赖缺失，触发按需补缺（美股盘中绝不触发）
+    if scope == "ssec":
+        from forecast_log.db import get_series, symbol_needs_refresh
+
+        for dep_sym in _ssec_us_closed_dep_symbols():
+            if symbol_needs_refresh(dep_sym, get_series(ROOT, dep_sym), now=now_utc, closed_only=True):
                 return True
 
     return False
@@ -580,13 +704,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Expires", "0")
         super().end_headers()
 
-    def _handle_refresh(self, force: bool = False) -> None:
-        with _REFRESH_LOCK:
+    def _handle_refresh(self, force: bool = False, query: str = "") -> None:
+        from urllib.parse import parse_qs
+
+        qs = parse_qs(query)
+        market = (qs.get("market") or qs.get("scope") or [""])[0] or None
+        scope = _normalize_refresh_scope(market)
+        lock = _SCOPE_LOCKS.get(scope, _REFRESH_LOCK)
+        with lock:
             try:
-                if not force and not _needs_refresh():
+                if not force and not _needs_refresh(market=market):
                     payload = _cached_status()
                 else:
-                    payload = refresh_cross_data()
+                    payload = refresh_cross_data(market=market)
                 status = 200
             except Exception as exc:
                 payload = {"ok": False, "error": str(exc)}
@@ -597,6 +727,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _handle_stock_post(self, slug: str, query: str = "") -> None:
+        from urllib.parse import parse_qs
+        from forecast_log.stock_signals import compute_stock_forecast, stock_stale_symbols
+
+        qs = parse_qs(query)
+        auto_only = (qs.get("auto") or ["0"])[0] == "1" and (qs.get("force") or ["0"])[0] != "1"
+        try:
+            if auto_only:
+                if not stock_stale_symbols(ROOT, slug):
+                    self._send_json({"ok": True, "cached": True, "market": slug}, "stock cached")
+                    return
+                doc = compute_stock_forecast(ROOT, slug, auto_fetch=False, check_stale=True, force_refresh=False)
+                doc["cached"] = False
+            else:
+                doc = compute_stock_forecast(ROOT, slug, auto_fetch=True, force_refresh=True)
+                doc["cached"] = False
+        except Exception as exc:
+            doc = {"ok": False, "error": str(exc)}
+        self._send_json(doc, f"{slug} refresh failed")
 
     def _handle_news_refresh(self, force: bool = False, query: str = "") -> None:
         from urllib.parse import parse_qs
@@ -676,7 +826,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path.startswith("/api/"):
             _ensure_fresh_core_modules()
         if path in ("/api/refresh", "/api/fetch"):
-            self._handle_refresh(force="force=1" in query)
+            self._handle_refresh(force="force=1" in query, query=query)
             return
 
         if path.rstrip("/") == "/api/extended-hours":
@@ -1035,7 +1185,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path.startswith("/api/"):
             _ensure_fresh_core_modules()
         if path in ("/api/refresh", "/api/fetch"):
-            self._handle_refresh(force="force=1" in query)
+            self._handle_refresh(force="force=1" in query, query=query)
             return
         if path.rstrip("/") == "/api/news/refresh":
             self._handle_news_refresh(force="force=1" in query, query=query)
@@ -1050,34 +1200,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._handle_sim_stream()
             return
         if path.rstrip("/") == "/api/minimax":
-            from forecast_log.minimax import compute_minimax_forecast
-
-            try:
-                doc = compute_minimax_forecast(ROOT, auto_fetch=True, force_refresh=True)
-            except Exception as exc:
-                doc = {"ok": False, "error": str(exc)}
-            self._send_json(doc, "minimax refresh failed")
+            self._handle_stock_post("minimax", query=query)
             return
         if path.rstrip("/") in ("/api/changjiang", "/api/600900"):
-            from forecast_log.changjiang import compute_changjiang_forecast
-
-            try:
-                doc = compute_changjiang_forecast(ROOT, auto_fetch=True, force_refresh=True)
-            except Exception as exc:
-                doc = {"ok": False, "error": str(exc)}
-            self._send_json(doc, "changjiang refresh failed")
+            self._handle_stock_post("changjiang", query=query)
             return
         stock_post = re.fullmatch(r"/api/([a-z0-9.]+)", path.rstrip("/"), re.IGNORECASE)
         if stock_post:
-            from forecast_log.ashare_stocks import compute_ashare_stock_forecast, resolve_stock_slug
+            from forecast_log.ashare_stocks import resolve_stock_slug
 
             stock_slug = resolve_stock_slug(stock_post.group(1))
             if stock_slug is not None:
-                try:
-                    doc = compute_ashare_stock_forecast(ROOT, stock_slug, auto_fetch=True, force_refresh=True)
-                except Exception as exc:
-                    doc = {"ok": False, "error": str(exc)}
-                self._send_json(doc, f"{stock_slug} refresh failed")
+                self._handle_stock_post(stock_slug, query=query)
                 return
         self.send_error(405, "Method Not Allowed")
 
@@ -1095,13 +1229,67 @@ class QuietThreadingHTTPServer(http.server.ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+def _detect_lan_ips() -> list[str]:
+    """Return private LAN IPv4 addresses (excluding loopback, link-local, and proxy TUN 198.18/15)."""
+    found: list[str] = []
+
+    def _add(raw: str) -> None:
+        raw = raw.strip()
+        if not raw or raw in found:
+            return
+        try:
+            addr = ipaddress.IPv4Address(raw)
+        except ValueError:
+            return
+        if addr.is_loopback or addr.is_link_local or addr.is_multicast:
+            return
+        # Skip benchmark/proxy TUN fake-IP pool (198.18.0.0/15, e.g. Clash/Surge utun)
+        if addr in ipaddress.IPv4Network("198.18.0.0/15"):
+            return
+        if addr.is_private:
+            found.append(str(addr))
+
+    for iface in ("en0", "en1"):
+        try:
+            out = subprocess.check_output(
+                ["ipconfig", "getifaddr", iface],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=1.0,
+            )
+            _add(out)
+        except Exception:
+            pass
+
+    for probe in ("192.168.1.1", "10.0.0.1", "172.16.0.1", "8.8.8.8"):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect((probe, 80))
+                _add(s.getsockname()[0])
+        except OSError:
+            pass
+
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            _add(info[4][0])
+    except OSError:
+        pass
+
+    return found
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="forecast-log serve", description="本地看板服务（仅启动 HTTP 服务，OHLCV 刷新由前端页面按需发起）")
     parser.add_argument("port", nargs="?", type=int, default=DEFAULT_PORT, help=f"端口，默认 {DEFAULT_PORT}")
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("HOST", DEFAULT_HOST),
+        help=f"监听地址，默认 {DEFAULT_HOST}（允许同局域网 IP 访问；仅本机可传 127.0.0.1）",
+    )
     args = parser.parse_args(argv)
 
     try:
-        server = QuietThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+        server = QuietThreadingHTTPServer((args.host, args.port), Handler)
     except OSError as exc:
         print(f"端口 {args.port} 起不来（{exc}）。多半是已经跑着一个了：", file=sys.stderr)
         print(f"  lsof -nP -iTCP:{args.port} -sTCP:LISTEN", file=sys.stderr)
@@ -1109,7 +1297,13 @@ def main(argv: list[str] | None = None) -> None:
         print(f"或者换端口：forecast-log serve {args.port + 1}", file=sys.stderr)
         raise SystemExit(1) from exc
 
-    print(f"看板已启动： http://127.0.0.1:{args.port}/  （信号页 /spy · /qqq · /a-shares；VXN /vxn；政策仿真 /sim；评测 /agent）", flush=True)
+    local_host = "127.0.0.1" if args.host in ("0.0.0.0", "::", "") else args.host
+    print(f"看板已启动（本机）： http://{local_host}:{args.port}/  （信号页 /spy · /qqq · /a-shares；VXN /vxn；政策仿真 /sim；评测 /agent）", flush=True)
+    if args.host in ("0.0.0.0", "::", ""):
+        lan_ips = _detect_lan_ips()
+        if lan_ips:
+            lan_urls = " · ".join(f"http://{ip}:{args.port}/" for ip in lan_ips)
+            print(f"局域网同网段访问： {lan_urls}", flush=True)
     print("（Ctrl+C 停止）", flush=True)
     try:
         server.serve_forever()

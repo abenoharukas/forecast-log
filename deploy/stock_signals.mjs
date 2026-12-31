@@ -2348,6 +2348,19 @@ export function requiredSymbolsForStock(slug) {
   return [...seen];
 }
 
+/**
+ * Only the symbols this individual stock owns for external API refresh (12–21 symbols),
+ * strictly matching Python `stock_fetch_symbols(slug)`.
+ * Never bundles unrelated rotation stocks from the other 24 desks (prevents hitting the
+ * Cloudflare Workers Free 50-subrequest cap when refreshing a single stock).
+ */
+export function fetchSymbolsForStock(slug) {
+  const cfg = STOCK_REGISTRY[slug];
+  if (!cfg) return [];
+  const extraPeers = (SECTOR_AND_PEER_SPECS[slug]?.peers || []).map((p) => p.symbol);
+  return [...new Set([...cfg.local_symbols, ...cfg.macro_symbols, ...extraPeers])];
+}
+
 export function allRequiredStockSymbols() {
   const seen = new Set();
   for (const slug of Object.keys(STOCK_REGISTRY)) {
@@ -3870,6 +3883,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
   const hfSellFlags = new Array(n).fill(0);
   const lfBuyFlags = new Array(n).fill(0);
   const lfSellFlags = new Array(n).fill(0);
+  const aiGateMaskCol = new Array(n).fill(0);
   const lockupFlags = new Array(n).fill(false);
   const archVetoCol = new Array(n).fill(0);
   const crashRiskZCol = new Array(n).fill(null);
@@ -4326,26 +4340,50 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
         const qLfBuy = quantileSorted(priorHistSorted, lfBq);
         const qHfSell = quantileSorted(sellHistSorted, hfSq);
         const qLfSell = quantileSorted(sellHistSorted, lfSq);
+        const rawHfB = sc >= qHfBuy;
+        const rawLfB = sc >= qLfBuy;
+        const rawHfS = scSell >= qHfSell;
+        const rawLfS = scSell >= qLfSell;
         const mlVetoNow = Boolean(tnxVetoCol[i] || lkAct || aVeto || crashVetoNow || lowVolBoPreCol[i]);
-        if (!mlVetoNow && sc >= qHfBuy) hfBuyFlags[i] = 1;
-        if (!mlVetoNow && sc >= qLfBuy) lfBuyFlags[i] = 1;
-        if (!hfBuyFlags[i] && scSell >= qHfSell) hfSellFlags[i] = 1;
-        if (!lfBuyFlags[i] && scSell >= qLfSell) lfSellFlags[i] = 1;
+        if (!mlVetoNow && rawHfB) hfBuyFlags[i] = 1;
+        if (!mlVetoNow && rawLfB) lfBuyFlags[i] = 1;
+        if (!hfBuyFlags[i] && rawHfS) hfSellFlags[i] = 1;
+        if (!lfBuyFlags[i] && rawLfS) lfSellFlags[i] = 1;
 
+        let rawTailHfB = rawHfB;
+        let rawTailLfB = rawLfB;
         if (tailBundle && !isHk) {
           const qHfBuyT = quantileSorted(tailHistSorted, hfBq);
           const qLfBuyT = quantileSorted(tailHistSorted, lfBq);
+          rawTailHfB = tailScI >= qHfBuyT;
+          rawTailLfB = tailScI >= qLfBuyT;
           const tailVetoNow = Boolean(mlVetoNow || tailLimUpCol[i] === 1 || lowVolBoBar[i] === 1);
-          if (!tailVetoNow && tailScI >= qHfBuyT) tailHfBuyFlags[i] = 1;
-          if (!tailVetoNow && tailScI >= qLfBuyT) tailLfBuyFlags[i] = 1;
-          if (!tailHfBuyFlags[i] && scSell >= qHfSell) tailHfSellFlags[i] = 1;
-          if (!tailLfBuyFlags[i] && scSell >= qLfSell) tailLfSellFlags[i] = 1;
+          if (!tailVetoNow && rawTailHfB) tailHfBuyFlags[i] = 1;
+          if (!tailVetoNow && rawTailLfB) tailLfBuyFlags[i] = 1;
+          if (!tailHfBuyFlags[i] && rawHfS) tailHfSellFlags[i] = 1;
+          if (!tailLfBuyFlags[i] && rawLfS) tailLfSellFlags[i] = 1;
         } else {
           tailHfBuyFlags[i] = hfBuyFlags[i];
           tailLfBuyFlags[i] = lfBuyFlags[i];
           tailHfSellFlags[i] = hfSellFlags[i];
           tailLfSellFlags[i] = lfSellFlags[i];
         }
+
+        let gMask = 0;
+        if (rawHfB) gMask |= 1;
+        if (rawLfB) gMask |= 2;
+        if (rawHfS) gMask |= 4;
+        if (rawLfS) gMask |= 8;
+        if (rawTailHfB) gMask |= 16;
+        if (rawTailLfB) gMask |= 32;
+        if (lowVolBoPreCol[i]) gMask |= 64;
+        if (tailBundle && !isHk && lowVolBoBar[i] === 1) gMask |= 128;
+        if (crashVetoNow) gMask |= 256;
+        if (aVeto) gMask |= 512;
+        if (tnxVetoCol[i]) gMask |= 1024;
+        if (lkAct) gMask |= 2048;
+        if (tailBundle && !isHk && tailLimUpCol[i] === 1) gMask |= 4096;
+        aiGateMaskCol[i] = gMask;
       }
     }
   }
@@ -4386,6 +4424,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
     tailHfSellFlags[lastI] = 0;
     tailLfBuyFlags[lastI] = 0;
     tailLfSellFlags[lastI] = 0;
+    aiGateMaskCol[lastI] = 0;
     pUp5d[lastI] = null;
     pTp5d[lastI] = null;
     pSniperBuy[lastI] = null;
@@ -5095,6 +5134,7 @@ export function computeStockSignalsFromRows(slug, rowsBySym, opts = {}) {
       portfolio_weight: portWeightCol,
       sniper_buy_flag: lfBuyFlags,
       sniper_sell_flag: lfSellFlags,
+      ai_gate_mask: aiGateMaskCol,
       tail_model_version: tailBundle && !isHk ? tailBundle.model_version : null,
       tail_buy_flag: tailHfBuyFlags,
       tail_sell_flag: tailHfSellFlags,

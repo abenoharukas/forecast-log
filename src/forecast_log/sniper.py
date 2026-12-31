@@ -223,14 +223,21 @@ def _compute_sniper_live_tail(root: Path, sw: dict[str, Any], tail_k: int = 25) 
     path = db_path(root)
     if v3w is None or not path.is_file():
         return {}
+    from forecast_log.champion import CORE_INDEX_BAR_SYMBOLS, CORE_INDEX_MARKETS
+
     conn = connect(path)
     try:
+        sym_ph = ", ".join("?" for _ in CORE_INDEX_BAR_SYMBOLS)
+        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
         b_rows = conn.execute(
-            "SELECT symbol, date, open, high, low, close, volume FROM bars "
-            "WHERE is_closed = 1 AND close > 0 ORDER BY symbol, date"
+            f"SELECT symbol, date, open, high, low, close, volume FROM bars "
+            f"WHERE is_closed = 1 AND close > 0 AND symbol IN ({sym_ph}) ORDER BY symbol, date",
+            CORE_INDEX_BAR_SYMBOLS,
         ).fetchall()
         s_rows = conn.execute(
-            "SELECT market, date, flag, sell_flag, factors_packed FROM signals ORDER BY market, date"
+            f"SELECT market, date, flag, sell_flag, factors_packed FROM signals "
+            f"WHERE market IN ({mkt_ph}) ORDER BY market, date",
+            CORE_INDEX_MARKETS,
         ).fetchall()
     finally:
         conn.close()
@@ -643,10 +650,20 @@ def get_sniper_live_map(root: Path) -> dict[str, dict[str, dict[str, Any]]]:
     path = db_path(root)
     if not path.is_file():
         return {}
+    from forecast_log.champion import CORE_INDEX_BAR_SYMBOLS, CORE_INDEX_MARKETS
+
     conn = connect(path)
     try:
-        fp_row = conn.execute("SELECT MAX(date), COUNT(*), MAX(fetched_at) FROM bars").fetchone()
-        sig_row = conn.execute("SELECT MAX(date), COUNT(*) FROM signals").fetchone()
+        sym_ph = ", ".join("?" for _ in CORE_INDEX_BAR_SYMBOLS)
+        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
+        fp_row = conn.execute(
+            f"SELECT MAX(date), COUNT(*), MAX(fetched_at) FROM bars WHERE symbol IN ({sym_ph})",
+            CORE_INDEX_BAR_SYMBOLS,
+        ).fetchone()
+        sig_row = conn.execute(
+            f"SELECT MAX(date), COUNT(*) FROM signals WHERE market IN ({mkt_ph})",
+            CORE_INDEX_MARKETS,
+        ).fetchone()
     finally:
         conn.close()
     key = (str(root.resolve()), f"sniper:{tuple(fp_row) if fp_row else None}:{tuple(sig_row) if sig_row else None}")

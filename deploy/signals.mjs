@@ -1280,14 +1280,28 @@ async function upsertSignalRows(db, rows) {
  */
 export async function recomputeAllSignals(
   db,
-  { calendar = null, newsIndicators = null, contextsByMarket = {}, fetchedAt, rnd, scanKeywords },
+  { calendar = null, newsIndicators = null, contextsByMarket = {}, fetchedAt, rnd, scanKeywords, markets = null },
 ) {
+  const targetMarkets =
+    Array.isArray(markets) && markets.length
+      ? markets.filter((m) => ["ndx", "spy", "qqq", "ssec"].includes(m))
+      : ["ndx", "spy", "qqq", "ssec"];
+  const needSsec = targetMarkets.includes("ssec");
+  const targetSyms = needSsec ? ["^NDX", "SPY", "QQQ", "000001.SS"] : ["^NDX", "SPY", "QQQ"];
+  const factorSyms = needSsec
+    ? ["^TNX", "DX-Y.NYB", "HYG", "TLT", "^VIX", "SHY", "USO", "GC=F", "^SKEW", "SH", "SDS", "PSQ", "QID", "510300.SS", "510050.SS", "510500.SS", "159919.SZ", "ASHR", "FXI", "CNY=X"]
+    : ["^TNX", "DX-Y.NYB", "HYG", "TLT", "^VIX", "SHY", "USO", "GC=F", "^SKEW", "SH", "SDS", "PSQ", "QID"];
+  const tPh = targetSyms.map(() => "?").join(", ");
+  const fPh = factorSyms.map(() => "?").join(", ");
+  const mPh = targetMarkets.map(() => "?").join(", ");
   const [targetBarRows, factorBarRows, existingSignalRows] = await db.batch([
     {
-      sql: "SELECT symbol, date, open, close, volume, is_closed FROM bars WHERE symbol IN ('^NDX', 'SPY', 'QQQ', '000001.SS') ORDER BY symbol ASC, date ASC",
+      sql: `SELECT symbol, date, open, close, volume, is_closed FROM bars WHERE symbol IN (${tPh}) ORDER BY symbol ASC, date ASC`,
+      params: targetSyms,
     },
     {
-      sql: "SELECT symbol, date, close, volume, is_closed FROM bars WHERE symbol IN ('^TNX', 'DX-Y.NYB', 'HYG', 'TLT', '^VIX', 'SHY', 'USO', 'GC=F', '^SKEW', 'SH', 'SDS', 'PSQ', 'QID', '510300.SS', '510050.SS', '510500.SS', '159919.SZ', 'ASHR', 'FXI', 'CNY=X') ORDER BY symbol ASC, date ASC",
+      sql: `SELECT symbol, date, close, volume, is_closed FROM bars WHERE symbol IN (${fPh}) ORDER BY symbol ASC, date ASC`,
+      params: factorSyms,
     },
     {
       sql: `SELECT market, date, entry, entry_at, base_close, close3, close5, hit3,
@@ -1295,8 +1309,9 @@ export async function recomputeAllSignals(
                    score, threshold, outcome, target, peak, peak_at, us_date,
                    factors_packed, fetched_at
             FROM signals
-            WHERE market IN ('ndx', 'spy', 'qqq', 'ssec')
+            WHERE market IN (${mPh})
             ORDER BY market ASC, date ASC`,
+      params: targetMarkets,
     },
   ]);
 
@@ -1350,67 +1365,79 @@ export async function recomputeAllSignals(
 
   const sharedMacro = { tnxBars, shyBars, usoBars, goldBars, skewBars, shortZ20Pre };
 
-  const ndxRes = computeUsMarket({
-    market: "ndx",
-    ndxBars,
-    targetBars: null,
-    scores,
-    ...sharedMacro,
-    calendar,
-    contextKeys: contextsByMarket.ndx || [],
-    existingByDate: existingByMarket.ndx,
-    recentNewsLabels,
-    riskoffByDate,
-    fetchedAt,
-    rnd,
-  });
+  const needNdx = targetMarkets.includes("ndx") || needSsec;
+  const needSpy = targetMarkets.includes("spy");
+  const needQqq = targetMarkets.includes("qqq");
 
-  const spyRes = computeUsMarket({
-    market: "spy",
-    ndxBars,
-    targetBars: spyBars,
-    scores,
-    ...sharedMacro,
-    calendar,
-    contextKeys: contextsByMarket.spy || [],
-    existingByDate: existingByMarket.spy,
-    recentNewsLabels,
-    riskoffByDate,
-    fetchedAt,
-    rnd,
-  });
+  const ndxRes = needNdx
+    ? computeUsMarket({
+        market: "ndx",
+        ndxBars,
+        targetBars: null,
+        scores,
+        ...sharedMacro,
+        calendar,
+        contextKeys: contextsByMarket.ndx || [],
+        existingByDate: existingByMarket.ndx,
+        recentNewsLabels,
+        riskoffByDate,
+        fetchedAt,
+        rnd,
+      })
+    : { rows: [], rawRows: [] };
 
-  const qqqRes = computeUsMarket({
-    market: "qqq",
-    ndxBars,
-    targetBars: qqqBars,
-    scores,
-    ...sharedMacro,
-    calendar,
-    contextKeys: contextsByMarket.qqq || [],
-    existingByDate: existingByMarket.qqq,
-    recentNewsLabels,
-    riskoffByDate,
-    fetchedAt,
-    rnd,
-  });
+  const spyRes = needSpy
+    ? computeUsMarket({
+        market: "spy",
+        ndxBars,
+        targetBars: spyBars,
+        scores,
+        ...sharedMacro,
+        calendar,
+        contextKeys: contextsByMarket.spy || [],
+        existingByDate: existingByMarket.spy,
+        recentNewsLabels,
+        riskoffByDate,
+        fetchedAt,
+        rnd,
+      })
+    : { rows: [] };
 
-  const ssecRes = computeSsecMarket({
-    ndxResult: ndxRes,
-    ndxBars,
-    ssecBars,
-    factorBarsBySym,
-    spyBars,
-    qqqBars,
-    calendar,
-    contextKeys: contextsByMarket.ssec || [],
-    fetchedAt,
-    rnd,
-  });
+  const qqqRes = needQqq
+    ? computeUsMarket({
+        market: "qqq",
+        ndxBars,
+        targetBars: qqqBars,
+        scores,
+        ...sharedMacro,
+        calendar,
+        contextKeys: contextsByMarket.qqq || [],
+        existingByDate: existingByMarket.qqq,
+        recentNewsLabels,
+        riskoffByDate,
+        fetchedAt,
+        rnd,
+      })
+    : { rows: [] };
+
+  const ssecRes = needSsec
+    ? computeSsecMarket({
+        ndxResult: ndxRes,
+        ndxBars,
+        ssecBars,
+        factorBarsBySym,
+        spyBars,
+        qqqBars,
+        calendar,
+        contextKeys: contextsByMarket.ssec || [],
+        fetchedAt,
+        rnd,
+      })
+    : { rows: [] };
 
   const written = {};
   const computed = { ndx: ndxRes.rows, spy: spyRes.rows, qqq: qqqRes.rows, ssec: ssecRes.rows };
-  for (const market of ["ndx", "spy", "qqq", "ssec"]) {
+  for (const market of targetMarkets) {
     const rows = computed[market];
     const existing = existingByMarket[market];
     const dirty = [];

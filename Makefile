@@ -3,6 +3,7 @@
 #   - 明确区分增量与全量：*-sync / *-deploy 为增量，*-reseed 为全量清空重灌
 #   - 运行 `make help` 查看分组清单；`make` 等价于 `make dev`
 
+HOST ?= 0.0.0.0
 PORT ?= 8731
 VENV := .venv
 PY := $(VENV)/bin/python
@@ -18,8 +19,8 @@ FL := $(VENV)/bin/forecast-log
 	cf-d1-deploy cf-d1-reseed cf-d1-seed cf-d1-local-schema cf-d1-local-sync
 
 ##@ 本地开发（不碰线上）
-dev: $(PY) gh-db-pull ## 起本地看板（默认 8731 端口，缺库时自动拉取）
-	@$(FL) serve $(PORT)
+dev: $(PY) gh-db-pull ## 起本地/局域网看板（默认监听 0.0.0.0:8731，缺库时自动拉取）
+	@$(FL) serve $(PORT) --host $(HOST)
 
 setup: $(PY) ## 只准备本地 .venv 环境，不启动服务
 

@@ -1,3 +1,29 @@
+# TODO｜架构解耦、个股策略、回测与页面对账
+
+## 2026-12-30 数据抓取、刷新与跨市场彻底解耦（各自管各自的事）
+
+> **事故复盘**：2026-12-29 美股正常交易，但线上 `QQQ/SPY` 一直卡在 12-28。根因是早期只有 ~20 个指数标的时偷懒写了 `SELECT DISTINCT symbol FROM bars` 全库一把抓；后续扩充 25 只个股 + 同业至 120 个标的，导致看 QQQ 时线上撞爆 Cloudflare Workers Free 50 subrequest 上限返回 HTTP 500、本地单次刷新卡死 90 秒。全库深查后列出以下全部耦合问题并逐项清零（**纯数据层隔离，零改动任何策略算法/交易规则**）：
+
+### P0 高危（不修会导致线上 500 或数据倒退）
+- [x] **D01 彻底拆掉 `/api/refresh` 扫全库 120 标的逻辑**：Worker (`deploy/worker.mjs`) 与本地 (`src/forecast_log/server.py`) 按 `market` 作用域严格隔离，美股 (`qqq`/`spy`/`ndx`/`vxn`) 仅抓美股核心标的并仅重算美股信号，绝不碰 A 股与 25 只个股；补齐 `bars`/`signals` 日期不一致检测、`QQQ/SPY < ^NDX` 检测与 `expected_last_weekday` 15 分钟冷却重试。
+- [x] **D02 拆掉单股刷新 52～56 标的捆绑，收口 Worker 三套重复单股加载器**：
+  - 实测 `deploy/stock_signals.mjs::requiredSymbolsForStock` 把 25 只 A 股轮动股 + 国家队 + 全套美股宏观塞进每只单股（连港股 `minimax` 都被塞了 53 个标的、其余单股 52～56 个），导致线上点单股刷新仍会撞爆 50 subrequest 返回 500。
+  - 修复：新增 `fetchSymbolsForStock(slug)` 与 Python `stock_fetch_symbols(slug)` 1:1 对齐（每只单股仅刷新自身 + 专属同业/宏观看板 13～22 个标的，板块轮动只读库内已有缓存）；将 Worker 的 `loadMinimaxForecast` / `loadChangjiangForecast` / `loadAshareStockForecast` 收口为统一 `loadStockForecast`。
+- [x] **D03 修复单股静态预计算快照覆盖当日新刷数据**：`deploy/worker.mjs::tryPrecomputedStockAsset` 目前仅比较 `dbLast <= snapLast`，导致上午部署后的静态快照在下午刷新尾盘价后反过来覆盖新数据。修复为同时校验 `date`、`is_closed` 与 `fetched_at`。
+- [ ] **D04 云端指数 `champion` 信号与静态 `_meta/cross-*.json` 解耦（后续排期）**：线上新增交易日时 `_meta/cross-*.json` 中缺失的新日期会回退旧规则 `doc.flag`，后续可将每日 `champion` 推理结果持久化入库同步，避免依赖重新部署。
+
+### P1 跨市场暗耦（拖慢速度 / 互相干扰）
+- [x] **D05 上证 (`ssec`) 刷新与美股刷新彻底解耦（支持隔夜美股依赖按需级联补缺）**：日常刷新 `ssec` 时仅抓中国侧 8 个标的并仅重算/写入 `ssec` 信号；仅当上证策略所需的昨晚已收盘美股因子缺失时，才按 `closed_only` 规则按需级联补齐缺失美股 `bars`（美股盘中绝不触发，也绝不改写 `ndx/spy/qqq` 信号表）。
+- [x] **D06 本地 `champion.py` / `sniper.py` / `highfreq.py` 模型缓存脱离全表 `bars` 指纹**：改为仅监听核心指数/宏观标的与 `signals` 四个核心市场，刷新任意 25 只 A 股/港股个股不再击穿 QQQ/SPY 内存缓存，加载时也不再全表扫描 120 个标的。
+- [x] **D07 本地刷新锁按作用域拆分 + 删除 Worker `loadMarket("spy")` 无效查库**：`server.py` 将全局单锁 `_REFRESH_LOCK` 拆分为按作用域独立锁（刷上证不再阻塞刷 QQQ）；`worker.mjs::loadMarket` 读 `spy` 时不再白查一遍 20 年全量 `ndx`，读 `qqq` 优先查 `spy` 仅缺失时回退 `ndx`。
+- [x] **D08 前端刷新缓存清理与文案按市场隔离**：`web/points.html` 刷美股只清美股前端缓存（不清上证与个股）、刷上证只清上证缓存；刷新按钮 tooltip 接入 `tr()` 改为通用当前标的文案，不再在 QQQ 页面写死“含北京时间当日 A 股”。
+
+### P2 次要冗余（后续按需清理）
+- [ ] **D09 补齐线上 `/api/major-events` 路由或前端按能力探测**：避免线上每次切市场白打空请求。
+- [ ] **D10 `/api/news` 跨资产快照按当前市场按需查询 + CLI `forecast-log fetch` 支持 `--market` 并发分流**。
+
+---
+
 # TODO｜个股策略、回测与页面对账（2026-12-27）
 
 当前工作区已包含轮动计算、买卖执行、API 字段、页面展示和 Python/Worker 对拍测试。下方保留 12 月 25 日的研究记录，旧复选框只反映当时计划。以下清单按依赖顺序执行。先记录现有行为，重构与改变交易规则分开验收。

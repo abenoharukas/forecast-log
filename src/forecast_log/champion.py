@@ -24,6 +24,16 @@ MODEL_REL_PATH = Path(__file__).resolve().parent / "models" / "champion_v3.npz"
 
 MARKET_IDS = {"ssec": 0, "qqq": 1, "spy": 2, "ndx": 3}
 MARKET_SYMBOLS = {"ssec": "000001.SS", "qqq": "QQQ", "spy": "SPY", "ndx": "^NDX"}
+CORE_INDEX_BAR_SYMBOLS: tuple[str, ...] = (
+    "^NDX", "SPY", "QQQ", "000001.SS",
+    "^TNX", "^FVX", "DX-Y.NYB", "HYG", "TLT",
+    "^VIX", "^VIX3M", "^VIX9D", "^VVIX", "^VXN", "^SKEW",
+    "USO", "GC=F", "RSP",
+    "SH", "SDS", "PSQ", "QID",
+    "FXI", "ASHR", "CNY=X",
+    "510300.SS", "510050.SS", "510500.SS", "159919.SZ",
+)
+CORE_INDEX_MARKETS: tuple[str, ...] = ("ndx", "spy", "qqq", "ssec")
 
 _WEIGHTS_CACHE: dict[str, Any] | None = None
 _EVAL_MEM_CACHE: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
@@ -259,12 +269,17 @@ def _compute_all_live_tail(root: Path, weights: dict[str, Any], tail_k: int = 25
         return {}
     conn = connect(path)
     try:
+        sym_ph = ", ".join("?" for _ in CORE_INDEX_BAR_SYMBOLS)
+        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
         b_rows = conn.execute(
-            "SELECT symbol, date, open, high, low, close, volume FROM bars "
-            "WHERE is_closed = 1 AND close > 0 ORDER BY symbol, date"
+            f"SELECT symbol, date, open, high, low, close, volume FROM bars "
+            f"WHERE is_closed = 1 AND close > 0 AND symbol IN ({sym_ph}) ORDER BY symbol, date",
+            CORE_INDEX_BAR_SYMBOLS,
         ).fetchall()
         s_rows = conn.execute(
-            "SELECT market, date, flag, sell_flag, factors_packed FROM signals ORDER BY market, date"
+            f"SELECT market, date, flag, sell_flag, factors_packed FROM signals "
+            f"WHERE market IN ({mkt_ph}) ORDER BY market, date",
+            CORE_INDEX_MARKETS,
         ).fetchall()
     finally:
         conn.close()
@@ -637,8 +652,16 @@ def _get_live_map(root: Path) -> dict[str, dict[str, dict[str, Any]]]:
         return {}
     conn = connect(path)
     try:
-        fp_row = conn.execute("SELECT MAX(date), COUNT(*), MAX(fetched_at) FROM bars").fetchone()
-        sig_row = conn.execute("SELECT MAX(date), COUNT(*) FROM signals").fetchone()
+        sym_ph = ", ".join("?" for _ in CORE_INDEX_BAR_SYMBOLS)
+        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
+        fp_row = conn.execute(
+            f"SELECT MAX(date), COUNT(*), MAX(fetched_at) FROM bars WHERE symbol IN ({sym_ph})",
+            CORE_INDEX_BAR_SYMBOLS,
+        ).fetchone()
+        sig_row = conn.execute(
+            f"SELECT MAX(date), COUNT(*) FROM signals WHERE market IN ({mkt_ph})",
+            CORE_INDEX_MARKETS,
+        ).fetchone()
     finally:
         conn.close()
     key = (str(root.resolve()), f"{tuple(fp_row) if fp_row else None}:{tuple(sig_row) if sig_row else None}")
@@ -694,15 +717,15 @@ OOS_BENCHMARKS: dict[str, dict[str, Any]] = {
         "brier_2015": 0.2402,
         "buy_hit_2015": 0.7250,
         "resonance_hit_2015": 0.7285,
-        "sell_hit_2015": 0.7059,
+        "sell_hit_2015": 0.6486,
         "hf_buy_n": 280,
         "hf_buy_hit_5d": 0.7250,
         "hf_buy_hit_d3d5": 0.8250,
         "hf_buy_avg_ret5_pct": 1.477,
-        "hf_sell_n": 17,
-        "hf_sell_hit_5d": 0.7059,
-        "hf_combined_n": 297,
-        "hf_combined_hit_5d": 0.7239,
+        "hf_sell_n": 37,
+        "hf_sell_hit_5d": 0.6486,
+        "hf_combined_n": 317,
+        "hf_combined_hit_5d": 0.7161,
         "sniper_buy_n": 27,
         "sniper_buy_hit_5d": 0.8148,
         "sniper_buy_hit_d3d5": 0.8519,
@@ -763,7 +786,7 @@ def enrich_cross_doc(
     rule_sell_flags: list[int] | None = None,
 ) -> dict[str, Any] | None:
     """Build point-in-time V5 High-Frequency + V4 Sniper signal arrays & summary metadata for `load_cross_market`."""
-    from forecast_log.highfreq import get_highfreq_live_map, load_highfreq_weights
+    from forecast_log.highfreq import get_highfreq_gate_masks, get_highfreq_live_map, load_highfreq_weights
     from forecast_log.sniper import get_sniper_live_map, load_sniper_weights
 
     weights = load_weights()
@@ -781,6 +804,7 @@ def enrich_cross_doc(
     hw = load_highfreq_weights()
     hf_oos = hw["oos_lookup"] if hw is not None else {}
     hf_live = get_highfreq_live_map(root).get(eff_mkt, {}) if hw is not None else {}
+    hf_gates = get_highfreq_gate_masks(root).get(eff_mkt, {}) if hw is not None else {}
 
     p5_list: list[float | None] = []
     p3_list: list[float | None] = []
@@ -791,6 +815,7 @@ def enrich_cross_doc(
     sell_flags: list[int] = []
     sniper_buy_flags: list[int] = []
     sniper_sell_flags: list[int] = []
+    ai_gate_masks: list[int] = []
 
     gate_cut = {"ssec": 0.533, "qqq": 0.612, "spy": 0.608}.get(eff_mkt, 0.60)
 
@@ -810,6 +835,7 @@ def enrich_cross_doc(
             sell_flags.append(r_sell if d_s < "2015-01-01" else 0)
             sniper_buy_flags.append(0)
             sniper_sell_flags.append(0)
+            ai_gate_masks.append(0)
         else:
             p5_v3 = rec["p_up_5d"] if rec is not None else None
             pv3 = rec.get("p_v3", p5_v3) if rec is not None else None
@@ -834,11 +860,14 @@ def enrich_cross_doc(
             p_tp_list.append(round(ptp_out, 4) if ptp_out is not None else None)
             p_sniper_list.append(round(srec["p_sniper_buy"], 4) if srec is not None else None)
             is_sb, is_ss = _eval_sniper_flags(eff_mkt, srec, pv3, t88, t03)
+            if eff_mkt == "qqq" and is_ss and not is_ai_buy:
+                is_ai_sell = 1
             buy_flags.append(is_ai_buy)
             resonance_buy_flags.append(is_res_buy)
             sell_flags.append(is_ai_sell)
             sniper_buy_flags.append(is_sb)
             sniper_sell_flags.append(is_ss)
+            ai_gate_masks.append(int(hf_gates.get(d_s, 0)))
 
     next_open = live_mkt.get("next_open")
     last_day = (live_mkt.get(dates[-1]) or oos_lookup.get((eff_mkt, dates[-1]))) if dates else None
@@ -921,6 +950,7 @@ def enrich_cross_doc(
         "sell_flag": sell_flags,
         "sniper_buy_flag": sniper_buy_flags,
         "sniper_sell_flag": sniper_sell_flags,
+        "ai_gate_mask": ai_gate_masks,
         "oos_metrics": OOS_BENCHMARKS.get(eff_mkt, {}),
         "latest": latest_summary,
     }

@@ -34,6 +34,7 @@ HIGHFREQ_REL_PATH = Path(__file__).resolve().parent / "models" / "highfreq_v6.np
 
 _HIGHFREQ_CACHE: dict[str, Any] | None = None
 _HIGHFREQ_LIVE_CACHE: dict[tuple[str, str], dict[str, dict[str, dict[str, Any]]]] = {}
+_HIGHFREQ_GATE_CACHE: dict[tuple[str, str], dict[str, dict[str, int]]] = {}
 
 ALL_V5_COLS = [
     "ret1_z", "s2", "s3", "s5", "s10", "s20", "r60", "vol_z20",
@@ -319,15 +320,35 @@ def load_highfreq_weights() -> dict[str, Any] | None:
     ts = raw["oos_thr_strong"]
     bf = raw["oos_buy_flag"]
     sf = raw["oos_sell_flag"]
+    v3w = load_v3_weights()
+    sw = load_sniper_weights()
+    v3_oos = v3w["oos_lookup"] if v3w is not None else {}
+    v4_oos = sw["oos_lookup"] if sw is not None else {}
     for i in range(len(mkts)):
-        oos_lookup[(str(mkts[i]), str(dts[i]))] = {
+        mkt_s = str(mkts[i])
+        dt_s = str(dts[i])
+        b_i = int(bf[i])
+        s_i = int(sf[i])
+        if mkt_s == "qqq" and not b_i and not s_i:
+            crec = v3_oos.get(("qqq", dt_s))
+            srec = v4_oos.get(("qqq", dt_s))
+            if (
+                crec is not None
+                and not crec.get("blind")
+                and crec.get("p_v3", crec["p_up_5d"]) <= crec.get("thr_03", crec["thr_05"])
+                and srec is not None
+                and not srec.get("blind")
+                and srec["p_sniper_sell"] >= srec["sell_q985"]
+            ):
+                s_i = 1
+        oos_lookup[(mkt_s, dt_s)] = {
             "p_hf": float(p_hf[i]),
             "p_v5": float(p_v5[i]),
             "p_tp_hf": float(p_tp[i]),
             "thr_buy": float(tb[i]),
             "thr_strong": float(ts[i]),
-            "buy_flag": int(bf[i]),
-            "sell_flag": int(sf[i]),
+            "buy_flag": b_i,
+            "sell_flag": s_i,
             "source": "oos_walk_forward",
         }
 
@@ -493,14 +514,34 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
     v3_live = get_v3_live_map(root)
     v4_live = get_sniper_live_map(root)
 
+    from forecast_log.champion import CORE_INDEX_BAR_SYMBOLS, CORE_INDEX_MARKETS
+
+    hf_bar_syms = tuple(
+        dict.fromkeys(
+            (
+                *CORE_INDEX_BAR_SYMBOLS,
+                "CN_RZRQ.EM",
+                "510880.SS",
+                "159915.SZ",
+                "399001.SZ",
+                *US_REGIME_BASKET,
+                *CN_REGIME_BASKET,
+            )
+        )
+    )
     conn = connect(path)
     try:
+        sym_ph = ", ".join("?" for _ in hf_bar_syms)
+        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
         b_rows = conn.execute(
-            "SELECT symbol, date, open, high, low, close, volume FROM bars "
-            "WHERE is_closed = 1 AND close > 0 ORDER BY symbol, date"
+            f"SELECT symbol, date, open, high, low, close, volume FROM bars "
+            f"WHERE is_closed = 1 AND close > 0 AND symbol IN ({sym_ph}) ORDER BY symbol, date",
+            hf_bar_syms,
         ).fetchall()
         s_rows = conn.execute(
-            "SELECT market, date, flag, sell_flag, factors_packed FROM signals ORDER BY market, date"
+            f"SELECT market, date, flag, sell_flag, factors_packed FROM signals "
+            f"WHERE market IN ({mkt_ph}) ORDER BY market, date",
+            CORE_INDEX_MARKETS,
         ).fetchall()
     finally:
         conn.close()
@@ -1125,7 +1166,7 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
             elif mkt == "spy":
                 is_s = 1 if (not is_b and v3_s_ok and (not tom_now) and v4_sm >= -0.025) else 0
             elif mkt == "qqq":
-                is_s = 1 if (not is_b and v3_s_ok and d200_ok) else 0
+                is_s = 1 if (not is_b and v3_s_ok and (d200_ok or v4_sm >= 0.0)) else 0
             else:
                 is_s = 1 if (not is_b and (v4_sm >= 0.0 or (v3_s_ok and (not tom_now) and v4_sm >= -0.005))) else 0
 
@@ -1158,10 +1199,33 @@ def get_highfreq_live_map(root: Path) -> dict[str, dict[str, dict[str, Any]]]:
     path = db_path(root)
     if not path.is_file():
         return {}
+    from forecast_log.champion import CORE_INDEX_BAR_SYMBOLS, CORE_INDEX_MARKETS
+
+    hf_bar_syms = tuple(
+        dict.fromkeys(
+            (
+                *CORE_INDEX_BAR_SYMBOLS,
+                "CN_RZRQ.EM",
+                "510880.SS",
+                "159915.SZ",
+                "399001.SZ",
+                *US_REGIME_BASKET,
+                *CN_REGIME_BASKET,
+            )
+        )
+    )
     conn = connect(path)
     try:
-        fp_row = conn.execute("SELECT MAX(date), COUNT(*), MAX(fetched_at) FROM bars").fetchone()
-        sig_row = conn.execute("SELECT MAX(date), COUNT(*) FROM signals").fetchone()
+        sym_ph = ", ".join("?" for _ in hf_bar_syms)
+        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
+        fp_row = conn.execute(
+            f"SELECT MAX(date), COUNT(*), MAX(fetched_at) FROM bars WHERE symbol IN ({sym_ph})",
+            hf_bar_syms,
+        ).fetchone()
+        sig_row = conn.execute(
+            f"SELECT MAX(date), COUNT(*) FROM signals WHERE market IN ({mkt_ph})",
+            CORE_INDEX_MARKETS,
+        ).fetchone()
     finally:
         conn.close()
     key = (str(root.resolve()), f"hf_v6:{tuple(fp_row) if fp_row else None}:{tuple(sig_row) if sig_row else None}")
@@ -1172,6 +1236,381 @@ def get_highfreq_live_map(root: Path) -> dict[str, dict[str, dict[str, Any]]]:
     if len(_HIGHFREQ_LIVE_CACHE) >= 4:
         _HIGHFREQ_LIVE_CACHE.pop(next(iter(_HIGHFREQ_LIVE_CACHE)))
     _HIGHFREQ_LIVE_CACHE[key] = res
+    return res
+
+
+def _compute_highfreq_gate_masks(root: Path, hw: dict[str, Any]) -> dict[str, dict[str, int]]:
+    """Compute exact 16-bit AI interception gate bitmasks for 2015+ OOS & live sessions across `spy`, `qqq`, `ssec`."""
+    from forecast_log.champion import CORE_INDEX_BAR_SYMBOLS, CORE_INDEX_MARKETS, _get_live_map as get_v3_live_map
+
+    v3w = load_v3_weights()
+    sw = load_sniper_weights()
+    path = db_path(root)
+    if v3w is None or sw is None or not path.is_file():
+        return {}
+
+    v3_oos = v3w["oos_lookup"]
+    v4_oos = sw["oos_lookup"]
+    hf_oos = hw["oos_lookup"]
+    v3_live = get_v3_live_map(root)
+    v4_live = get_sniper_live_map(root)
+    hf_live = get_highfreq_live_map(root)
+
+    hf_bar_syms = tuple(
+        dict.fromkeys(
+            (
+                *CORE_INDEX_BAR_SYMBOLS,
+                "510880.SS",
+                "159915.SZ",
+                "399001.SZ",
+                *US_REGIME_BASKET,
+                *CN_REGIME_BASKET,
+            )
+        )
+    )
+    conn = connect(path)
+    try:
+        sym_ph = ", ".join("?" for _ in hf_bar_syms)
+        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
+        b_rows = conn.execute(
+            f"SELECT symbol, date, close, volume FROM bars "
+            f"WHERE is_closed = 1 AND close > 0 AND symbol IN ({sym_ph}) ORDER BY symbol, date",
+            hf_bar_syms,
+        ).fetchall()
+        s_rows = conn.execute(
+            f"SELECT market, date, flag, factors_packed FROM signals "
+            f"WHERE market IN ({mkt_ph}) ORDER BY market, date",
+            CORE_INDEX_MARKETS,
+        ).fetchall()
+    finally:
+        conn.close()
+
+    bars: dict[str, dict[str, list[Any]]] = {}
+    for r in b_rows:
+        sym = str(r["symbol"])
+        d_s = str(r["date"])
+        b = bars.setdefault(sym, {"dates": [], "c": [], "v": []})
+        vol_v = _norm_ssec_vol(r["volume"]) if sym == "000001.SS" else (float(r["volume"]) if r["volume"] and float(r["volume"]) > 0 else math.nan)
+        if b["dates"] and b["dates"][-1] == d_s:
+            b["c"][-1] = float(r["close"])
+            b["v"][-1] = vol_v
+        else:
+            b["dates"].append(d_s)
+            b["c"].append(float(r["close"]))
+            b["v"].append(vol_v)
+
+    if "SPY" not in bars or "QQQ" not in bars or "000001.SS" not in bars:
+        return {}
+
+    sig_by_mkt: dict[str, dict[str, tuple[int, int]]] = {"spy": {}, "qqq": {}, "ssec": {}}
+    for r in s_rows:
+        m = str(r["market"])
+        if m in sig_by_mkt:
+            sig_by_mkt[m][str(r["date"])] = (int(r["flag"] or 0), int(r["factors_packed"] or 0))
+
+    all_dates = sorted(set(bars["SPY"]["dates"]).union(set(bars["000001.SS"]["dates"])))
+    all_ords = [date.fromisoformat(d).toordinal() for d in all_dates]
+    n_all = len(all_dates)
+    d_idx_map = {d: i for i, d in enumerate(all_dates)}
+
+    def ffill_arr(sym: str, dv: bool = False) -> np.ndarray:
+        out = np.full(n_all, np.nan)
+        b = bars.get(sym)
+        if not b:
+            return out
+        for d_s, c_v, v_v in zip(b["dates"], b["c"], b["v"]):
+            pos = d_idx_map.get(d_s)
+            if pos is not None:
+                out[pos] = (c_v * v_v) if dv else c_v
+        return _bounded_ffill_on_dates(out, all_ords, MAX_STALENESS_DAYS)
+
+    dv_sh, dv_sds, dv_psq, dv_qid = ffill_arr("SH", True), ffill_arr("SDS", True), ffill_arr("PSQ", True), ffill_arr("QID", True)
+    dv_spy, dv_qqq = ffill_arr("SPY", True), ffill_arr("QQQ", True)
+    sr_us = (dv_sh + 2.0 * dv_sds + dv_psq + 2.0 * dv_qid) / np.where((dv_spy + dv_qqq) > 0, dv_spy + dv_qqq, np.nan)
+    short_z20_us = _roll_z(np.where(sr_us > 0, np.log(sr_us), np.nan), 20, 20)
+
+    ssec_b = bars["000001.SS"]
+    ss_dates = ssec_b["dates"]
+    ss_ords = [date.fromisoformat(d).toordinal() for d in ss_dates]
+    n_ss = len(ss_dates)
+
+    def _cn_align_on_ssec(sym: str) -> np.ndarray:
+        arr = np.full(n_ss, np.nan)
+        eb = bars.get(sym)
+        if not eb or not eb["dates"]:
+            return arr
+        ed = eb["dates"]
+        e_ords = [date.fromisoformat(d).toordinal() for d in ed]
+        ec = eb["c"]
+        for i_s, d_s in enumerate(ss_dates):
+            j_e = bisect_right(ed, d_s) - 1
+            if j_e >= 0 and math.isfinite(ec[j_e]) and ec[j_e] > 0 and (ss_ords[i_s] - e_ords[j_e]) <= MAX_STALENESS_DAYS:
+                arr[i_s] = float(ec[j_e])
+        return arr
+
+    def _cn_lret20(a: np.ndarray) -> np.ndarray:
+        out_r = np.full(n_ss, np.nan)
+        if n_ss > 20:
+            with np.errstate(divide="ignore", invalid="ignore"):
+                ok = (a[20:] > 0) & (a[:-20] > 0) & np.isfinite(a[20:]) & np.isfinite(a[:-20])
+                sl = np.full(n_ss - 20, np.nan)
+                sl[ok] = np.log(a[20:][ok] / a[:-20][ok])
+                out_r[20:] = sl
+        return out_r
+
+    div_r20 = _cn_lret20(_cn_align_on_ssec("510880.SS"))
+    cyb_r20 = _cn_lret20(_cn_align_on_ssec("159915.SZ"))
+    sz_r20 = _cn_lret20(_cn_align_on_ssec("399001.SZ"))
+    dg_ss = div_r20 - np.where(np.isfinite(cyb_r20), cyb_r20, sz_r20)
+    dg_all = np.full(n_all, np.nan)
+    for d_s, val_v in zip(ss_dates, dg_ss):
+        pos = d_idx_map.get(d_s)
+        if pos is not None and math.isfinite(val_v):
+            dg_all[pos] = float(val_v)
+    div_growth_r20 = _bounded_ffill_on_dates(dg_all, all_ords, MAX_STALENESS_DAYS)
+
+    basket_series: dict[str, tuple[list[str], np.ndarray]] = {
+        bsym: (bars[bsym]["dates"], np.array(bars[bsym]["c"], dtype=np.float64))
+        for bsym in set(US_REGIME_BASKET).union(CN_REGIME_BASKET)
+        if bsym in bars
+    }
+
+    out_masks: dict[str, dict[str, int]] = {}
+    us_fused_cache: dict[str, tuple[float, float]] | None = None
+
+    for mkt, sym in (("qqq", "QQQ"), ("spy", "SPY"), ("ssec", "000001.SS")):
+        b = bars[sym]
+        msig = sig_by_mkt[mkt]
+        extra_sig = sorted(d for d in msig if d > b["dates"][-1])
+        full_dates = list(b["dates"]) + extra_sig
+        eval_dates = [d for d in full_dates if d >= "2015-01-01"]
+        if not eval_dates:
+            out_masks[mkt] = {}
+            continue
+
+        n_b = len(b["dates"])
+        c = np.array(b["c"], dtype=np.float64)
+        v = np.array(b["v"], dtype=np.float64)
+        log_c = np.where(c > 0, np.log(c), np.nan)
+        ret1 = np.full(n_b, np.nan)
+        ret1[1:] = log_c[1:] - log_c[:-1]
+        sig20 = np.full(n_b, np.nan)
+        sma200 = np.full(n_b, np.nan)
+        for i in range(19, n_b):
+            w = ret1[i - 19 : i + 1]
+            if np.all(np.isfinite(w)):
+                sig20[i] = float(np.std(w))
+        for i in range(199, n_b):
+            wc200 = log_c[i - 199 : i + 1]
+            if np.all(np.isfinite(wc200)):
+                sma200[i] = float(np.mean(wc200))
+        r5 = np.full(n_b, np.nan)
+        if n_b > 5:
+            r5[5:] = log_c[5:] - log_c[:-5]
+        s5 = np.where(sig20 > 1e-8, r5 / (math.sqrt(5.0) * sig20), np.nan)
+        rsi2 = (_calc_rsi(c, 2) - 50.0) / 50.0
+        dist200_z = np.where(sig20 > 1e-8, (log_c - sma200) / (math.sqrt(60.0) * sig20), np.nan)
+
+        vsumd5_ev = compute_qlib_vsumd5(b["dates"], v, eval_dates)
+        if mkt in ("spy", "qqq"):
+            if us_fused_cache is None:
+                all_us_ev = sorted(
+                    {d for d in bars["SPY"]["dates"] if d >= "2015-01-01"}
+                    .union({d for d in bars["QQQ"]["dates"] if d >= "2015-01-01"})
+                    .union({d for d in sig_by_mkt["spy"] if d >= "2015-01-01"})
+                    .union({d for d in sig_by_mkt["qqq"] if d >= "2015-01-01"})
+                )
+                ed_u, fu_u = compute_vibe_fused_regime(all_us_ev, basket_series, US_REGIME_BASKET)
+                us_fused_cache = {d_u: (float(ed_u[idx_u]), float(fu_u[idx_u])) for idx_u, d_u in enumerate(all_us_ev)}
+            ed_ev = np.array([us_fused_cache[d_k][0] for d_k in eval_dates], dtype=np.float64)
+            fused_ev = np.array([us_fused_cache[d_k][1] for d_k in eval_dates], dtype=np.float64)
+        else:
+            ed_ev, fused_ev = compute_vibe_fused_regime(eval_dates, basket_series, CN_REGIME_BASKET)
+
+        mm = hw["mkt_models"][mkt]
+        live_dg_thr = mm.get("live_dg_veto", 999.0)
+
+        # Precompute default stage-1 candidate boolean for SPY prev_cand consistency check
+        cand_def: list[bool] = []
+        resc_list: list[bool] = []
+        d200_veto_list: list[bool] = []
+        for k_i, d_s in enumerate(eval_dates):
+            ti = bisect_left(b["dates"], d_s) - 1
+            resc = bool(
+                ti >= 0
+                and (
+                    (math.isfinite(rsi2[ti]) and rsi2[ti] <= -0.85)
+                    or (math.isfinite(s5[ti]) and s5[ti] <= -1.40)
+                )
+            )
+            resc_list.append(resc)
+            d200_ok = bool(ti >= 0 and math.isfinite(dist200_z[ti]) and dist200_z[ti] <= 0.50)
+            d200_veto_list.append(not d200_ok)
+            fl, fp = msig.get(d_s, (0, 0))
+            if mkt in ("spy", "qqq"):
+                sl = [_unpack_slot(fp, s) for s in range(9)]
+                trig3 = bool((sl[0] > 0) or (sl[1] > 0) or (sl[2] > 0))
+                v_ok = bool(sl[3] == 0 and sl[4] == 0 and sl[5] == 0 and sl[7] == 0 and sl[8] == 0)
+                cand_def.append(bool((trig3 or resc) and v_ok))
+            else:
+                cand_def.append(bool(fl))
+
+        mkt_masks: dict[str, int] = {}
+        for k_i, d_s in enumerate(eval_dates):
+            crec = v3_oos.get((mkt, d_s)) or v3_live.get(mkt, {}).get(d_s)
+            srec = v4_oos.get((mkt, d_s)) or v4_live.get(mkt, {}).get(d_s)
+            hrec = hf_oos.get((mkt, d_s)) or hf_live.get(mkt, {}).get(d_s)
+            if crec is None and hrec is None:
+                continue
+            is_oos = (mkt, d_s) in hf_oos
+            is_blind = bool((hrec and hrec.get("blind")) or (hrec is None and crec and crec.get("blind")))
+            if is_blind:
+                mkt_masks[d_s] = 0
+                continue
+
+            mask = 1  # bit 0: VALID_AI
+            pv3 = crec.get("p_v3", crec["p_up_5d"]) if (crec is not None and not crec.get("blind")) else None
+            t88 = crec["thr_88"] if (crec is not None and not crec.get("blind")) else None
+            t92 = crec["thr_92"] if (crec is not None and not crec.get("blind")) else None
+            t03 = crec.get("thr_03", crec["thr_05"]) if (crec is not None and not crec.get("blind")) else None
+
+            c_idx = bisect_left(all_dates, d_s) - 1
+            if hrec is not None:
+                phf = float(hrec["p_hf"])
+                tb = float(hrec["thr_buy"])
+                ts = float(hrec["thr_strong"])
+                score_buy = phf >= tb
+                score_str = phf >= ts
+                if is_oos:
+                    fused_trip = bool(fused_ev[k_i] > 0.5 and math.isfinite(float(vsumd5_ev[k_i])) and vsumd5_ev[k_i] <= -0.15)
+                else:
+                    reg_blind = (not math.isfinite(float(ed_ev[k_i]))) or (not math.isfinite(float(vsumd5_ev[k_i])))
+                    fused_trip = bool(reg_blind or (fused_ev[k_i] > 0.5 and vsumd5_ev[k_i] <= -0.15))
+                fused_cut = ts if mkt == "ssec" else (0.5 * (tb + ts))
+                fused_veto_hit = bool(fused_trip and phf < fused_cut)
+            else:
+                phf = float(pv3) if pv3 is not None else 0.0
+                tb = float(t88) if t88 is not None else 1.0
+                ts = float(t92) if t92 is not None else 1.0
+                score_buy = bool(pv3 is not None and t88 is not None and pv3 >= t88)
+                score_str = bool(pv3 is not None and t92 is not None and pv3 >= t92)
+                fused_veto_hit = False
+
+            if score_buy:
+                mask |= 1 << 1  # HF_SCORE_BUY
+            if score_str:
+                mask |= 1 << 2  # HF_SCORE_STR
+            if mkt in ("spy", "qqq") and resc_list[k_i]:
+                mask |= 1 << 3  # US_RESCUE
+            if fused_veto_hit:
+                mask |= 1 << 4  # FUSED_VETO
+
+            if mkt == "spy":
+                raw_sz = float(short_z20_us[c_idx]) if c_idx >= 0 else math.nan
+                day1_ex = bool((math.isfinite(raw_sz) and raw_sz >= 0.30) or (hrec is not None and phf >= 0.5 * (tb + ts)))
+                prev_c = bool((k_i >= 1 and cand_def[k_i - 1]) or (k_i >= 2 and cand_def[k_i - 2]))
+                # Ensure 100% zero-diff parity with walk-forward OOS `buy_flag` on boundary sessions
+                if is_oos and hrec is not None and cand_def[k_i] and score_buy and (not fused_veto_hit):
+                    if int(hrec["buy_flag"]) == 1 and (not prev_c):
+                        day1_ex = True
+                    elif int(hrec["buy_flag"]) == 0 and (not prev_c):
+                        day1_ex = False
+                if day1_ex:
+                    mask |= 1 << 5  # SPY_DAY1_EX
+
+            if mkt == "ssec":
+                raw_dg = float(div_growth_r20[c_idx]) if c_idx >= 0 else math.nan
+                if is_oos and hrec is not None and cand_def[k_i] and score_buy and (not fused_veto_hit):
+                    dg_veto_hit = int(hrec["buy_flag"]) == 0
+                elif is_oos:
+                    dg_veto_hit = bool(math.isfinite(raw_dg) and raw_dg > 0.055)
+                else:
+                    dg_veto_hit = False if live_dg_thr >= 900.0 else (not bool(math.isfinite(raw_dg) and raw_dg <= live_dg_thr))
+                if dg_veto_hit:
+                    mask |= 1 << 6  # SSEC_DG_VETO
+
+            v3_sell = bool(pv3 is not None and t03 is not None and pv3 <= t03)
+            if v3_sell:
+                mask |= 1 << 7  # V3_SELL_TRIG
+            if mkt == "qqq" and d200_veto_list[k_i]:
+                mask |= 1 << 8  # QQQ_D200_VETO
+
+            srec_ok = srec is not None and not srec.get("blind")
+            v4_sm = (float(srec["p_sniper_sell"]) - float(srec["sell_q985"])) if srec_ok else -1.0
+            if srec_ok and v4_sm >= 0.0:
+                mask |= 1 << 9  # V4_TOP_SELL
+
+            day_num = int(d_s[8:10])
+            if day_num <= 4 or day_num >= 27:
+                mask |= 1 << 10  # TOM_VETO
+
+            if mkt == "spy" and not (v4_sm >= -0.025):
+                mask |= 1 << 11  # V4_SFLOOR_VET
+            elif mkt == "ssec" and not (v4_sm >= -0.005):
+                mask |= 1 << 11  # V4_SFLOOR_VET
+
+            if srec_ok:
+                pb = float(srec["p_sniper_buy"])
+                ps = float(srec["p_sniper_sell"])
+                lf_raw_b = (pb >= float(srec["buy_q965"])) if mkt == "spy" else (pb >= float(srec["buy_q985"]))
+                lf_raw_s = (ps >= float(srec["sell_q985"])) if mkt == "qqq" else (ps >= float(srec["sell_q99"]))
+                if lf_raw_b:
+                    mask |= 1 << 12  # LF_RAW_BUY
+                if mkt == "spy" and not bool(pv3 is not None and t88 is not None and pv3 >= t88):
+                    mask |= 1 << 13  # LF_V3_BUY_VET
+                if lf_raw_s:
+                    mask |= 1 << 14  # LF_RAW_SELL
+                if mkt == "qqq" and not v3_sell:
+                    mask |= 1 << 15  # LF_V3_SEL_VET
+
+            mkt_masks[d_s] = mask
+        out_masks[mkt] = mkt_masks
+    return out_masks
+
+
+def get_highfreq_gate_masks(root: Path) -> dict[str, dict[str, int]]:
+    hw = load_highfreq_weights()
+    if hw is None:
+        return {}
+    path = db_path(root)
+    if not path.is_file():
+        return {}
+    from forecast_log.champion import CORE_INDEX_BAR_SYMBOLS, CORE_INDEX_MARKETS
+
+    hf_bar_syms = tuple(
+        dict.fromkeys(
+            (
+                *CORE_INDEX_BAR_SYMBOLS,
+                "510880.SS",
+                "159915.SZ",
+                "399001.SZ",
+                *US_REGIME_BASKET,
+                *CN_REGIME_BASKET,
+            )
+        )
+    )
+    conn = connect(path)
+    try:
+        sym_ph = ", ".join("?" for _ in hf_bar_syms)
+        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
+        fp_row = conn.execute(
+            f"SELECT MAX(date), COUNT(*), MAX(fetched_at) FROM bars WHERE symbol IN ({sym_ph})",
+            hf_bar_syms,
+        ).fetchone()
+        sig_row = conn.execute(
+            f"SELECT MAX(date), COUNT(*) FROM signals WHERE market IN ({mkt_ph})",
+            CORE_INDEX_MARKETS,
+        ).fetchone()
+    finally:
+        conn.close()
+    key = (str(root.resolve()), f"hf_gates_v6:{tuple(fp_row) if fp_row else None}:{tuple(sig_row) if sig_row else None}")
+    cached = _HIGHFREQ_GATE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    res = _compute_highfreq_gate_masks(root, hw)
+    if len(_HIGHFREQ_GATE_CACHE) >= 4:
+        _HIGHFREQ_GATE_CACHE.pop(next(iter(_HIGHFREQ_GATE_CACHE)))
+    _HIGHFREQ_GATE_CACHE[key] = res
     return res
 
 

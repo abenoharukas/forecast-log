@@ -162,6 +162,26 @@
 /* Row headers read as labels, not as headings. */
 th[scope="row"] { font-weight: 400; }
 
+/* Base responsive text wrapping & media box safety */
+body { overflow-wrap: break-word; }
+:where(a, code) { overflow-wrap: anywhere; }
+h1, h2, h3 { text-wrap: balance; }
+p, li { text-wrap: pretty; }
+img, video { max-inline-size: 100%; block-size: auto; }
+
+/* Lock chart surfaces to vertical page panning so two-finger pinch zooms the
+   K-line chart rather than the whole mobile viewport. */
+.chart-stage,
+.chart-wrap,
+.tv-lightweight-charts,
+.tv-lightweight-charts table,
+.tv-lightweight-charts canvas {
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -747,4 +767,51 @@ th[scope="row"] { font-weight: 400; }
 }
 .lang-switch.compact .lang-opt.active {
   padding: 0px 5px;
+}
+
+/* ==========================================================================
+   Mobile & Coarse Pointer Ergonomics (Safe Areas, Touch Targets, iOS Input)
+   ========================================================================== */
+@media (max-width: 900px) {
+  .ctxbar {
+    position: fixed;
+    top: max(10px, env(safe-area-inset-top, 0px));
+    left: max(8px, env(safe-area-inset-left, 0px));
+    right: max(8px, env(safe-area-inset-right, 0px));
+    max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - max(20px, env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px)));
+    padding: 12px 12px max(14px, env(safe-area-inset-bottom, 0px));
+    z-index: 90;
+  }
+  .ctxbar-result {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+  /* Prevent iOS Safari auto-zooming the viewport when focusing form fields. */
+  input:not([type="checkbox"], [type="radio"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  .ctxbar-btn,
+  .news-freshness-btn,
+  .market-tab {
+    min-block-size: 36px;
+  }
+  .ctxbar-close {
+    min-block-size: 36px;
+    min-inline-size: 36px;
+    position: relative;
+  }
+  .ctxbar-close::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+  }
 }

@@ -20,10 +20,13 @@
  */
 
 import { createDb } from "./db.mjs";
-import { STOCK_CONFIGS, computeAshareStockFromRows, resolveStockSlug } from "./ashare_stocks.mjs";
-import { CHANGJIANG_CN_SYMBOLS, OPTIONAL_MACRO_SYMBOLS, computeChangjiangFromRows } from "./changjiang.mjs";
-import { MINIMAX_HK_SYMBOLS, OPTIONAL_US_SYMBOLS, computeMinimaxFromRows } from "./minimax.mjs";
-import { allRequiredStockSymbols } from "./stock_signals.mjs";
+import { resolveStockSlug } from "./ashare_stocks.mjs";
+import {
+  STOCK_REGISTRY,
+  computeStockSignalsFromDbMap,
+  fetchSymbolsForStock,
+  requiredSymbolsForStock,
+} from "./stock_signals.mjs";
 import {
   NATIONAL_TEAM_ETFS,
   computeNationalTeamHistory,
@@ -484,7 +487,8 @@ export default {
 
       if (clean === "/api/refresh" || clean === "/api/fetch") {
         const force = url.searchParams.get("force") === "1";
-        return await refreshFromYahoo(db, env, url, force);
+        const market = url.searchParams.get("market") || url.searchParams.get("scope") || "";
+        return await refreshFromYahoo(db, env, url, force, market);
       }
 
       if (clean === "/api/news") {
@@ -514,21 +518,24 @@ export default {
       }
 
       if (clean === "/api/minimax") {
-        const force = url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST";
-        return await loadMinimaxForecast(db, env, url, force);
+        const auto = url.searchParams.get("auto") === "1" && url.searchParams.get("force") !== "1" && url.searchParams.get("refresh") !== "1";
+        const force = !auto && (url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST");
+        return await loadStockForecast(db, env, url, "minimax", { force, auto });
       }
 
       if (clean === "/api/changjiang" || clean === "/api/600900") {
-        const force = url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST";
-        return await loadChangjiangForecast(db, env, url, force);
+        const auto = url.searchParams.get("auto") === "1" && url.searchParams.get("force") !== "1" && url.searchParams.get("refresh") !== "1";
+        const force = !auto && (url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST");
+        return await loadStockForecast(db, env, url, "changjiang", { force, auto });
       }
 
       const stockApi = clean.match(/^\/api\/([a-z0-9.]+)$/i);
       if (stockApi) {
         const stockSlug = resolveStockSlug(stockApi[1]);
         if (stockSlug) {
-          const force = url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST";
-          return await loadAshareStockForecast(db, env, url, stockSlug, force);
+          const auto = url.searchParams.get("auto") === "1" && url.searchParams.get("force") !== "1" && url.searchParams.get("refresh") !== "1";
+          const force = !auto && (url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST");
+          return await loadStockForecast(db, env, url, stockSlug, { force, auto });
         }
       }
 
@@ -672,7 +679,8 @@ async function loadMarket(db, env, url, market) {
   if (!rows.length) return null;
 
   const meta = (await assetJson(env, url, `/_meta/cross-${market}.json`)) || {};
-  const ndxDoc = market === "ndx" ? null : await loadMarketRows(db, "ndx");
+  // Only load `ndx` when actually required (ssec mapping); `spy` never needs `ndx`
+  const ndxDoc = market === "ssec" ? await loadMarketRows(db, "ndx") : null;
 
   const doc = {};
   if (meta.name) doc.name = meta.name;
@@ -785,7 +793,10 @@ async function loadMarket(db, env, url, market) {
     if (meta.context) doc.context = meta.context;
     if (market === "qqq") {
       const spyDoc = await loadMarketRows(db, "spy");
-      const refDoc = spyDoc && sameArray(spyDoc.time, doc.time) ? spyDoc : ndxDoc;
+      const refDoc =
+        spyDoc && sameArray(spyDoc.time, doc.time)
+          ? spyDoc
+          : await loadMarketRows(db, "ndx");
       if (refDoc && sameArray(refDoc.time, doc.time)) {
         doc.comparison = comparison(refDoc, doc);
       }
@@ -832,6 +843,7 @@ async function loadMarket(db, env, url, market) {
       sell_flag: mapSeries(ch.sell_flag, (i) => (doc.sell_flag ? Number(doc.sell_flag[i] || 0) : 0)),
       sniper_buy_flag: mapSeries(ch.sniper_buy_flag, 0),
       sniper_sell_flag: mapSeries(ch.sniper_sell_flag, 0),
+      ai_gate_mask: Array.isArray(ch.ai_gate_mask) ? mapSeries(ch.ai_gate_mask, 0) : undefined,
       oos_metrics: ch.oos_metrics || {},
       latest: ch.latest || null,
     };
@@ -1598,33 +1610,140 @@ function isSessionClosed(sessionDate, tzName = "America/New_York", now = new Dat
   return mins >= closeHm ? 1 : 0;
 }
 
+const US_REFRESH_MARKETS = ["ndx", "spy", "qqq"];
+const US_REFRESH_SYMBOLS = [
+  "^NDX", "QQQ", "SPY",
+  "^TNX", "DX-Y.NYB", "HYG", "TLT", "^VIX", "^VXN",
+  "SHY", "USO", "GC=F", "^SKEW", "SH", "SDS", "PSQ", "QID",
+];
+const SSEC_REFRESH_MARKETS = ["ssec"];
+const SSEC_REFRESH_SYMBOLS = [
+  "000001.SS", "510300.SS", "510050.SS", "510500.SS", "159919.SZ", "ASHR", "FXI", "CNY=X",
+];
+// Closed-only US factor dependencies that `ssec` strategy reads on demand when overnight US closes are missing.
+// Never triggers during US intraday trading and never writes `ndx`/`spy`/`qqq` signals.
+const SSEC_US_CLOSED_DEPS = [
+  "^NDX", "QQQ", "SPY",
+  "^TNX", "DX-Y.NYB", "HYG", "TLT", "^VIX",
+  "SHY", "USO", "GC=F", "^SKEW", "SH", "SDS", "PSQ", "QID",
+];
+const CORE_REFRESH_MARKETS = ["ndx", "spy", "qqq", "ssec"];
+const CORE_REFRESH_SYMBOLS = [
+  ...US_REFRESH_SYMBOLS,
+  ...SSEC_REFRESH_SYMBOLS,
+];
+
+function normalizeRefreshScope(market) {
+  const raw = String(market || "").trim().toLowerCase();
+  if (["qqq", "spy", "ndx", "us", "vxn"].includes(raw)) return "us";
+  if (["ssec", "a-shares", "cn"].includes(raw)) return "ssec";
+  return "core";
+}
+
+function refreshPlanForScope(scope) {
+  if (scope === "us") {
+    return { markets: US_REFRESH_MARKETS, symbols: US_REFRESH_SYMBOLS };
+  }
+  if (scope === "ssec") {
+    return { markets: SSEC_REFRESH_MARKETS, symbols: SSEC_REFRESH_SYMBOLS };
+  }
+  return { markets: CORE_REFRESH_MARKETS, symbols: CORE_REFRESH_SYMBOLS };
+}
+
+function expectedLastWeekday(tzName, now = new Date(), openHm = null) {
+  const local = localDateTimeParts(now, tzName);
+  const open = openHm ?? (tzName === "Asia/Shanghai" ? 9 * 60 + 25 : 9 * 60 + 30);
+  if (local.isWeekday && local.mins >= open) return local.dateStr;
+  const [y, m, d] = local.dateStr.split("-").map(Number);
+  const cur = new Date(Date.UTC(y, m - 1, d));
+  do {
+    cur.setUTCDate(cur.getUTCDate() - 1);
+  } while (cur.getUTCDay() === 0 || cur.getUTCDay() === 6);
+  return cur.toISOString().slice(0, 10);
+}
+
+function barsNeedRefresh(existingRows, symbol, now = new Date(), { closedOnly = false } = {}) {
+  if (!existingRows || !existingRows.length) return true;
+  const tz = tzForSymbol(symbol);
+  const isChina = tz === "Asia/Shanghai";
+  const openHm = isChina ? 9 * 60 + 25 : 9 * 60 + 30;
+  const closeHm = isChina ? 15 * 60 + 5 : 16 * 60 + 15;
+  const triggerHm = closedOnly ? closeHm : openHm;
+  const nowMs = now.getTime();
+  const tail = existingRows.slice(-10);
+  const last = existingRows[existingRows.length - 1];
+  const fetchedMs = last.fetched_at ? Date.parse(last.fetched_at) : NaN;
+  const ageMs = Number.isFinite(fetchedMs) ? nowMs - fetchedMs : Number.POSITIVE_INFINITY;
+
+  for (let i = tail.length - 1; i >= 0; i -= 1) {
+    const row = tail[i];
+    if (Number(row.is_closed) === 0) {
+      if (isSessionClosed(row.date, tz, now)) return true;
+      const rowMs = row.fetched_at ? Date.parse(row.fetched_at) : fetchedMs;
+      if (!closedOnly && (!Number.isFinite(rowMs) || nowMs - rowMs >= 5 * 60 * 1000)) return true;
+    }
+  }
+
+  if (!Number.isFinite(fetchedMs)) return true;
+  const localNow = localDateTimeParts(now, tz);
+  const localFetched = localDateTimeParts(new Date(fetchedMs), tz);
+  if (localFetched.dateStr < localNow.dateStr) {
+    if (localFetched.mins < closeHm) return true;
+    if (localNow.isWeekday && localNow.mins >= triggerHm) return true;
+  } else if (localFetched.dateStr === localNow.dateStr) {
+    if (localFetched.mins < closeHm && localNow.mins >= closeHm) return true;
+  }
+
+  const expDay = expectedLastWeekday(tz, now, triggerHm);
+  if (String(last.date) < expDay && ageMs >= 15 * 60 * 1000) return true;
+  return false;
+}
+
 /**
- * Mirrors local `server.py::_needs_refresh` + `db.py::refresh_check_summary`:
- *   1. Any market whose `signals` lags behind `bars` -> refresh immediately
- *   2. Any unclosed bar past market close (overdue) -> refresh immediately
- *   3. Any active intraday unclosed bar older than 5 min -> refresh
- *   4. Any market whose `signals.fetched_at` hasn't crossed today's open/close -> refresh
+ * Mirrors local `server.py::_needs_refresh` strictly scoped to the requested market domain:
+ *   - US scope (`qqq`/`spy`/`ndx`/`vxn`): checks ONLY US core markets & symbols (zero A-share/stock coupling)
+ *   - Core/SSEC scope: checks `ndx`/`spy`/`qqq`/`ssec` (zero single-stock coupling)
  */
-async function checkNeedsRefresh(db, now = new Date()) {
+async function checkNeedsRefresh(db, now = new Date(), market = "") {
+  const scope = normalizeRefreshScope(market);
+  const { markets: scopeMarkets, symbols: scopeSymbols } = refreshPlanForScope(scope);
   const freshCutMs = now.getTime() - 5 * 60 * 1000;
-  const instSyms = [...new Set(Object.values(INSTRUMENT))];
-  const instPlaceholders = instSyms.map(() => "?").join(", ");
+  const coreInstSyms = scopeMarkets.map((m) => INSTRUMENT[m]);
+  const coreMktPlaceholders = scopeMarkets.map(() => "?").join(", ");
+  const coreSymPlaceholders = scopeSymbols.map(() => "?").join(", ");
+  const instPlaceholders = coreInstSyms.map(() => "?").join(", ");
   const [unclosed, markets, barHeads] = await db.batch([
-    { sql: "SELECT symbol, date, fetched_at FROM bars WHERE is_closed = 0" },
-    { sql: "SELECT market, MAX(date) AS last_session, MAX(fetched_at) AS fetched_at FROM signals GROUP BY market" },
-    { sql: `SELECT symbol, MAX(date) AS max_date FROM bars WHERE symbol IN (${instPlaceholders}) GROUP BY symbol`, params: instSyms },
+    {
+      sql: `SELECT symbol, date, fetched_at FROM bars WHERE is_closed = 0 AND symbol IN (${coreSymPlaceholders})`,
+      params: scopeSymbols,
+    },
+    {
+      sql: `SELECT market, MAX(date) AS last_session, MAX(fetched_at) AS fetched_at FROM signals WHERE market IN (${coreMktPlaceholders}) GROUP BY market`,
+      params: scopeMarkets,
+    },
+    {
+      sql: `SELECT symbol, MAX(date) AS max_date FROM bars WHERE symbol IN (${instPlaceholders}) GROUP BY symbol`,
+      params: coreInstSyms,
+    },
   ]);
 
   const sessions = Object.fromEntries(markets.map((row) => [row.market, row.last_session]));
-  if (markets.length < Object.keys(INSTRUMENT).length) return { needed: true, sessions };
+  if (markets.length < scopeMarkets.length) return { needed: true, sessions };
 
   const barMaxBySym = new Map(barHeads.map((r) => [r.symbol, r.max_date]));
   for (const row of markets) {
     const sym = INSTRUMENT[row.market];
     const barMax = barMaxBySym.get(sym);
-    if (barMax && (!row.last_session || row.last_session < barMax)) {
+    if (!barMax || !row.last_session || row.last_session !== barMax) {
       return { needed: true, sessions };
     }
+  }
+  const ndxBarMax = barMaxBySym.get("^NDX");
+  if (
+    ndxBarMax &&
+    ((barMaxBySym.get("QQQ") || "") < ndxBarMax || (barMaxBySym.get("SPY") || "") < ndxBarMax)
+  ) {
+    return { needed: true, sessions };
   }
 
   for (const row of unclosed) {
@@ -1653,6 +1772,31 @@ async function checkNeedsRefresh(db, now = new Date()) {
       if (localNow.isWeekday && localNow.mins >= openHm) return { needed: true, sessions };
     } else if (localFetched.dateStr === localNow.dateStr) {
       if (localFetched.mins < closeHm && localNow.mins >= closeHm) return { needed: true, sessions };
+    }
+
+    const barMax = barMaxBySym.get(sym) || "";
+    const expDay = expectedLastWeekday(tz, now, openHm);
+    if (barMax < expDay && now.getTime() - fetchedMs >= 15 * 60 * 1000) {
+      return { needed: true, sessions };
+    }
+  }
+
+  // For `ssec`, also cascade-check whether overnight closed US factor dependencies are missing;
+  // uses `closedOnly: true` so US intraday trading never perturbs A-share freshness.
+  if (scope === "ssec") {
+    const depPh = SSEC_US_CLOSED_DEPS.map(() => "?").join(", ");
+    const cutoff = daysAgoStr(20);
+    const depRows = await db.all(
+      `SELECT symbol, date, is_closed, fetched_at FROM bars WHERE symbol IN (${depPh}) AND date >= ? ORDER BY symbol ASC, date ASC`,
+      [...SSEC_US_CLOSED_DEPS, cutoff],
+    );
+    const depBySym = new Map();
+    for (const r of depRows) {
+      if (!depBySym.has(r.symbol)) depBySym.set(r.symbol, []);
+      depBySym.get(r.symbol).push(r);
+    }
+    if (SSEC_US_CLOSED_DEPS.some((s) => barsNeedRefresh(depBySym.get(s), s, now, { closedOnly: true }))) {
+      return { needed: true, sessions };
     }
   }
 
@@ -1747,7 +1891,8 @@ async function fetchFuyaoJson(path, params, apiKey) {
   const qs = new URLSearchParams(params).toString();
   const url = qs ? `${FUYAO_BASE_URL}${path}?${qs}` : `${FUYAO_BASE_URL}${path}`;
   let lastErr = null;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  // Cap at 2 attempts (1 initial + 1 retry) on Cloudflare Workers to preserve the 50-subrequest budget.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const res = await fetch(url, {
         headers: {
@@ -1759,8 +1904,8 @@ async function fetchFuyaoJson(path, params, apiKey) {
       if (!res.ok) {
         const body = (await res.text()).slice(0, 200);
         lastErr = new Error(`Fuyao HTTP ${res.status} on ${path}: ${body}`);
-        if (FUYAO_RETRYABLE_HTTP.has(res.status) && attempt < 2) {
-          await new Promise((r) => setTimeout(r, 400 * 2 ** attempt));
+        if (FUYAO_RETRYABLE_HTTP.has(res.status) && attempt < 1) {
+          await new Promise((r) => setTimeout(r, 350));
           continue;
         }
         throw lastErr;
@@ -1768,15 +1913,15 @@ async function fetchFuyaoJson(path, params, apiKey) {
       const payload = await res.json();
       if (payload?.code === 0) return payload;
       lastErr = new Error(`Fuyao code=${payload?.code} on ${path}: ${payload?.message || "unknown error"}`);
-      if (FUYAO_RETRYABLE_CODES.has(Number(payload?.code)) && attempt < 2) {
-        await new Promise((r) => setTimeout(r, 400 * 2 ** attempt));
+      if (FUYAO_RETRYABLE_CODES.has(Number(payload?.code)) && attempt < 1) {
+        await new Promise((r) => setTimeout(r, 350));
         continue;
       }
       throw lastErr;
     } catch (err) {
       lastErr = err;
-      if (attempt < 2 && !String(err?.message || "").startsWith("Fuyao code=")) {
-        await new Promise((r) => setTimeout(r, 400 * 2 ** attempt));
+      if (attempt < 1 && !String(err?.message || "").startsWith("Fuyao code=")) {
+        await new Promise((r) => setTimeout(r, 350));
         continue;
       }
       throw err;
@@ -1948,132 +2093,309 @@ async function mapConcurrent(items, limit, fn) {
   return results;
 }
 
-async function loadMinimaxForecast(db, env, url, force = false) {
-  const eventsMeta = await assetJson(env, url, '/_meta/events.json');
-  try {
-    const allSyms = [...MINIMAX_HK_SYMBOLS, ...OPTIONAL_US_SYMBOLS];
-    const placeholders = allSyms.map(() => "?").join(", ");
-    let rows = await db.all(
-      `SELECT symbol, date, open, high, low, close, volume, is_closed, fetched_at
-       FROM bars
-       WHERE symbol IN (${placeholders})
-       ORDER BY symbol ASC, date ASC`,
-      allSyms,
-    );
-    const bySym = new Map();
-    for (const r of rows) {
-      if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
-      bySym.get(r.symbol).push(r);
-    }
-
-    const needFetch = force || MINIMAX_HK_SYMBOLS.some((s) => !(bySym.get(s) || []).length);
-    const refreshMeta = { fetched: false, updated: {}, errors: {} };
-    if (needFetch) {
-      const nowSec = Math.floor(Date.now() / 1000) + 172800;
-      const defaultStartSec = Math.floor(Date.parse("2024-12-01T00:00:00Z") / 1000);
-      const chunkSize = db.dialect === "postgres" ? 50 : 10;
-      await mapConcurrent(MINIMAX_HK_SYMBOLS, 5, async (sym) => {
-        try {
-          const existing = bySym.get(sym) || [];
-          let startUnix = defaultStartSec;
-          if (existing.length) {
-            const unclosed = existing.find((b) => Number(b.is_closed) === 0);
-            const anchor = unclosed ? unclosed.date : existing[existing.length - 1].date;
-            startUnix = Math.floor(Date.parse(`${anchor}T00:00:00Z`) / 1000) - 86400 * 6;
-          }
-          const bars = await fetchYahooBars(sym, startUnix, nowSec);
-          if (!bars.length) return;
-          const fetchedAt = new Date().toISOString();
-          for (let offset = 0; offset < bars.length; offset += chunkSize) {
-            const slice = bars.slice(offset, offset + chunkSize);
-            const tuples = slice.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
-            const params = [];
-            for (const bar of slice) {
-              params.push(sym, bar.date, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.is_closed, fetchedAt);
-            }
-            await db.run(
-              `INSERT INTO bars (symbol, date, open, high, low, close, volume, is_closed, fetched_at)
-               VALUES ${tuples}
-               ON CONFLICT (symbol, date) DO UPDATE SET
-                 open = excluded.open,
-                 high = excluded.high,
-                 low = excluded.low,
-                 close = excluded.close,
-                 volume = excluded.volume,
-                 is_closed = excluded.is_closed,
-                 fetched_at = excluded.fetched_at`,
-              params,
-            );
-          }
-          refreshMeta.fetched = true;
-          refreshMeta.updated[sym] = bars[bars.length - 1].date;
-        } catch (err) {
-          refreshMeta.errors[sym] = String(err && err.message ? err.message : err);
-        }
-      });
-
-      rows = await db.all(
-        `SELECT symbol, date, open, high, low, close, volume, is_closed, fetched_at
-         FROM bars
-         WHERE symbol IN (${placeholders})
-         ORDER BY symbol ASC, date ASC`,
-        allSyms,
-      );
-      bySym.clear();
-      for (const r of rows) {
-        if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
-        bySym.get(r.symbol).push(r);
+async function refreshStockSymbolSubset(db, fetchSyms, bySym, { defaultStartSec, fuyaoKey = "", useFuyao = true }) {
+  const now = new Date();
+  const nowSec = Math.floor(now.getTime() / 1000) + 172800;
+  const chunkSize = db.dialect === "postgres" ? 50 : 10;
+  const refreshMeta = { fetched: false, updated: {}, errors: {} };
+  await mapConcurrent(fetchSyms, 5, async (sym) => {
+    try {
+      const existing = bySym.get(sym) || [];
+      let startUnix = defaultStartSec;
+      let minUnclosed = null;
+      if (existing.length) {
+        const unclosed = existing.find((b) => Number(b.is_closed) === 0);
+        minUnclosed = unclosed ? unclosed.date : null;
+        const anchor = minUnclosed || existing[existing.length - 1].date;
+        startUnix = Math.floor(Date.parse(`${anchor}T00:00:00Z`) / 1000) - 86400 * 6;
       }
+      const bars = useFuyao
+        ? await fetchBarsPreferFuyao(sym, startUnix, nowSec, fuyaoKey, {
+            existing,
+            fullStartUnix: defaultStartSec,
+          })
+        : await fetchYahooBars(sym, startUnix, nowSec);
+      if (!bars.length) return;
+      const fetchedAt = new Date().toISOString();
+      for (let offset = 0; offset < bars.length; offset += chunkSize) {
+        const slice = bars.slice(offset, offset + chunkSize);
+        const tuples = slice.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
+        const params = [];
+        for (const bar of slice) {
+          params.push(sym, bar.date, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.is_closed, fetchedAt);
+        }
+        await db.run(
+          `INSERT INTO bars (symbol, date, open, high, low, close, volume, is_closed, fetched_at)
+           VALUES ${tuples}
+           ON CONFLICT (symbol, date) DO UPDATE SET
+             open = excluded.open,
+             high = excluded.high,
+             low = excluded.low,
+             close = excluded.close,
+             volume = excluded.volume,
+             is_closed = excluded.is_closed,
+             fetched_at = excluded.fetched_at`,
+          params,
+        );
+      }
+      const latestDate = bars[bars.length - 1].date;
+      if (minUnclosed && minUnclosed < latestDate && isSessionClosed(minUnclosed, tzForSymbol(sym), now)) {
+        await db.run(
+          "UPDATE bars SET is_closed = 1, fetched_at = ? WHERE symbol = ? AND is_closed = 0 AND date < ?",
+          [fetchedAt, sym, latestDate],
+        );
+      }
+      refreshMeta.fetched = true;
+      refreshMeta.updated[sym] = latestDate;
+    } catch (err) {
+      refreshMeta.errors[sym] = String(err && err.message ? err.message : err);
     }
-
-    const doc = computeMinimaxFromRows(bySym, { rnd, refreshMeta, calendar: eventsMeta?.calendar || null });
-    return json(doc);
-  } catch (err) {
-    return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);
-  }
+  });
+  return refreshMeta;
 }
 
-async function tryPrecomputedStockAsset(db, env, url, slug, symbol) {
+function patchPrecomputedStockDoc(doc, tailBars, { refreshMeta = null, cached = undefined } = {}) {
+  if (!doc || !Array.isArray(doc.time) || !doc.time.length) return doc;
+  const priceArrKeys = new Set(["open", "high", "low", "close"]);
+  const zeroFlagRe = /(^flag$|_flag$|_block$|_weak$|_skip$|_confirm$|_exempt$|_veto$|_buy$|_resonance$)/;
+
+  const appendRowToObj = (obj, prevLen, bar) => {
+    for (const [k, v] of Object.entries(obj)) {
+      if (!Array.isArray(v) || v.length !== prevLen) continue;
+      if (k === "time") v.push(bar.date);
+      else if (k === "open") v.push(bar.open != null ? rnd(bar.open, 2) : null);
+      else if (k === "high") v.push(bar.high != null ? rnd(bar.high, 2) : null);
+      else if (k === "low") v.push(bar.low != null ? rnd(bar.low, 2) : null);
+      else if (k === "close") v.push(bar.close != null ? rnd(bar.close, 2) : null);
+      else if (k === "volume") v.push(bar.volume != null ? Number(bar.volume) : null);
+      else if (k === "is_closed") v.push(Number(bar.is_closed) ? 1 : 0);
+      else if (k === "entry") v.push(bar.open != null ? rnd(bar.open, 2) : null);
+      else if (k === "entry_at") v.push(bar.date);
+      else if (zeroFlagRe.test(k)) v.push(0);
+      else v.push(null);
+    }
+  };
+
+  for (const bar of tailBars) {
+    if (!bar || !bar.date) continue;
+    const prevLen = doc.time.length;
+    const lastIdx = prevLen - 1;
+    const lastDate = doc.time[lastIdx];
+    if (bar.date === lastDate) {
+      for (const pk of priceArrKeys) {
+        if (Array.isArray(doc[pk]) && bar[pk] != null) doc[pk][lastIdx] = rnd(bar[pk], 2);
+      }
+      if (Array.isArray(doc.volume) && bar.volume != null) doc.volume[lastIdx] = Number(bar.volume);
+      if (Array.isArray(doc.is_closed)) doc.is_closed[lastIdx] = Number(bar.is_closed) ? 1 : 0;
+    } else if (bar.date > lastDate) {
+      appendRowToObj(doc, prevLen, bar);
+      if (doc.components && typeof doc.components === "object") {
+        for (const arr of Object.values(doc.components)) {
+          if (Array.isArray(arr) && arr.length === prevLen) arr.push(0);
+        }
+      }
+      if (doc.champion && typeof doc.champion === "object") {
+        for (const [k, arr] of Object.entries(doc.champion)) {
+          if (!Array.isArray(arr) || arr.length !== prevLen) continue;
+          arr.push(zeroFlagRe.test(k) ? 0 : null);
+        }
+      }
+    }
+  }
+
+  const newest = tailBars.length ? tailBars[tailBars.length - 1] : null;
+  if (newest) {
+    const isClosed = Boolean(Number(newest.is_closed));
+    doc.last_session = newest.date;
+    if (newest.fetched_at) doc.fetched_at = String(newest.fetched_at);
+    if (doc.latest && typeof doc.latest === "object") {
+      doc.latest.date = newest.date;
+      if (newest.open != null) doc.latest.open = rnd(newest.open, 2);
+      if (newest.high != null) doc.latest.high = rnd(newest.high, 2);
+      if (newest.low != null) doc.latest.low = rnd(newest.low, 2);
+      if (newest.close != null) doc.latest.close = rnd(newest.close, 2);
+      if (newest.volume != null) doc.latest.volume = Number(newest.volume);
+      doc.latest.is_closed = isClosed;
+    }
+    if (!isClosed) {
+      doc.intraday_preview = {
+        date: newest.date,
+        open: newest.open != null ? rnd(newest.open, 2) : null,
+        high: newest.high != null ? rnd(newest.high, 2) : null,
+        low: newest.low != null ? rnd(newest.low, 2) : null,
+        close: newest.close != null ? rnd(newest.close, 2) : null,
+        volume: newest.volume != null ? Number(newest.volume) : null,
+        fetched_at: newest.fetched_at ? String(newest.fetched_at) : doc.fetched_at || null,
+      };
+    } else {
+      doc.intraday_preview = null;
+    }
+  }
+  if (refreshMeta) doc.refresh_meta = refreshMeta;
+  if (cached !== undefined) doc.cached = cached;
+  return doc;
+}
+
+/**
+ * Serve precomputed stock asset in <3ms CPU (well under CF Workers Free 10ms CPU limit),
+ * transparently patching the latest DB bar(s) on top so fresh intraday/EOD refreshes are
+ * always visible without pulling 168k rows into the Worker.
+ */
+async function servePrecomputedStockAsset(db, env, url, slug, symbol, { refreshMeta = null, cached = undefined } = {}) {
   try {
     const req = new Request(new URL(`/_meta/stock-${slug}.json`, url.origin).toString());
     const resp = await env.ASSETS.fetch(req);
     if (!resp.ok) return null;
     const raw = await resp.text();
-    const m = raw.match(/"last_session":"([^"]+)"/);
-    const snapLast = m ? m[1] : null;
+    const mDate = raw.match(/"last_session":"([^"]+)"/);
+    const snapLast = mDate ? mDate[1] : null;
     if (!snapLast) return null;
-    const row = await db.first(
-      "SELECT MAX(date) AS max_date FROM bars WHERE symbol = ? AND is_closed = 1",
-      [symbol],
+    const mFetched = raw.match(/"fetched_at":"([^"]*)"/);
+    const snapFetchedAt = mFetched ? mFetched[1] : "";
+    const mClosed = raw.match(/"latest":\{[^}]*"is_closed":(true|false)/);
+    const snapIsClosed = mClosed ? mClosed[1] === "true" : null;
+
+    const tailBars = await db.all(
+      `SELECT date, open, high, low, close, volume, is_closed, fetched_at
+       FROM bars
+       WHERE symbol = ? AND date >= ?
+       ORDER BY date ASC`,
+      [symbol, snapLast],
     );
-    const dbLast = row && row.max_date ? String(row.max_date) : null;
-    if (!dbLast || dbLast <= snapLast) {
+
+    const newest = tailBars.length ? tailBars[tailBars.length - 1] : null;
+    const needsPatch = Boolean(
+      cached !== undefined ||
+      (refreshMeta && refreshMeta.fetched) ||
+      (newest &&
+        (String(newest.date) > snapLast ||
+          (snapIsClosed === false && Number(newest.is_closed) === 1) ||
+          (newest.fetched_at &&
+            (!snapFetchedAt || Date.parse(newest.fetched_at) > Date.parse(snapFetchedAt) + 1000)))),
+    );
+
+    if (!needsPatch) {
       return new Response(raw, {
         status: 200,
-        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Stock-Source": "precomputed-meta" },
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Stock-Source": "precomputed-meta",
+        },
       });
     }
+
+    const doc = patchPrecomputedStockDoc(JSON.parse(raw), tailBars, { refreshMeta, cached });
+    return new Response(JSON.stringify(doc), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Stock-Source": "precomputed-patched",
+      },
+    });
   } catch {
-    // Fall back to live computation if static asset is unavailable
+    return null;
   }
-  return null;
 }
 
-async function loadChangjiangForecast(db, env, url, force = false) {
-  if (!force) {
-    const fast = await tryPrecomputedStockAsset(db, env, url, "changjiang", "600900.SS");
+/**
+ * Unified single-stock handler for all 25 stocks (`minimax`, `changjiang`, and all A-share desks).
+ * - External refresh strictly touches ONLY `fetchSymbolsForStock(slug)` (13–22 symbols),
+ *   never pulling the other 24 unrelated rotation stocks (stays well under the 50-subrequest cap).
+ * - `?auto=1` checks freshness ONLY on `fetchSymbolsForStock(slug)` and short-circuits with
+ *   `{ ok: true, cached: true }` without loading the full 52-symbol rotation history.
+ * - After refreshing DB bars, responds via `servePrecomputedStockAsset` (<3ms CPU) so Cloudflare
+ *   Workers Free (10ms CPU limit) never hits HTTP 503 on 6-year A-share histories.
+ */
+async function loadStockForecast(db, env, url, slug, opts = {}) {
+  const { force = false, auto = false } = typeof opts === "boolean" ? { force: opts, auto: false } : opts;
+  const cfg = STOCK_REGISTRY[slug];
+  if (!cfg) return json({ ok: false, error: `unknown stock: ${slug}` }, 404);
+
+  if (!force && !auto) {
+    const fast = await servePrecomputedStockAsset(db, env, url, slug, cfg.symbol);
     if (fast) return fast;
   }
-  const eventsMeta = await assetJson(env, url, '/_meta/events.json');
+
   try {
-    const allSyms = [...CHANGJIANG_CN_SYMBOLS, ...OPTIONAL_MACRO_SYMBOLS];
-    const placeholders = allSyms.map(() => "?").join(", ");
-    let rows = await db.all(
+    const fetchScopeSyms = fetchSymbolsForStock(slug);
+    const isHk = cfg.market_type === "hk";
+    const defaultStartSec = Math.floor(Date.parse(isHk ? "2024-12-01T00:00:00Z" : "2020-01-01T00:00:00Z") / 1000);
+    const now = new Date();
+
+    // Fast path for `?auto=1`: inspect only this stock's own fetch symbols (recent tail)
+    // before touching any external API.
+    let toFetch = [];
+    const fetchBySym = new Map();
+    if (force) {
+      toFetch = fetchScopeSyms;
+      const ph = fetchScopeSyms.map(() => "?").join(", ");
+      const recentCutoff = daysAgoStr(20);
+      const tailRows = await db.all(
+        `SELECT symbol, date, close, is_closed, fetched_at
+         FROM bars
+         WHERE symbol IN (${ph}) AND date >= ?
+         ORDER BY symbol ASC, date ASC`,
+        [...fetchScopeSyms, recentCutoff],
+      );
+      for (const r of tailRows) {
+        if (!fetchBySym.has(r.symbol)) fetchBySym.set(r.symbol, []);
+        fetchBySym.get(r.symbol).push(r);
+      }
+    } else if (auto) {
+      const ph = fetchScopeSyms.map(() => "?").join(", ");
+      const recentCutoff = daysAgoStr(20);
+      const tailRows = await db.all(
+        `SELECT symbol, date, close, is_closed, fetched_at
+         FROM bars
+         WHERE symbol IN (${ph}) AND date >= ?
+         ORDER BY symbol ASC, date ASC`,
+        [...fetchScopeSyms, recentCutoff],
+      );
+      for (const r of tailRows) {
+        if (!fetchBySym.has(r.symbol)) fetchBySym.set(r.symbol, []);
+        fetchBySym.get(r.symbol).push(r);
+      }
+      const macroOnlySet = new Set((cfg.macro_symbols || []).filter((s) => !(cfg.local_symbols || []).includes(s)));
+      toFetch = fetchScopeSyms.filter((s) =>
+        barsNeedRefresh(fetchBySym.get(s), s, now, { closedOnly: macroOnlySet.has(s) }),
+      );
+      if (!toFetch.length) return json({ ok: true, cached: true, market: slug });
+    } else {
+      const ph = cfg.local_symbols.map(() => "?").join(", ");
+      const existingCounts = await db.all(
+        `SELECT symbol, COUNT(*) AS cnt FROM bars WHERE symbol IN (${ph}) GROUP BY symbol`,
+        cfg.local_symbols,
+      );
+      const present = new Set(existingCounts.filter((r) => Number(r.cnt) > 0).map((r) => r.symbol));
+      toFetch = cfg.local_symbols.filter((s) => !present.has(s));
+    }
+
+    let refreshMeta = { fetched: false, updated: {}, errors: {} };
+    if (toFetch.length) {
+      refreshMeta = await refreshStockSymbolSubset(db, toFetch, fetchBySym, {
+        defaultStartSec,
+        fuyaoKey: isHk ? "" : resolveFuyaoApiKey(env),
+        useFuyao: !isHk,
+      });
+    }
+
+    // Prefer <3ms precomputed-asset tail patch over 500ms+ 52-symbol full JS recomputation
+    const patched = await servePrecomputedStockAsset(db, env, url, slug, cfg.symbol, {
+      refreshMeta,
+      cached: auto || force ? false : undefined,
+    });
+    if (patched) return patched;
+
+    const reqSyms = requiredSymbolsForStock(slug);
+    const reqPh = reqSyms.map(() => "?").join(", ");
+    const rows = await db.all(
       `SELECT symbol, date, open, high, low, close, volume, is_closed, fetched_at
        FROM bars
-       WHERE symbol IN (${placeholders})
+       WHERE symbol IN (${reqPh})
        ORDER BY symbol ASC, date ASC`,
-      allSyms,
+      reqSyms,
     );
     const bySym = new Map();
     for (const r of rows) {
@@ -2081,207 +2403,89 @@ async function loadChangjiangForecast(db, env, url, force = false) {
       bySym.get(r.symbol).push(r);
     }
 
-    const needFetch = force || CHANGJIANG_CN_SYMBOLS.some((s) => !(bySym.get(s) || []).length);
-    const refreshMeta = { fetched: false, updated: {}, errors: {} };
-    if (needFetch) {
-      const nowSec = Math.floor(Date.now() / 1000) + 172800;
-      const defaultStartSec = Math.floor(Date.parse("2020-01-01T00:00:00Z") / 1000);
-      const chunkSize = db.dialect === "postgres" ? 50 : 10;
-      const fuyaoKey = resolveFuyaoApiKey(env);
-      await mapConcurrent(CHANGJIANG_CN_SYMBOLS, 5, async (sym) => {
-        try {
-          const existing = bySym.get(sym) || [];
-          let startUnix = defaultStartSec;
-          if (existing.length) {
-            const unclosed = existing.find((b) => Number(b.is_closed) === 0);
-            const anchor = unclosed ? unclosed.date : existing[existing.length - 1].date;
-            startUnix = Math.floor(Date.parse(`${anchor}T00:00:00Z`) / 1000) - 86400 * 6;
-          }
-          const bars = await fetchBarsPreferFuyao(sym, startUnix, nowSec, fuyaoKey, {
-            existing,
-            fullStartUnix: defaultStartSec,
-          });
-          if (!bars.length) return;
-          const fetchedAt = new Date().toISOString();
-          for (let offset = 0; offset < bars.length; offset += chunkSize) {
-            const slice = bars.slice(offset, offset + chunkSize);
-            const tuples = slice.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
-            const params = [];
-            for (const bar of slice) {
-              params.push(sym, bar.date, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.is_closed, fetchedAt);
-            }
-            await db.run(
-              `INSERT INTO bars (symbol, date, open, high, low, close, volume, is_closed, fetched_at)
-               VALUES ${tuples}
-               ON CONFLICT (symbol, date) DO UPDATE SET
-                 open = excluded.open,
-                 high = excluded.high,
-                 low = excluded.low,
-                 close = excluded.close,
-                 volume = excluded.volume,
-                 is_closed = excluded.is_closed,
-                 fetched_at = excluded.fetched_at`,
-              params,
-            );
-          }
-          refreshMeta.fetched = true;
-          refreshMeta.updated[sym] = bars[bars.length - 1].date;
-        } catch (err) {
-          refreshMeta.errors[sym] = String(err && err.message ? err.message : err);
-        }
-      });
-
-      rows = await db.all(
-        `SELECT symbol, date, open, high, low, close, volume, is_closed, fetched_at
-         FROM bars
-         WHERE symbol IN (${placeholders})
-         ORDER BY symbol ASC, date ASC`,
-        allSyms,
-      );
-      bySym.clear();
-      for (const r of rows) {
-        if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
-        bySym.get(r.symbol).push(r);
-      }
-    }
-
-    const doc = computeChangjiangFromRows(bySym, { rnd, refreshMeta, calendar: eventsMeta?.calendar || null });
+    const eventsMeta = await assetJson(env, url, "/_meta/events.json");
+    const doc = computeStockSignalsFromDbMap(slug, bySym, {
+      rnd,
+      refreshMeta,
+      calendar: eventsMeta?.calendar || null,
+    });
+    if (auto || force) doc.cached = false;
     return json(doc);
   } catch (err) {
     return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);
   }
 }
 
-async function loadAshareStockForecast(db, env, url, slug, force = false) {
-  const cfgFast = STOCK_CONFIGS[slug];
-  if (!force && cfgFast) {
-    const fast = await tryPrecomputedStockAsset(db, env, url, slug, cfgFast.symbol);
-    if (fast) return fast;
-  }
-  const eventsMeta = await assetJson(env, url, '/_meta/events.json');
-  try {
-    const cfg = STOCK_CONFIGS[slug];
-    if (!cfg) return json({ ok: false, error: `unknown stock: ${slug}` }, 404);
-    const allSyms = [...cfg.cn_symbols, ...cfg.macro_symbols];
-    const placeholders = allSyms.map(() => "?").join(", ");
-    let rows = await db.all(
-      `SELECT symbol, date, open, high, low, close, volume, is_closed, fetched_at
-       FROM bars
-       WHERE symbol IN (${placeholders})
-       ORDER BY symbol ASC, date ASC`,
-      allSyms,
-    );
-    const bySym = new Map();
-    for (const r of rows) {
-      if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
-      bySym.get(r.symbol).push(r);
-    }
-
-    const needFetch = force || cfg.cn_symbols.some((s) => !(bySym.get(s) || []).length);
-    const refreshMeta = { fetched: false, updated: {}, errors: {} };
-    if (needFetch) {
-      const nowSec = Math.floor(Date.now() / 1000) + 172800;
-      const defaultStartSec = Math.floor(Date.parse("2020-01-01T00:00:00Z") / 1000);
-      const chunkSize = db.dialect === "postgres" ? 50 : 10;
-      const fuyaoKey = resolveFuyaoApiKey(env);
-      const fetchSyms = force ? allSyms : cfg.cn_symbols;
-      await mapConcurrent(fetchSyms, 5, async (sym) => {
-        try {
-          const existing = bySym.get(sym) || [];
-          let startUnix = defaultStartSec;
-          if (existing.length) {
-            const unclosed = existing.find((b) => Number(b.is_closed) === 0);
-            const anchor = unclosed ? unclosed.date : existing[existing.length - 1].date;
-            startUnix = Math.floor(Date.parse(`${anchor}T00:00:00Z`) / 1000) - 86400 * 6;
-          }
-          const bars = await fetchBarsPreferFuyao(sym, startUnix, nowSec, fuyaoKey, {
-            existing,
-            fullStartUnix: defaultStartSec,
-          });
-          if (!bars.length) return;
-          const fetchedAt = new Date().toISOString();
-          for (let offset = 0; offset < bars.length; offset += chunkSize) {
-            const slice = bars.slice(offset, offset + chunkSize);
-            const tuples = slice.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
-            const params = [];
-            for (const bar of slice) {
-              params.push(sym, bar.date, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.is_closed, fetchedAt);
-            }
-            await db.run(
-              `INSERT INTO bars (symbol, date, open, high, low, close, volume, is_closed, fetched_at)
-               VALUES ${tuples}
-               ON CONFLICT (symbol, date) DO UPDATE SET
-                 open = excluded.open,
-                 high = excluded.high,
-                 low = excluded.low,
-                 close = excluded.close,
-                 volume = excluded.volume,
-                 is_closed = excluded.is_closed,
-                 fetched_at = excluded.fetched_at`,
-              params,
-            );
-          }
-          refreshMeta.fetched = true;
-          refreshMeta.updated[sym] = bars[bars.length - 1].date;
-        } catch (err) {
-          refreshMeta.errors[sym] = String(err && err.message ? err.message : err);
-        }
-      });
-
-      rows = await db.all(
-        `SELECT symbol, date, open, high, low, close, volume, is_closed, fetched_at
-         FROM bars
-         WHERE symbol IN (${placeholders})
-         ORDER BY symbol ASC, date ASC`,
-        allSyms,
-      );
-      bySym.clear();
-      for (const r of rows) {
-        if (!bySym.has(r.symbol)) bySym.set(r.symbol, []);
-        bySym.get(r.symbol).push(r);
-      }
-    }
-
-    const doc = computeAshareStockFromRows(slug, bySym, { rnd, refreshMeta, calendar: eventsMeta?.calendar || null });
-    return json(doc);
-  } catch (err) {
-    return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);
-  }
-}
-
-async function refreshFromYahoo(db, env, url, force = false) {
+async function refreshFromYahoo(db, env, url, force = false, market = "") {
   try {
     const now = new Date();
     const todayBj = beijingDateStr(now);
-    const symbolStats = await db.all(
+    const scope = normalizeRefreshScope(market);
+    const { markets: scopeMarkets, symbols: scopeSymbols } = refreshPlanForScope(scope);
+    const corePlaceholders = scopeSymbols.map(() => "?").join(", ");
+    const dbStats = await db.all(
       `SELECT symbol,
               MAX(date) AS max_date,
               MIN(CASE WHEN is_closed = 0 THEN date END) AS min_unclosed
        FROM bars
-       GROUP BY symbol
-       ORDER BY symbol`,
+       WHERE symbol IN (${corePlaceholders})
+       GROUP BY symbol`,
+      scopeSymbols,
     );
-    if (!symbolStats.length) return json({ ok: false, error: "数据库尚未初始化，请先同步数据" }, 404);
+    if (!dbStats.length) return json({ ok: false, error: "数据库尚未初始化，请先同步数据" }, 404);
 
-    const seenSyms = new Set(symbolStats.map((r) => r.symbol));
-    let hasMissingStockSyms = false;
-    for (const sym of allRequiredStockSymbols()) {
-      if (!seenSyms.has(sym)) {
-        seenSyms.add(sym);
-        symbolStats.push({ symbol: sym, max_date: null, min_unclosed: null });
-        hasMissingStockSyms = true;
-      }
-    }
+    const statsBySym = new Map(dbStats.map((r) => [r.symbol, r]));
+    let hasMissingCoreSyms = false;
+    const symbolStats = scopeSymbols.map((sym) => {
+      const existing = statsBySym.get(sym);
+      if (existing) return existing;
+      hasMissingCoreSyms = true;
+      return { symbol: sym, max_date: null, min_unclosed: null };
+    });
 
-    if (!force && !hasMissingStockSyms) {
-      const check = await checkNeedsRefresh(db, now);
+    if (!force && !hasMissingCoreSyms) {
+      const check = await checkNeedsRefresh(db, now, scope);
       if (!check.needed) {
         return json({
           ok: true,
           cached: true,
+          scope,
           beijing_date: todayBj,
           sessions: check.sessions,
         });
+      }
+    }
+
+    // For `ssec`, cascade-fetch ONLY missing/stale overnight-closed US factor dependencies (`closedOnly: true`).
+    // Never touches US symbols that already have the latest closed session, and never writes US `signals`.
+    let fetchList = symbolStats;
+    if (scope === "ssec") {
+      const depPh = SSEC_US_CLOSED_DEPS.map(() => "?").join(", ");
+      const cutoff = daysAgoStr(20);
+      const depRows = await db.all(
+        `SELECT symbol, date, is_closed, fetched_at FROM bars WHERE symbol IN (${depPh}) AND date >= ? ORDER BY symbol ASC, date ASC`,
+        [...SSEC_US_CLOSED_DEPS, cutoff],
+      );
+      const depBySym = new Map();
+      for (const r of depRows) {
+        if (!depBySym.has(r.symbol)) depBySym.set(r.symbol, []);
+        depBySym.get(r.symbol).push(r);
+      }
+      const staleDeps = SSEC_US_CLOSED_DEPS.filter((s) =>
+        barsNeedRefresh(depBySym.get(s), s, now, { closedOnly: true }),
+      );
+      if (staleDeps.length) {
+        const sPh = staleDeps.map(() => "?").join(", ");
+        const depStats = await db.all(
+          `SELECT symbol, MAX(date) AS max_date, MIN(CASE WHEN is_closed = 0 THEN date END) AS min_unclosed
+           FROM bars WHERE symbol IN (${sPh}) GROUP BY symbol`,
+          staleDeps,
+        );
+        const depStatMap = new Map(depStats.map((r) => [r.symbol, r]));
+        fetchList = [
+          ...symbolStats,
+          ...staleDeps.map((sym) => depStatMap.get(sym) || { symbol: sym, max_date: null, min_unclosed: null }),
+        ];
       }
     }
 
@@ -2291,7 +2495,7 @@ async function refreshFromYahoo(db, env, url, force = false) {
     const chunkSize = db.dialect === "postgres" ? 50 : 10;
     const fuyaoKey = resolveFuyaoApiKey(env);
 
-    await mapConcurrent(symbolStats, 6, async ({ symbol, max_date: maxDate, min_unclosed: minUnclosed }) => {
+    await mapConcurrent(fetchList, 6, async ({ symbol, max_date: maxDate, min_unclosed: minUnclosed }) => {
       try {
         let startUnix;
         if (!maxDate) {
@@ -2362,9 +2566,9 @@ async function refreshFromYahoo(db, env, url, force = false) {
       assetJson(env, url, "/_meta/events.json"),
       assetJson(env, url, "/_meta/news-indicators.json"),
       assetJson(env, url, "/_meta/cross-ndx.json"),
-      assetJson(env, url, "/_meta/cross-spy.json"),
-      assetJson(env, url, "/_meta/cross-qqq.json"),
-      assetJson(env, url, "/_meta/cross-ssec.json"),
+      scope === "ssec" ? Promise.resolve(null) : assetJson(env, url, "/_meta/cross-spy.json"),
+      scope === "ssec" ? Promise.resolve(null) : assetJson(env, url, "/_meta/cross-qqq.json"),
+      scope === "us" ? Promise.resolve(null) : assetJson(env, url, "/_meta/cross-ssec.json"),
     ]);
 
     const refreshedAt = new Date().toISOString();
@@ -2380,11 +2584,17 @@ async function refreshFromYahoo(db, env, url, force = false) {
       fetchedAt: refreshedAt,
       rnd,
       scanKeywords,
+      markets: scopeMarkets,
     });
 
-    const sessions = await db.all("SELECT market, MAX(date) AS last_session FROM signals GROUP BY market");
+    const mktPh = scopeMarkets.map(() => "?").join(", ");
+    const sessions = await db.all(
+      `SELECT market, MAX(date) AS last_session FROM signals WHERE market IN (${mktPh}) GROUP BY market`,
+      scopeMarkets,
+    );
     return json({
       ok: true,
+      scope,
       refreshed_at: refreshedAt,
       beijing_date: beijingDateStr(),
       force,

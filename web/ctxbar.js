@@ -384,41 +384,41 @@
 
     const table = document.querySelector("#ctx-table");
     if (table) {
-      table.textContent = "";
+      table.replaceChildren();
       if (isRangeStock && rangeStats) {
-        row(table, ["范围与期望指标 (扣0.2%双边费)", "买+卖合计", "看涨 (BUY)", "看跌 (SELL)"], true);
+        row(table, [tr("范围与期望指标 (扣0.2%双边费)", "Range metrics (0.2% round-trip fee)"), tr("买+卖合计", "Buy + sell"), tr("看涨 (BUY)", "Bullish (BUY)"), tr("看跌 (SELL)", "Bearish (SELL)")], true);
         if (evStats) {
-          row(table, ["5d 净期望 EV (去重叠)", fmtEv(evStats.total.netEv), fmtEv(evStats.buy.netEv), fmtEv(evStats.sell.netEv)]);
-          row(table, ["随机基准 / 择时超额", fmtEv(evStats.total.randNetEv) + " / " + fmtEv(evStats.total.alphaEv), fmtEv(evStats.buy.randNetEv) + " / " + fmtEv(evStats.buy.alphaEv), fmtEv(evStats.sell.randNetEv) + " / " + fmtEv(evStats.sell.alphaEv)]);
-          row(table, ["c5 定点胜率 / 盈亏比 PF", pct(evStats.total.c5WinRate) + " / " + fmtPf(evStats.total), pct(evStats.buy.c5WinRate) + " / " + fmtPf(evStats.buy), pct(evStats.sell.c5WinRate) + " / " + fmtPf(evStats.sell)]);
-          row(table, ["去重叠复利 (独立笔)", fmtEv(evStats.total.stratCum, 1) + " (" + evStats.total.nIndep + ")", fmtEv(evStats.buy.stratCum, 1) + " (" + evStats.buy.nIndep + ")", fmtEv(evStats.sell.stratCum, 1) + " (" + evStats.sell.nIndep + ")"]);
+          row(table, [tr("5d 净期望 EV (去重叠)", "5d net EV (non-overlapping)"), fmtEv(evStats.total.netEv), fmtEv(evStats.buy.netEv), fmtEv(evStats.sell.netEv)]);
+          row(table, [tr("随机基准 / 择时超额", "Random baseline / timing edge"), fmtEv(evStats.total.randNetEv) + " / " + fmtEv(evStats.total.alphaEv), fmtEv(evStats.buy.randNetEv) + " / " + fmtEv(evStats.buy.alphaEv), fmtEv(evStats.sell.randNetEv) + " / " + fmtEv(evStats.sell.alphaEv)]);
+          row(table, [tr("c5 定点胜率 / 盈亏比 PF", "Day 5 win rate / profit factor"), pct(evStats.total.c5WinRate) + " / " + fmtPf(evStats.total), pct(evStats.buy.c5WinRate) + " / " + fmtPf(evStats.buy), pct(evStats.sell.c5WinRate) + " / " + fmtPf(evStats.sell)]);
+          row(table, [tr("去重叠复利 (独立笔)", "Compound return (non-overlapping trades)"), fmtEv(evStats.total.stratCum, 1) + " (" + evStats.total.nIndep + ")", fmtEv(evStats.buy.stratCum, 1) + " (" + evStats.buy.nIndep + ")", fmtEv(evStats.sell.stratCum, 1) + " (" + evStats.sell.nIndep + ")"]);
         }
-        row(table, ["已结算信号数", String(rangeStats.total.signals), String(rangeStats.buy.signals), String(rangeStats.sell.signals)]);
-        row(table, ["1~3d 命中率 (Lift)", pct(rangeStats.total.rate13) + " / " + fmtPp(rangeStats.total.lift13), pct(rangeStats.buy.rate13) + " / " + fmtPp(rangeStats.buy.lift13), pct(rangeStats.sell.rate13) + " / " + fmtPp(rangeStats.sell.lift13)]);
-        row(table, ["1~5d 命中率 (Lift)", pct(rangeStats.total.rate15) + " / " + fmtPp(rangeStats.total.lift15), pct(rangeStats.buy.rate15) + " / " + fmtPp(rangeStats.buy.lift15), pct(rangeStats.sell.rate15) + " / " + fmtPp(rangeStats.sell.lift15)]);
-        row(table, ["1~5d 无脑基准", pct(rangeStats.total.base15), pct(rangeStats.buy.base15), pct(rangeStats.sell.base15)]);
+        row(table, [tr("已结算信号数", "Settled signals"), String(rangeStats.total.signals), String(rangeStats.buy.signals), String(rangeStats.sell.signals)]);
+        row(table, [tr("1~3d 命中率 (Lift)", "1–3d hit rate / lift"), pct(rangeStats.total.rate13) + " / " + fmtPp(rangeStats.total.lift13), pct(rangeStats.buy.rate13) + " / " + fmtPp(rangeStats.buy.lift13), pct(rangeStats.sell.rate13) + " / " + fmtPp(rangeStats.sell.lift13)]);
+        row(table, [tr("1~5d 命中率 (Lift)", "1–5d hit rate / lift"), pct(rangeStats.total.rate15) + " / " + fmtPp(rangeStats.total.lift15), pct(rangeStats.buy.rate15) + " / " + fmtPp(rangeStats.buy.lift15), pct(rangeStats.sell.rate15) + " / " + fmtPp(rangeStats.sell.lift15)]);
+        row(table, [tr("1~5d 无脑基准", "1–5d baseline"), pct(rangeStats.total.base15), pct(rangeStats.buy.base15), pct(rangeStats.sell.base15)]);
         row(table, [
-          "最新交易日",
+          tr("最新交易日", "Latest session"),
           latestFlag ? "BUY" : latestSellFlag ? "SELL" : "HOLD",
           latestFlag ? "BUY" : "—",
           latestSellFlag ? "SELL" : "—",
         ]);
       } else {
-        row(table, ["", "预测上涨 (BUY)", "真实上涨 (基率)", "预测下跌 (SELL)", "真实下跌 (基率)"], true);
-        row(table, ["样本 / 信号数", String(now.signals), String(actual.up.total), String(sellNow.signals), String(actual.down.total)]);
-        row(table, ["1–3d 命中率", pct(now.precision3), pct(actual.up.precision3), pct(sellNow.precision3), pct(actual.down.precision3)]);
-        row(table, ["4–5d 补中率", pct(now.precision45), pct(actual.up.precision45), pct(sellNow.precision45), pct(actual.down.precision45)]);
-        row(table, ["5d 收盘命中率", pct(now.precision), pct(actual.up.precision), pct(sellNow.precision), pct(actual.down.precision)]);
-        row(table, ["2015+ 样本外", pct(now.holdoutPrecision) + " (" + now.holdoutSignals + ")", pct(actual.up.holdoutPrecision), pct(sellNow.holdoutPrecision) + " (" + sellNow.holdoutSignals + ")", pct(actual.down.holdoutPrecision)]);
+        row(table, ["", tr("预测上涨 (BUY)", "Predicted up (BUY)"), tr("真实上涨 (基率)", "Actual up (base rate)"), tr("预测下跌 (SELL)", "Predicted down (SELL)"), tr("真实下跌 (基率)", "Actual down (base rate)")], true);
+        row(table, [tr("样本 / 信号数", "Samples / signals"), String(now.signals), String(actual.up.total), String(sellNow.signals), String(actual.down.total)]);
+        row(table, [tr("1–3d 命中率", "1–3d hit rate"), pct(now.precision3), pct(actual.up.precision3), pct(sellNow.precision3), pct(actual.down.precision3)]);
+        row(table, [tr("4–5d 补中率", "First hit on days 4–5"), pct(now.precision45), pct(actual.up.precision45), pct(sellNow.precision45), pct(actual.down.precision45)]);
+        row(table, [tr("5d 收盘命中率", "Day 5 close hit rate"), pct(now.precision), pct(actual.up.precision), pct(sellNow.precision), pct(actual.down.precision)]);
+        row(table, [tr("2015+ 样本外", "Out of sample since 2015"), pct(now.holdoutPrecision) + " (" + now.holdoutSignals + ")", pct(actual.up.holdoutPrecision), pct(sellNow.holdoutPrecision) + " (" + sellNow.holdoutSignals + ")", pct(actual.down.holdoutPrecision)]);
         row(table, [
-          "买卖合并总准确率",
-          "全样本 " + pct(totalPrecision) + " (" + totalSignals + ")",
+          tr("买卖合并总准确率", "Combined accuracy"),
+          tr("全样本 ", "Full sample ") + pct(totalPrecision) + " (" + totalSignals + ")",
           "—",
           "2015+ " + pct(totalHoldoutPrecision) + " (" + totalHoldoutSignals + ")",
           "—",
         ]);
         row(table, [
-          "最新交易日",
+          tr("最新交易日", "Latest session"),
           latestFlag ? "BUY" : "—",
           "—",
           latestSellFlag ? "SELL" : "—",
@@ -442,7 +442,7 @@
         if (typeof window.renderHeroMetricsGrid === "function") {
           window.renderHeroMetricsGrid(rule, data, flags, sellFlags, { mode: "rules", dirMode: "both" });
         } else {
-          rule.textContent = "规则模式：" + rangeStats.total.signals + "笔 · 1~5d " + pct(rangeStats.total.rate15);
+          rule.textContent = tr("规则模式：", "Rule mode: ") + rangeStats.total.signals + tr("笔 · 1~5d ", " trades · 1–5d ") + pct(rangeStats.total.rate15);
         }
       } else {
         const buyLine = document.createElement("span");
@@ -502,10 +502,48 @@
     updateToggleUI(isOpen);
   }
 
+  // Shared factor keys can have different rules on an index and an individual stock.
+  function factorNote(item) {
+    if (item.note_en) return tr(item.note, item.note_en);
+    if (!/[一-龥]/.test(item.note)) return item.note || "";
+    const stock = Boolean(data.slug);
+    const ssec = currentMarket === "ssec";
+    const stretch = "Block entries when S5 ≥ +1.25 and volume Z20 < +0.8. Strong volume breakouts are allowed.";
+    const notes = {
+      composite: "Buy when the pre-open five-factor score reaches the historical top 10%.",
+      cal_cpi: "Additional buy signal 0–3 days before CPI if the score is at or above its historical median.",
+      cal_nfp: "Additional buy signal 3–7 days before payrolls if the score is at or above its historical median.",
+      tnx_surge_veto: "Block buys when the US 10Y yield rises at least 15 bp in five sessions." + (stock ? "" : " Blocked signals had a 35.7% win rate."),
+      oil_surge_veto: "Block buys when USO gains at least 12% in 20 sessions.",
+      skew_tail_veto: "Block buys when pre-open Cboe SKEW reaches 145.",
+      qqq_gap_veto: "Block buys when QQQ opens more than 2% above the previous close.",
+      spy_gap_veto: "Block buys when SPY opens more than 1.5% above the previous close.",
+      qqq_stretch_vol_veto: stretch,
+      spy_stretch_vol_veto: stretch,
+      ssec_gap_veto: "Block buys on opening gaps above +1%. Blocked signals averaged −0.55% over five days.",
+      stock_gap_veto: "Block buys on a gap Z-score above +1.25, prior S5 ≥ +1.25 with volume Z20 < +0.8, or during the IPO lockup expiry window.",
+      huijin_etf_buy: data.market_type === "hk"
+        ? "Prior 3033.HK washout Z ≥ +1.35 triggers a buy and waives volume confirmation."
+        : "A prior mean turnover-share Z20 ≥ +1.5 across the four broad ETFs triggers a buy and blocks shorts." + (stock ? "" : " At least three ETFs are required."),
+      ssec_vol_confirm: stock
+        ? "Require prior volume Z20 ≥ +0.8 or peer confirmation. Index support and deep oversold signals are exempt."
+        : "Require prior Shanghai volume Z20 ≥ +1.0 for overnight US buys. Index support and S5 ≤ −1.25 are exempt. Win rate since 2015: 68.2%.",
+      ssec_oversold_exempt: stock
+        ? "Waive volume confirmation when prior S5 ≤ −1.15 or RSI ≤ 38."
+        : "Waive volume confirmation when prior Shanghai S5 ≤ −1.25. Exempt signals had a 70% out-of-sample win rate.",
+      short_vol_resonance: stock
+        ? "Confirm a bottom-decile composite score with inverse ETF short volume Z20 ≥ +1.0 or prior S5 ≥ +1.0."
+        : ssec ? "Overnight US inverse ETF volume share Z20 ≥ +1.0 confirms sells. Out-of-sample 3-day hit rate: 74.3%."
+          : "Prior inverse ETF volume share Z20 ≥ +1.0 confirms sells. Z20 ≥ +1.5 still allows squeeze buys.",
+      cny_deprec_confirm: "A 20-day rise in USD/CNY confirms the sell signal.",
+    };
+    return tr(item.note, notes[item.key] || item.note);
+  }
+
   function buildPicker() {
     const holder = document.querySelector("#ctx-picker");
     if (!holder || !data) return;
-    holder.textContent = "";
+    holder.replaceChildren();
 
     const groups = {};
     data.contexts.filter((item) => item.group).forEach((item) => {
@@ -535,16 +573,26 @@
         render();
       };
       const text = document.createElement("span");
-      const kindLabel =
-        item.kind === "sell_confirm"
-          ? "sell resonance"
-          : item.kind === "buy_confirm"
-            ? "buy resonance"
-            : item.kind === "buy_exempt"
-              ? "vol exemption"
-              : item.kind;
-      text.innerHTML = item.label + ' <span class="kind">· ' + kindLabel +
-        (required ? ' <span class="badge">always on</span>' : "") + " · " + item.note + "</span>";
+      const kindLabel = {
+        trigger: tr("触发", "trigger"),
+        boost: tr("增强", "boost"),
+        veto: tr("否决", "veto"),
+        sell_confirm: tr("卖出确认", "sell confirmation"),
+        buy_confirm: tr("买入确认", "buy confirmation"),
+        buy_exempt: tr("量能豁免", "volume exemption"),
+      }[item.kind] || item.kind;
+      text.textContent = item.label + " ";
+      const description = document.createElement("span");
+      description.className = "kind";
+      description.textContent = "· " + kindLabel;
+      if (required) {
+        const badge = document.createElement("span");
+        badge.className = "badge";
+        badge.textContent = tr("始终开启", "always on");
+        description.append(" ", badge);
+      }
+      description.append(" · " + factorNote(item));
+      text.appendChild(description);
       label.appendChild(box);
       label.appendChild(text);
       return label;
@@ -683,22 +731,11 @@
       };
     }
 
-    const ruleElem = document.querySelector("#rule");
-    if (ruleElem) {
-      ruleElem.onclick = (e) => {
-        e.stopPropagation();
-        const panel = document.querySelector(".ctxbar");
-        const isOpen = panel && !panel.classList.contains("collapsed");
-        setOpen(!isOpen);
-      };
-    }
-
     document.addEventListener("click", (e) => {
       const panel = document.querySelector(".ctxbar");
       if (!panel || panel.classList.contains("collapsed")) return;
       if (panel.contains(e.target)) return;
       if (toggleBtn && toggleBtn.contains(e.target)) return;
-      if (ruleElem && ruleElem.contains(e.target)) return;
       setOpen(false);
     });
 
@@ -726,7 +763,7 @@
       const checks = [
         {
           key: "sell_composite",
-          label: "跨资产复合因子 ≤ 历史 10% 分位",
+          label: tr("跨资产复合因子 ≤ 历史 10% 分位", "Cross-asset composite ≤ historical 10th percentile"),
           kind: "trigger",
           hit: baseSell,
           passed: baseSell,
@@ -742,12 +779,12 @@
         let lbl = item.label;
         if (item.key === "short_vol_resonance") {
           lbl = rawVal >= 2
-            ? "反向 ETF 做空激增共振 (Short Z20 ≥ +1.5)"
-            : "反向 ETF 做空放量共振 (Short Z20 ≥ +1.0)";
-          confirmLabels.push("做空放量共振");
+            ? tr("反向 ETF 做空激增共振 (Short Z20 ≥ +1.5)", "Inverse ETF short volume spike (Short Z20 ≥ +1.5)")
+            : tr("反向 ETF 做空放量共振 (Short Z20 ≥ +1.0)", "Elevated inverse ETF short volume (Short Z20 ≥ +1.0)");
+          confirmLabels.push(tr("做空放量共振", "Short volume confirmation"));
         } else if (item.key === "cny_deprec_confirm") {
-          lbl = "人民币贬值通道确认 (USD/CNY 20d > 0)";
-          confirmLabels.push("汇率贬值共振");
+          lbl = tr("人民币贬值通道确认 (USD/CNY 20d > 0)", "Yuan depreciation confirmed (USD/CNY 20d > 0)");
+          confirmLabels.push(tr("汇率贬值共振", "FX confirmation"));
         } else {
           confirmLabels.push(item.label);
         }
@@ -762,7 +799,7 @@
       });
       return {
         direction: "SELL",
-        ruleSummary: "复合因子 ≤ 10% 分位" + (confirmLabels.length ? " + " + confirmLabels.join(" + ") : ""),
+        ruleSummary: tr("复合因子 ≤ 10% 分位", "Composite ≤ 10th percentile") + (confirmLabels.length ? " + " + confirmLabels.join(" + ") : ""),
         checks,
       };
     }
@@ -807,14 +844,14 @@
       const exemptFired = Boolean(exemptTriggerFired || exemptFactorItem);
       let lbl = bc.label;
       if (bc.key === "ssec_vol_confirm") {
-        if (rawVal >= 2) lbl = "A股昨日巨量突破共振 (SSEC Vol Z20 ≥ +1.5)";
-        else if (hitVal) lbl = "A股昨日放量活跃共振 (SSEC Vol Z20 ≥ +1.0)";
-        else if (exemptTriggerFired) lbl = "A股昨日量能未超 +1.0（国家队护盘买点已豁免）";
+        if (rawVal >= 2) lbl = tr("A股昨日巨量突破共振 (SSEC Vol Z20 ≥ +1.5)", "Prior session: volume breakout (SSEC Vol Z20 ≥ +1.5)");
+        else if (hitVal) lbl = tr("A股昨日放量活跃共振 (SSEC Vol Z20 ≥ +1.0)", "Prior session: elevated volume (SSEC Vol Z20 ≥ +1.0)");
+        else if (exemptTriggerFired) lbl = tr("A股昨日量能未超 +1.0（国家队护盘买点已豁免）", "Prior volume ≤ +1.0. State support signal exempts this entry.");
         else if (exemptFactorItem) {
           lbl = exemptFactorRaw >= 2
-            ? "A股昨日缩量极度超跌豁免 (S5 ≤ -1.75 · 地量黄金坑放行)"
-            : "A股昨日缩量超跌势能豁免 (S5 ≤ -1.25 · 地量坑放行)";
-        } else lbl = "A股昨日放量共振确认 (需 SSEC Vol Z20 ≥ +1.0)";
+            ? tr("A股昨日缩量极度超跌豁免 (S5 ≤ -1.75 · 地量黄金坑放行)", "Extreme oversold exemption on low volume (S5 ≤ −1.75)")
+            : tr("A股昨日缩量超跌势能豁免 (S5 ≤ -1.25 · 地量坑放行)", "Oversold exemption on low volume (S5 ≤ −1.25)");
+        } else lbl = tr("A股昨日放量共振确认 (需 SSEC Vol Z20 ≥ +1.0)", "Prior volume confirmation required (SSEC Vol Z20 ≥ +1.0)");
       }
       checks.push({
         key: bc.key,
@@ -828,7 +865,7 @@
     if (Array.isArray(c.short_vol_resonance) && Number(c.short_vol_resonance[index] || 0) >= 2) {
       checks.push({
         key: "short_squeeze_fuel",
-        label: "反向 ETF 逼空燃料共振 (Short Z20 ≥ +1.5 · 保留买入不否决)",
+        label: tr("反向 ETF 逼空燃料共振 (Short Z20 ≥ +1.5 · 保留买入不否决)", "Inverse ETF short squeeze potential (Short Z20 ≥ +1.5, buy allowed)"),
         kind: "boost",
         hit: true,
         passed: true,
@@ -848,15 +885,15 @@
     });
     const trigLabel =
       ruleConfig.triggerMode === "consensus"
-        ? "多因子共振 ≥2"
+        ? tr("多因子共振 ≥2", "At least two triggers")
         : ruleConfig.triggerMode === "all"
-          ? "全部触发 AND"
-          : "任一触发 OR";
-    const buyConfirmSuffix = buyConfirms.length ? " · 买点放量共振" : "";
-    const vetoLabel = ruleConfig.vetoMode === "consensus" ? "双重否决 ≥2" : "一票否决";
+          ? tr("全部触发 AND", "All triggers (AND)")
+          : tr("任一触发 OR", "Any trigger (OR)");
+    const buyConfirmSuffix = buyConfirms.length ? tr(" · 买点放量共振", " · Buy volume confirmation") : "";
+    const vetoLabel = ruleConfig.vetoMode === "consensus" ? tr("双重否决 ≥2", "At least two vetoes") : tr("一票否决", "Any veto");
     return {
       direction: "BUY",
-      ruleSummary: "触发规则：" + trigLabel + buyConfirmSuffix + " · 否决规则：" + vetoLabel,
+      ruleSummary: tr("触发规则：", "Triggers: ") + trigLabel + buyConfirmSuffix + tr(" · 否决规则：", " · Vetoes: ") + vetoLabel,
       checks,
     };
   };

@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 from bisect import bisect_left, bisect_right, insort
 from datetime import date, datetime
 from pathlib import Path
@@ -2081,6 +2082,37 @@ def _compute_adaptive_exit_series(
     return exit_flags, exit_reasons, dyn_w_col, port_w_col
 
 
+def _compile_tail_fold_np(fobj: dict[str, Any]) -> dict[str, Any]:
+    cached = fobj.get("_np")
+    if cached is not None:
+        return cached
+    import numpy as np
+
+    mu = np.asarray(fobj["scaler_mean"], dtype=np.float64)
+    sd = np.asarray(fobj["scaler_std"], dtype=np.float64)
+    nets = fobj.get("nets") or []
+    comp_nets = [
+        (
+            np.asarray(nt["W1"], dtype=np.float64),
+            np.asarray(nt["b1"], dtype=np.float64),
+            np.asarray(nt["W2"], dtype=np.float64),
+            np.asarray(nt["b2"], dtype=np.float64),
+            np.asarray(nt["W3"], dtype=np.float64),
+            np.asarray(nt["b3"], dtype=np.float64),
+        )
+        for nt in nets
+    ]
+    res = {
+        "mu": mu,
+        "inv_sd": 1.0 / sd,
+        "nets": comp_nets,
+        "score_mu": float(fobj["score_mu"]),
+        "score_sd": max(float(fobj["score_sd"]), 1e-6),
+    }
+    fobj["_np"] = res
+    return res
+
+
 def _eval_global_tail_alpha(tail_bundle: dict[str, Any], x12: list[float], date_iso: str) -> float:
     """Strictly Day-T 14:45 causal evaluation of GPU GlobalTailAlphaNet V4 (1:1 identical to JS)."""
     folds = tail_bundle.get("folds") or {}
@@ -2097,45 +2129,63 @@ def _eval_global_tail_alpha(tail_bundle: dict[str, Any], x12: list[float], date_
     else:
         fobj = folds.get("2026") or folds.get("live") or next(iter(folds.values()))
 
-    mu = fobj["scaler_mean"]
-    sd = fobj["scaler_std"]
-    d = len(mu)
-    xc = [_clip_val((x12[k] - mu[k]) / sd[k], -4.0, 4.0) for k in range(d)]
-    nets = fobj.get("nets") or []
+    import numpy as np
+
+    cf = _compile_tail_fold_np(fobj)
+    nets = cf["nets"]
     if not nets:
         return 0.0
+    xc = np.clip((np.asarray(x12, dtype=np.float64) - cf["mu"]) * cf["inv_sd"], -4.0, 4.0)
     acc_total = 0.0
-    for nt in nets:
-        W1, b1 = nt["W1"], nt["b1"]
-        W2, b2 = nt["W2"], nt["b2"]
-        W3, b3 = nt["W3"], nt["b3"]
-        h1_len = len(b1)
-        h1 = [0.0] * h1_len
-        for j in range(h1_len):
-            acc = b1[j]
-            for k in range(d):
-                acc += xc[k] * W1[k][j]
-            h1[j] = acc / (1.0 + math.exp(-_clip_val(acc, -20.0, 20.0)))
-        h2_len = len(b2)
-        h2 = [0.0] * h2_len
-        for j in range(h2_len):
-            acc = b2[j]
-            for k in range(h1_len):
-                acc += h1[k] * W2[k][j]
-            h2[j] = acc / (1.0 + math.exp(-_clip_val(acc, -20.0, 20.0)))
-        o0 = b3[0]
-        o1 = b3[1]
-        o2 = b3[2]
-        for k in range(h2_len):
-            hk = h2[k]
-            row = W3[k]
-            o0 += hk * row[0]
-            o1 += hk * row[1]
-            o2 += hk * row[2]
+    for W1, b1, W2, b2, W3, b3 in nets:
+        a1 = xc @ W1 + b1
+        h1 = a1 / (1.0 + np.exp(-np.clip(a1, -20.0, 20.0)))
+        a2 = h1 @ W2 + b2
+        h2 = a2 / (1.0 + np.exp(-np.clip(a2, -20.0, 20.0)))
+        out = h2 @ W3 + b3
+        o0 = float(out[0])
+        o1 = float(out[1])
+        o2 = float(out[2])
         wp = 1.0 / (1.0 + math.exp(-_clip_val(o2, -12.0, 12.0)))
         acc_total += 0.40 * o0 + 0.50 * o1 + 0.03 * (wp - 0.5)
     raw = acc_total / len(nets)
-    return _clip_val((raw - float(fobj["score_mu"])) / max(float(fobj["score_sd"]), 1e-6), -4.0, 4.0)
+    return _clip_val((raw - cf["score_mu"]) / cf["score_sd"], -4.0, 4.0)
+
+
+def _compile_crash_fold_np(fobj: dict[str, Any]) -> dict[str, Any]:
+    cached = fobj.get("_np")
+    if cached is not None:
+        return cached
+    import numpy as np
+
+    mu = np.asarray(fobj["scaler_mean"], dtype=np.float64)
+    sd = np.asarray(fobj["scaler_std"], dtype=np.float64)
+    lw = np.asarray(fobj["lin_w"], dtype=np.float64)
+    nets = fobj.get("nets") or []
+    comp_nets = [
+        (
+            np.asarray(nt["W1"], dtype=np.float64),
+            np.asarray(nt["b1"], dtype=np.float64),
+            np.asarray(nt["W2"], dtype=np.float64),
+            np.asarray(nt["b2"], dtype=np.float64),
+            np.asarray(nt["W3"][0], dtype=np.float64),
+            float(nt["b3"][0]),
+            float(nt["p_mu"]),
+            float(nt["p_sd"]),
+        )
+        for nt in nets
+    ]
+    res = {
+        "mu": mu,
+        "inv_sd": 1.0 / sd,
+        "lw": lw,
+        "lin_b": float(fobj["lin_b"]),
+        "lin_mu": float(fobj["lin_mu"]),
+        "lin_sd": float(fobj["lin_sd"]),
+        "nets": comp_nets,
+    }
+    fobj["_np"] = res
+    return res
 
 
 def _eval_global_crash_risk(crash_bundle: dict[str, Any], x38: list[float], date_iso: str) -> float:
@@ -2156,49 +2206,27 @@ def _eval_global_crash_risk(crash_bundle: dict[str, Any], x38: list[float], date
     else:
         fobj = folds.get("2026") or folds.get("live") or next(iter(folds.values()))
 
+    import numpy as np
+
+    cf = _compile_crash_fold_np(fobj)
     idxs = mobj["feature_indices"]
-    mu = fobj["scaler_mean"]
-    sd = fobj["scaler_std"]
-    d = len(idxs)
-    xs = [(x38[idxs[k]] - mu[k]) / sd[k] for k in range(d)]
+    xs = (np.fromiter((x38[idx] for idx in idxs), dtype=np.float64, count=len(idxs)) - cf["mu"]) * cf["inv_sd"]
+    lin_raw = cf["lin_b"] + float(xs @ cf["lw"])
+    lz = (lin_raw - cf["lin_mu"]) / cf["lin_sd"]
 
-    lw = fobj["lin_w"]
-    lin_raw = float(fobj["lin_b"])
-    for k in range(d):
-        lin_raw += xs[k] * lw[k]
-    lz = (lin_raw - float(fobj["lin_mu"])) / float(fobj["lin_sd"])
-
-    nets = fobj.get("nets") or []
+    nets = cf["nets"]
     if not nets:
         return lz
-    ps: list[float] = []
-    for nt in nets:
-        W1, b1 = nt["W1"], nt["b1"]
-        W2, b2 = nt["W2"], nt["b2"]
-        W3, b3 = nt["W3"], nt["b3"]
-        h1_len = len(b1)
-        h1 = [0.0] * h1_len
-        for j in range(h1_len):
-            acc = b1[j]
-            row = W1[j]
-            for k in range(d):
-                acc += xs[k] * row[k]
-            h1[j] = acc / (1.0 + math.exp(-_clip_val(acc, -20.0, 20.0)))
-        h2_len = len(b2)
-        h2 = [0.0] * h2_len
-        for j in range(h2_len):
-            acc = b2[j]
-            row = W2[j]
-            for k in range(h1_len):
-                acc += h1[k] * row[k]
-            h2[j] = acc / (1.0 + math.exp(-_clip_val(acc, -20.0, 20.0)))
-        acc_o = b3[0]
-        row_o = W3[0]
-        for k in range(h2_len):
-            acc_o += h2[k] * row_o[k]
+    ps_sum = 0.0
+    for W1, b1, W2, b2, w3, b30, p_mu, p_sd in nets:
+        a1 = W1 @ xs + b1
+        h1 = a1 / (1.0 + np.exp(-np.clip(a1, -20.0, 20.0)))
+        a2 = W2 @ h1 + b2
+        h2 = a2 / (1.0 + np.exp(-np.clip(a2, -20.0, 20.0)))
+        acc_o = b30 + float(w3 @ h2)
         p = 1.0 / (1.0 + math.exp(-_clip_val(acc_o, -15.0, 15.0)))
-        ps.append((p - float(nt["p_mu"])) / float(nt["p_sd"]))
-    return 0.45 * lz + 0.55 * _mean(ps)
+        ps_sum += (p - p_mu) / p_sd
+    return 0.45 * lz + 0.55 * (ps_sum / len(nets))
 
 
 def _clip_val(v: float, lo: float, hi: float) -> float:
@@ -2227,70 +2255,79 @@ def _select_archetype_fold(arch_obj: dict[str, Any], date_iso: str) -> dict[str,
     return folds.get("2026") or folds.get("live") or next(iter(folds.values()))
 
 
+def _compile_archetype_fold_np(fold: dict[str, Any]) -> dict[str, Any]:
+    cached = fold.get("_np")
+    if cached is not None:
+        return cached
+    import numpy as np
+
+    mu = np.asarray(fold["scaler_mean"], dtype=np.float64)
+    sd = np.asarray(fold["scaler_std"], dtype=np.float64)
+    wb = np.asarray(fold["ridge_buy_w"], dtype=np.float64)
+    ws = np.asarray(fold["ridge_sell_w"], dtype=np.float64)
+    nets = fold.get("mlp_nets") or []
+    comp_nets = [
+        (
+            np.asarray(net["W1"], dtype=np.float64),
+            np.asarray(net["b1"], dtype=np.float64),
+            np.asarray(net["W2"], dtype=np.float64),
+            np.asarray(net["b2"], dtype=np.float64),
+            np.asarray(net["W3"], dtype=np.float64),
+            np.asarray(net["b3"], dtype=np.float64),
+            float(net["buy_mu"]),
+            float(net["buy_sd"]),
+            float(net["sell_mu"]),
+            float(net["sell_sd"]),
+        )
+        for net in nets
+    ]
+    res = {
+        "mu": mu,
+        "inv_sd": 1.0 / sd,
+        "wb": wb,
+        "ws": ws,
+        "rb": float(fold["ridge_buy_b"]),
+        "rs": float(fold["ridge_sell_b"]),
+        "nets": comp_nets,
+    }
+    fold["_np"] = res
+    return res
+
+
 def _eval_archetype_scores(arch_obj: dict[str, Any], x32: list[float], date_iso: str) -> tuple[float, float]:
     """Evaluate GPU-trained Sector Archetype model (Multi-Task Ridge + 5-seed Bagged SiLU MLP LCB).
 
     Uses strictly date-routed Purged Walk-Forward fold (`< YYYY-01-01` for year `YYYY`, `live` for new dates).
-    100% pure Python stdlib math; mirrors `deploy/stock_signals.mjs` line-for-line.
+    Mirrors `deploy/stock_signals.mjs` line-for-line in float64.
     """
-    fold = _select_archetype_fold(arch_obj, date_iso)
-    idxs = arch_obj["feature_indices"]
-    mu = fold["scaler_mean"]
-    sd = fold["scaler_std"]
-    d = len(idxs)
-    xs = [0.0] * d
-    xc = [0.0] * d
-    for k in range(d):
-        s_val = (x32[idxs[k]] - mu[k]) / sd[k]
-        xs[k] = s_val
-        xc[k] = _clip_val(s_val, -4.0, 4.0)
+    import numpy as np
 
-    wb = fold["ridge_buy_w"]
-    ws = fold["ridge_sell_w"]
-    lin_b = float(fold["ridge_buy_b"])
-    lin_s = float(fold["ridge_sell_b"])
-    for k in range(d):
-        lin_b += xs[k] * wb[k]
-        lin_s += xs[k] * ws[k]
+    fold = _select_archetype_fold(arch_obj, date_iso)
+    cf = _compile_archetype_fold_np(fold)
+    idxs = arch_obj["feature_indices"]
+    xs = (np.fromiter((x32[idx] for idx in idxs), dtype=np.float64, count=len(idxs)) - cf["mu"]) * cf["inv_sd"]
+    lin_b = cf["rb"] + float(xs @ cf["wb"])
+    lin_s = cf["rs"] + float(xs @ cf["ws"])
 
     alpha = float(arch_obj.get("alpha_linear", 1.0))
     lcb = float(arch_obj.get("lcb_lambda", 0.0))
-    nets = fold.get("mlp_nets") or []
+    nets = cf["nets"]
     if not nets or alpha >= 0.999:
         return lin_b, lin_s
 
+    xc = np.clip(xs, -4.0, 4.0)
     b_preds: list[float] = []
     s_preds: list[float] = []
-    for net in nets:
-        W1, b1 = net["W1"], net["b1"]
-        W2, b2 = net["W2"], net["b2"]
-        W3, b3 = net["W3"], net["b3"]
-        h1_len = len(b1)
-        h1 = [0.0] * h1_len
-        for j in range(h1_len):
-            acc = b1[j]
-            for k in range(d):
-                acc += xc[k] * W1[k][j]
-            c_acc = _clip_val(acc, -20.0, 20.0)
-            h1[j] = acc / (1.0 + math.exp(-c_acc))
-        h2_len = len(b2)
-        h2 = [0.0] * h2_len
-        for j in range(h2_len):
-            acc = b2[j]
-            for k in range(h1_len):
-                acc += h1[k] * W2[k][j]
-            c_acc = _clip_val(acc, -20.0, 20.0)
-            h2[j] = acc / (1.0 + math.exp(-c_acc))
-        out = [0.0] * 4
-        for j in range(4):
-            acc = b3[j]
-            for k in range(h2_len):
-                acc += h2[k] * W3[k][j]
-            out[j] = acc
-        b_raw = 0.55 * out[0] + 0.30 * out[1] + 0.15 * out[2]
-        s_raw = out[3]
-        b_preds.append((b_raw - float(net["buy_mu"])) / float(net["buy_sd"]))
-        s_preds.append((s_raw - float(net["sell_mu"])) / float(net["sell_sd"]))
+    for W1, b1, W2, b2, W3, b3, buy_mu, buy_sd, sell_mu, sell_sd in nets:
+        a1 = xc @ W1 + b1
+        h1 = a1 / (1.0 + np.exp(-np.clip(a1, -20.0, 20.0)))
+        a2 = h1 @ W2 + b2
+        h2 = a2 / (1.0 + np.exp(-np.clip(a2, -20.0, 20.0)))
+        out = h2 @ W3 + b3
+        b_raw = 0.55 * float(out[0]) + 0.30 * float(out[1]) + 0.15 * float(out[2])
+        s_raw = float(out[3])
+        b_preds.append((b_raw - buy_mu) / buy_sd)
+        s_preds.append((s_raw - sell_mu) / sell_sd)
 
     mb = _mean(b_preds)
     sb = _std_pop(b_preds)
@@ -2328,11 +2365,52 @@ def all_required_stock_symbols() -> tuple[str, ...]:
     return tuple(seen.keys())
 
 
+def stock_fetch_symbols(slug: str) -> tuple[str, ...]:
+    cfg = STOCK_REGISTRY[slug]
+    extra_peers = tuple(p["symbol"] for p in (SECTOR_AND_PEER_SPECS.get(slug, {}).get("peers") or ()))
+    return tuple(dict.fromkeys((*cfg["local_symbols"], *cfg["macro_symbols"], *extra_peers)))
+
+
+def stock_stale_symbols(
+    root: Path,
+    slug: str,
+    *,
+    now: datetime | None = None,
+    intraday_cooldown_sec: int = 300,
+    missing_bar_cooldown_sec: int = 900,
+) -> list[tuple[str, Series | None]]:
+    """只检查当前这一只个股自身所需的品种是否过期（完全不碰其它个股和无关指数）。
+
+    对个股依赖的外盘宏观因子（`macro_symbols`），仅要求最新已收盘日线齐全（`closed_only=True`），
+    避免美股盘中打扰已收盘的 A 股/港股单股页面。
+    """
+    from forecast_log.db import symbol_needs_refresh
+
+    cfg = STOCK_REGISTRY[slug]
+    extra_peers = {p["symbol"] for p in (SECTOR_AND_PEER_SPECS.get(slug, {}).get("peers") or ())}
+    local_set = set(cfg["local_symbols"]) | extra_peers
+
+    stale: list[tuple[str, Series | None]] = []
+    for sym in stock_fetch_symbols(slug):
+        existing = get_series(root, sym)
+        if symbol_needs_refresh(
+            sym,
+            existing,
+            now=now,
+            intraday_cooldown_sec=intraday_cooldown_sec,
+            missing_bar_cooldown_sec=missing_bar_cooldown_sec,
+            closed_only=(sym not in local_set),
+        ):
+            stale.append((sym, existing))
+    return stale
+
+
 def ensure_stock_bars(
     root: Path,
     slug: str,
     *,
     force_refresh: bool = False,
+    check_stale: bool = False,
     timeout: float = 25.0,
 ) -> dict[str, Any]:
     from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -2342,13 +2420,30 @@ def ensure_stock_bars(
     errors: dict[str, str] = {}
     start_floor = date(2024, 12, 1) if cfg["market_type"] == "hk" else date(2020, 1, 1)
 
-    extra_peers = tuple(p["symbol"] for p in (SECTOR_AND_PEER_SPECS.get(slug, {}).get("peers") or ()))
-    fetch_syms = tuple(dict.fromkeys((*cfg["local_symbols"], *cfg["macro_symbols"], *extra_peers)))
-    to_fetch: list[tuple[str, Series | None]] = []
-    for sym in fetch_syms:
-        existing = get_series(root, sym)
-        if force_refresh or existing is None or not existing.bars:
-            to_fetch.append((sym, existing))
+    fetch_syms = stock_fetch_symbols(slug)
+    if force_refresh:
+        to_fetch = [(sym, get_series(root, sym)) for sym in fetch_syms]
+    elif check_stale:
+        to_fetch = stock_stale_symbols(root, slug)
+    else:
+        from forecast_log.db import connect, db_path
+
+        present: set[str] = set()
+        dbp = db_path(root)
+        if dbp.is_file() and fetch_syms:
+            conn = connect(dbp)
+            try:
+                placeholders = ",".join("?" for _ in fetch_syms)
+                present = {
+                    str(r[0])
+                    for r in conn.execute(
+                        f"SELECT DISTINCT symbol FROM bars WHERE symbol IN ({placeholders})",
+                        fetch_syms,
+                    ).fetchall()
+                }
+            finally:
+                conn.close()
+        to_fetch = [(sym, None) for sym in fetch_syms if sym not in present]
 
     if not to_fetch:
         return {"fetched": False, "updated": updated, "errors": errors}
@@ -2380,10 +2475,15 @@ def _mean(vals: list[float]) -> float:
 
 
 def _std_pop(vals: list[float]) -> float:
-    if not vals:
+    n = len(vals)
+    if not n:
         return 0.0
-    m = sum(vals) / len(vals)
-    return math.sqrt(sum((x - m) ** 2 for x in vals) / len(vals))
+    m = sum(vals) / n
+    acc = 0.0
+    for x in vals:
+        d = x - m
+        acc += d * d
+    return math.sqrt(acc / n)
 
 
 def _quantile_sorted(sorted_vals: list[float], q: float) -> float:
@@ -2432,15 +2532,55 @@ def _expanding_z_list(arr: list[float], min_periods: int = 40) -> list[float]:
 def _roll_z_list(arr: list[float], window: int, min_periods: int) -> list[float]:
     n = len(arr)
     out = [float("nan")] * n
+    if n == 0 or window <= 0:
+        return out
+    cnt = 0
+    s1 = 0.0
+    s2 = 0.0
+    isfinite = math.isfinite
+    sqrt = math.sqrt
     for i, v in enumerate(arr):
-        if not math.isfinite(v):
+        if isfinite(v):
+            cnt += 1
+            s1 += v
+            s2 += v * v
+        if i >= window:
+            old = arr[i - window]
+            if isfinite(old):
+                cnt -= 1
+                s1 -= old
+                s2 -= old * old
+        if (i & 255) == 0 and i >= window:
+            # Periodically refresh running sums to prevent float drift
+            lo_r = i - window + 1
+            cnt = 0
+            s1 = 0.0
+            s2 = 0.0
+            for j in range(lo_r, i + 1):
+                xj = arr[j]
+                if isfinite(xj):
+                    cnt += 1
+                    s1 += xj
+                    s2 += xj * xj
+        if not isfinite(v) or cnt < min_periods:
             continue
-        wf = [arr[j] for j in range(max(0, i - window + 1), i + 1) if math.isfinite(arr[j])]
-        if len(wf) < min_periods:
-            continue
-        mu = _mean(wf)
-        sd = _std_pop(wf)
-        out[i] = 0.0 if sd < 1e-9 else max(-3.2, min(3.2, (v - mu) / sd))
+        mu = s1 / cnt
+        var = s2 / cnt - mu * mu
+        if var < 1e-12:
+            lo = 0 if i - window + 1 < 0 else i - window + 1
+            acc = 0.0
+            for j in range(lo, i + 1):
+                xj = arr[j]
+                if isfinite(xj):
+                    d = xj - mu
+                    acc += d * d
+            var = acc / cnt
+        sd = sqrt(var) if var > 0.0 else 0.0
+        if sd < 1e-9:
+            out[i] = 0.0
+        else:
+            z = (v - mu) / sd
+            out[i] = -3.2 if z < -3.2 else (3.2 if z > 3.2 else z)
     return out
 
 
@@ -3589,38 +3729,84 @@ def compute_stock_signals_from_rows(
     shrink_k = 24.0 if is_short else 65.0
     min_ic_obs = 12 if is_short else 30
 
+    # Precompute O(N) prefix sums per factor for rolling 451-bar Pearson IC
+    _isfinite = math.isfinite
+    _sqrt = math.sqrt
+    ic_pc: list[list[int]] = []
+    ic_px: list[list[float]] = []
+    ic_py: list[list[float]] = []
+    ic_pxx: list[list[float]] = []
+    ic_pyy: list[list[float]] = []
+    ic_pxy: list[list[float]] = []
+    for j in range(5):
+        zj = z_cols[j]
+        pc = [0] * (n + 1)
+        px = [0.0] * (n + 1)
+        py = [0.0] * (n + 1)
+        pxx = [0.0] * (n + 1)
+        pyy = [0.0] * (n + 1)
+        pxy = [0.0] * (n + 1)
+        c_acc = 0
+        x_acc = 0.0
+        y_acc = 0.0
+        xx_acc = 0.0
+        yy_acc = 0.0
+        xy_acc = 0.0
+        for k in range(n):
+            xk = zj[k]
+            rk = ret5_open_to_c5[k]
+            if _isfinite(xk) and _isfinite(rk):
+                yk = -0.25 if rk < -0.25 else (0.25 if rk > 0.25 else rk)
+                c_acc += 1
+                x_acc += xk
+                y_acc += yk
+                xx_acc += xk * xk
+                yy_acc += yk * yk
+                xy_acc += xk * yk
+            pc[k + 1] = c_acc
+            px[k + 1] = x_acc
+            py[k + 1] = y_acc
+            pxx[k + 1] = xx_acc
+            pyy[k + 1] = yy_acc
+            pxy[k + 1] = xy_acc
+        ic_pc.append(pc)
+        ic_px.append(px)
+        ic_py.append(py)
+        ic_pxx.append(pxx)
+        ic_pyy.append(pyy)
+        ic_pxy.append(pxy)
+
     for i in range(n):
-        mask = [math.isfinite(z_cols[j][i]) for j in range(5)]
+        mask = [_isfinite(z_cols[j][i]) for j in range(5)]
         cnt = sum(1 for ok in mask if ok)
         active_counts[i] = cnt
         if cnt == 5:
             warmed_up = True
-        bench_ok = math.isfinite(bench_c[i])
+        bench_ok = _isfinite(bench_c[i])
         if not bench_ok or not (cnt == 5 or (warmed_up and cnt >= MIN_ACTIVE_FACTORS)):
             continue
 
         hi_k = i - HORIZON
         lo_k = max(z_min, hi_k - 450)
         w_raw = [0.0] * 5
+        has_span = hi_k >= lo_k
+        hi1 = hi_k + 1
         for j in range(5):
             if not mask[j]:
                 continue
-            xs: list[float] = []
-            ys: list[float] = []
-            if hi_k >= lo_k:
-                for k in range(lo_k, hi_k + 1):
-                    if math.isfinite(z_cols[j][k]) and math.isfinite(ret5_open_to_c5[k]):
-                        xs.append(z_cols[j][k])
-                        ys.append(max(-0.25, min(0.25, ret5_open_to_c5[k])))
-            m_obs = len(xs)
+            m_obs = (ic_pc[j][hi1] - ic_pc[j][lo_k]) if has_span else 0
             ic = 0.0
             if m_obs >= min_ic_obs:
-                sx = _std_pop(xs)
-                sy = _std_pop(ys)
+                inv_m = 1.0 / m_obs
+                mx = (ic_px[j][hi1] - ic_px[j][lo_k]) * inv_m
+                my = (ic_py[j][hi1] - ic_py[j][lo_k]) * inv_m
+                vx = (ic_pxx[j][hi1] - ic_pxx[j][lo_k]) * inv_m - mx * mx
+                vy = (ic_pyy[j][hi1] - ic_pyy[j][lo_k]) * inv_m - my * my
+                sx = _sqrt(vx) if vx > 0.0 else 0.0
+                sy = _sqrt(vy) if vy > 0.0 else 0.0
                 if sx > 1e-9 and sy > 1e-9:
-                    mx = _mean(xs)
-                    my = _mean(ys)
-                    ic = sum((xs[idx] - mx) * (ys[idx] - my) for idx in range(m_obs)) / m_obs / (sx * sy)
+                    cov = (ic_pxy[j][hi1] - ic_pxy[j][lo_k]) * inv_m - mx * my
+                    ic = cov / (sx * sy)
             emp = max(0.03, min(0.45, prior_weights[j] + 0.55 * ic))
             lam = m_obs / (m_obs + shrink_k)
             w_raw[j] = (1.0 - lam) * prior_weights[j] + lam * emp
@@ -3652,6 +3838,7 @@ def compute_stock_signals_from_rows(
     hf_sell_flags = [0] * n
     lf_buy_flags = [0] * n
     lf_sell_flags = [0] * n
+    ai_gate_mask_col = [0] * n
     lockup_flags = [False] * n
     arch_veto_col = [0] * n
     crash_risk_z_col: list[float | None] = [None] * n
@@ -3752,6 +3939,20 @@ def compute_stock_signals_from_rows(
     comp_hist_sorted: list[float] = []
     prior_hist_sorted: list[float] = []
     sell_hist_sorted: list[float] = []
+    # Incremental O(1) accumulators for purged calibration (k in warmup..i-HORIZON)
+    cal_k_next = warmup
+    cal_n = 0
+    cal_sc = 0.0
+    cal_scc = 0.0
+    cal_sy = 0.0
+    cal_scy = 0.0
+    cal_sh15 = 0.0
+    # Incremental O(1) sliding window (251 bars) for pre-open prior_score z-score
+    pre_win_cnt = 0
+    pre_win_s1 = 0.0
+    pre_win_s2 = 0.0
+    pre_win_hi = -1
+    pre_win_lo = 0
 
     for i in range(n):
         lk_act, _ = _lockup_active_at(ords[i], cfg["lockups"])
@@ -3974,42 +4175,60 @@ def compute_stock_signals_from_rows(
                 x12_t = [t_intra, t_clv, t_wick, t_vwap, t_vrat, t_pmo, t_pv10, t_rv10, t_ami, t_tsv20, t_brd1, t_ab1]
                 tz_i = _eval_global_tail_alpha(tail_bundle, x12_t, dates[i])
                 tail_micro_z_col[i] = round(tz_i, 3)
-                # Causal rolling z-score of pre-open prior_score over trailing 250 bars
+                # Causal rolling z-score of pre-open prior_score over trailing 250 bars (O(1) sliding window)
                 lo_p = max(0, i - 250)
-                pre_win = [prior_score[j] for j in range(lo_p, i + 1) if math.isfinite(prior_score[j])]
-                if len(pre_win) >= 20:
-                    mb_p = sum(pre_win) / len(pre_win)
-                    sb_p = max(_std_pop(pre_win), 1e-4)
+                while pre_win_hi < i:
+                    pre_win_hi += 1
+                    pv_add = prior_score[pre_win_hi]
+                    if _isfinite(pv_add):
+                        pre_win_cnt += 1
+                        pre_win_s1 += pv_add
+                        pre_win_s2 += pv_add * pv_add
+                while pre_win_lo < lo_p:
+                    pv_rem = prior_score[pre_win_lo]
+                    if _isfinite(pv_rem):
+                        pre_win_cnt -= 1
+                        pre_win_s1 -= pv_rem
+                        pre_win_s2 -= pv_rem * pv_rem
+                    pre_win_lo += 1
+                if pre_win_cnt >= 20:
+                    mb_p = pre_win_s1 / pre_win_cnt
+                    var_p = pre_win_s2 / pre_win_cnt - mb_p * mb_p
+                    sb_p = max(_sqrt(var_p) if var_p > 0.0 else 0.0, 1e-4)
                     pre_bz_i = _clip_val((sc - mb_p) / sb_p, -4.0, 4.0)
                     tail_sc_i = (1.0 - tail_alpha_buy) * pre_bz_i + tail_alpha_buy * tz_i
                 else:
                     tail_sc_i = tz_i
             insort(tail_hist_sorted, tail_sc_i)
 
-            # Purged & embargoed calibration strictly using k <= i - 5 resolved windows
+            # Purged & embargoed calibration strictly using k <= i - 5 resolved windows (O(1) incremental)
             hi_k = i - HORIZON
-            cal_c: list[float] = []
-            cal_y: list[float] = []
-            cal_h15: list[float] = []
-            if hi_k >= warmup:
-                for k in range(warmup, hi_k + 1):
-                    if math.isfinite(prior_score[k]) and outcome_col[k] is not None and hit_1_5_col[k] is not None:
-                        cal_c.append(prior_score[k])
-                        cal_y.append(float(outcome_col[k]))
-                        cal_h15.append(float(hit_1_5_col[k]))
-            p_base = (16.0 * 0.50 + sum(cal_y)) / (16.0 + len(cal_y)) if cal_y else 0.50
-            h15_base = (16.0 * 0.75 + sum(cal_h15)) / (16.0 + len(cal_h15)) if cal_h15 else 0.75
+            while cal_k_next <= hi_k:
+                pk = prior_score[cal_k_next]
+                ok = outcome_col[cal_k_next]
+                hk = hit_1_5_col[cal_k_next]
+                if _isfinite(pk) and ok is not None and hk is not None:
+                    yv = float(ok)
+                    cal_n += 1
+                    cal_sc += pk
+                    cal_scc += pk * pk
+                    cal_sy += yv
+                    cal_scy += pk * yv
+                    cal_sh15 += float(hk)
+                cal_k_next += 1
+            p_base = (16.0 * 0.50 + cal_sy) / (16.0 + cal_n) if cal_n else 0.50
+            h15_base = (16.0 * 0.75 + cal_sh15) / (16.0 + cal_n) if cal_n else 0.75
             b0 = math.log(max(0.05, min(0.95, p_base)) / max(0.05, 1.0 - p_base))
             b1 = 0.42
-            if len(cal_c) >= min_ic_obs:
-                mc = _mean(cal_c)
-                my = _mean(cal_y)
-                var_c = sum((x - mc) ** 2 for x in cal_c) / len(cal_c)
-                cov_cy = sum((cal_c[idx] - mc) * (cal_y[idx] - my) for idx in range(len(cal_c))) / len(cal_c)
+            if cal_n >= min_ic_obs:
+                mc = cal_sc / cal_n
+                my = cal_sy / cal_n
+                var_c = max(0.0, cal_scc / cal_n - mc * mc)
+                cov_cy = cal_scy / cal_n - mc * my
                 b1_emp = max(0.08, min(1.20, (cov_cy / max(var_c, 0.08)) / max(p_base * (1.0 - p_base), 0.18)))
-                b1 = (30.0 * 0.42 + len(cal_c) * b1_emp) / (30.0 + len(cal_c))
+                b1 = (30.0 * 0.42 + cal_n * b1_emp) / (30.0 + cal_n)
 
-            sc_cent = sc - (_median(prior_hist_sorted) if prior_hist_sorted else 0.0)
+            sc_cent = sc - (_quantile_sorted(prior_hist_sorted, 0.50) if prior_hist_sorted else 0.0)
             raw_p5 = 1.0 / (1.0 + math.exp(-max(-6.0, min(6.0, b0 + b1 * sc_cent))))
             if active_counts[i] < 5:
                 raw_p5 = 0.50 + (raw_p5 - 0.50) * 0.88
@@ -4033,34 +4252,71 @@ def compute_stock_signals_from_rows(
                 q_lf_buy = _quantile_sorted(prior_hist_sorted, lf_bq)
                 q_hf_sell = _quantile_sorted(sell_hist_sorted, hf_sq)
                 q_lf_sell = _quantile_sorted(sell_hist_sorted, lf_sq)
+                raw_hf_b = sc >= q_hf_buy
+                raw_lf_b = sc >= q_lf_buy
+                raw_hf_s = sc_sell >= q_hf_sell
+                raw_lf_s = sc_sell >= q_lf_sell
                 ml_veto_now = bool(tnx_veto_col[i] or lk_act or a_veto or crash_veto_now or low_vol_bo_pre_col[i])
-                if not ml_veto_now and sc >= q_hf_buy:
+                if not ml_veto_now and raw_hf_b:
                     hf_buy_flags[i] = 1
-                if not ml_veto_now and sc >= q_lf_buy:
+                if not ml_veto_now and raw_lf_b:
                     lf_buy_flags[i] = 1
-                if not hf_buy_flags[i] and sc_sell >= q_hf_sell:
+                if not hf_buy_flags[i] and raw_hf_s:
                     hf_sell_flags[i] = 1
-                if not lf_buy_flags[i] and sc_sell >= q_lf_sell:
+                if not lf_buy_flags[i] and raw_lf_s:
                     lf_sell_flags[i] = 1
 
                 # 14:45 Tail-Close V4 signals (asymmetric: fused buy + limit-up skip, preserved medium-term sell)
                 if tail_bundle is not None and not is_hk:
                     q_hf_buy_t = _quantile_sorted(tail_hist_sorted, hf_bq)
                     q_lf_buy_t = _quantile_sorted(tail_hist_sorted, lf_bq)
+                    raw_tail_hf_b = tail_sc_i >= q_hf_buy_t
+                    raw_tail_lf_b = tail_sc_i >= q_lf_buy_t
                     tail_veto_now = bool(ml_veto_now or tail_lim_up_col[i] == 1 or low_vol_bo_bar[i] == 1)
-                    if not tail_veto_now and tail_sc_i >= q_hf_buy_t:
+                    if not tail_veto_now and raw_tail_hf_b:
                         tail_hf_buy_flags[i] = 1
-                    if not tail_veto_now and tail_sc_i >= q_lf_buy_t:
+                    if not tail_veto_now and raw_tail_lf_b:
                         tail_lf_buy_flags[i] = 1
-                    if not tail_hf_buy_flags[i] and sc_sell >= q_hf_sell:
+                    if not tail_hf_buy_flags[i] and raw_hf_s:
                         tail_hf_sell_flags[i] = 1
-                    if not tail_lf_buy_flags[i] and sc_sell >= q_lf_sell:
+                    if not tail_lf_buy_flags[i] and raw_lf_s:
                         tail_lf_sell_flags[i] = 1
                 else:
+                    raw_tail_hf_b = raw_hf_b
+                    raw_tail_lf_b = raw_lf_b
                     tail_hf_buy_flags[i] = hf_buy_flags[i]
                     tail_lf_buy_flags[i] = lf_buy_flags[i]
                     tail_hf_sell_flags[i] = hf_sell_flags[i]
                     tail_lf_sell_flags[i] = lf_sell_flags[i]
+
+                g_mask = 0
+                if raw_hf_b:
+                    g_mask |= 1
+                if raw_lf_b:
+                    g_mask |= 2
+                if raw_hf_s:
+                    g_mask |= 4
+                if raw_lf_s:
+                    g_mask |= 8
+                if raw_tail_hf_b:
+                    g_mask |= 16
+                if raw_tail_lf_b:
+                    g_mask |= 32
+                if low_vol_bo_pre_col[i]:
+                    g_mask |= 64
+                if tail_bundle is not None and not is_hk and low_vol_bo_bar[i] == 1:
+                    g_mask |= 128
+                if crash_veto_now:
+                    g_mask |= 256
+                if a_veto:
+                    g_mask |= 512
+                if tnx_veto_col[i]:
+                    g_mask |= 1024
+                if lk_act:
+                    g_mask |= 2048
+                if tail_bundle is not None and not is_hk and tail_lim_up_col[i] == 1:
+                    g_mask |= 4096
+                ai_gate_mask_col[i] = g_mask
 
     last_i = n - 1
     last_closed_ord = int(closed_rows[-1]["ord"])
@@ -4093,6 +4349,7 @@ def compute_stock_signals_from_rows(
         tail_hf_sell_flags[last_i] = 0
         tail_lf_buy_flags[last_i] = 0
         tail_lf_sell_flags[last_i] = 0
+        ai_gate_mask_col[last_i] = 0
         p_up_5d[last_i] = None
         p_tp_5d[last_i] = None
         p_sniper_buy[last_i] = None
@@ -4785,6 +5042,7 @@ def compute_stock_signals_from_rows(
             "portfolio_weight": port_weight_col,
             "sniper_buy_flag": lf_buy_flags,
             "sniper_sell_flag": lf_sell_flags,
+            "ai_gate_mask": ai_gate_mask_col,
             "tail_model_version": (tail_bundle.get("model_version") if (tail_bundle and not is_hk) else None),
             "tail_buy_flag": tail_hf_buy_flags,
             "tail_sell_flag": tail_hf_sell_flags,
@@ -4922,12 +5180,158 @@ def save_stock_signals(root: Path, slug: str, doc: dict[str, Any]) -> int:
     return save_cross_market(root, slug, db_doc)
 
 
+_SYMBOL_ROWS_CACHE: dict[tuple[str, str], tuple[tuple[Any, ...], list[dict[str, Any]], dict[str, Any] | None, str]] = {}
+_SYMBOL_ROWS_LOCK = threading.Lock()
+_STOCK_DOC_CACHE: dict[tuple[str, str], tuple[tuple[Any, ...], dict[str, Any], bool]] = {}
+_STOCK_SLUG_LOCKS: dict[str, threading.Lock] = {}
+_STOCK_SLUG_LOCKS_GUARD = threading.Lock()
+
+
+def _slug_lock(slug: str) -> threading.Lock:
+    with _STOCK_SLUG_LOCKS_GUARD:
+        lk = _STOCK_SLUG_LOCKS.get(slug)
+        if lk is None:
+            lk = threading.Lock()
+            _STOCK_SLUG_LOCKS[slug] = lk
+        return lk
+
+
+def _load_stock_rows_batch(
+    root: Path,
+    syms: tuple[str, ...],
+    target_sym: str,
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any] | None, str | None, tuple[Any, ...]]:
+    """Load closed rows for all required symbols in a single batched SQLite query with per-symbol freshness cache."""
+    from forecast_log.db import connect, db_path
+
+    dbp = db_path(root)
+    if not dbp.is_file() or not syms:
+        return {s: [] for s in syms}, None, None, ()
+
+    db_key = str(dbp.resolve())
+    conn = connect(dbp)
+    try:
+        placeholders = ",".join("?" for _ in syms)
+        meta_rows = conn.execute(
+            f"""
+            SELECT symbol, COUNT(*) AS cnt, MAX(date) AS max_d, MAX(fetched_at) AS max_f,
+                   SUM(CASE WHEN is_closed = 0 THEN 1 ELSE 0 END) AS open_cnt,
+                   ROUND(SUM(close), 4) AS sum_c
+            FROM bars
+            WHERE symbol IN ({placeholders})
+            GROUP BY symbol
+            """,
+            syms,
+        ).fetchall()
+        sigs: dict[str, tuple[Any, ...]] = {
+            str(r[0]): (int(r[1]), str(r[2] or ""), str(r[3] or ""), int(r[4] or 0), float(r[5] or 0.0))
+            for r in meta_rows
+        }
+        bundle_sig = tuple((s, sigs.get(s)) for s in syms)
+
+        rows_by_sym: dict[str, list[dict[str, Any]]] = {}
+        to_load: list[str] = []
+        target_intraday: dict[str, Any] | None = None
+        target_fetched_at: str | None = None
+
+        with _SYMBOL_ROWS_LOCK:
+            for s in syms:
+                sig = sigs.get(s)
+                if sig is None:
+                    rows_by_sym[s] = []
+                    continue
+                hit = _SYMBOL_ROWS_CACHE.get((db_key, s))
+                if hit is not None and hit[0] == sig:
+                    rows_by_sym[s] = hit[1]
+                    if s == target_sym:
+                        target_intraday = hit[2]
+                        target_fetched_at = hit[3] or None
+                else:
+                    to_load.append(s)
+
+        if to_load:
+            p2 = ",".join("?" for _ in to_load)
+            cur = conn.execute(
+                f"""
+                SELECT symbol, date, open, high, low, close, volume, is_closed, fetched_at
+                FROM bars
+                WHERE symbol IN ({p2})
+                ORDER BY symbol ASC, date ASC
+                """,
+                to_load,
+            )
+            grouped_closed: dict[str, list[dict[str, Any]]] = {s: [] for s in to_load}
+            last_raw: dict[str, tuple[Any, ...]] = {}
+            last_fetched: dict[str, str] = {}
+            fromiso = date.fromisoformat
+            isfinite = math.isfinite
+
+            for sym, d_str, o_v, h_v, l_v, c_v, vol_v, is_cl, f_at in cur:
+                if f_at:
+                    last_fetched[sym] = str(f_at)
+                last_raw[sym] = (d_str, o_v, h_v, l_v, c_v, vol_v, is_cl)
+                closed_flag = True if is_cl is None else bool(is_cl)
+                if closed_flag and c_v is not None:
+                    cf = float(c_v)
+                    if isfinite(cf) and cf > 0.0:
+                        of = float(o_v) if (o_v is not None and isfinite(float(o_v)) and float(o_v) > 0.0) else cf
+                        hf = float(h_v) if (h_v is not None and isfinite(float(h_v)) and float(h_v) > 0.0) else cf
+                        lf = float(l_v) if (l_v is not None and isfinite(float(l_v)) and float(l_v) > 0.0) else cf
+                        vf = float(vol_v) if (vol_v is not None and isfinite(float(vol_v)) and float(vol_v) >= 0.0) else 0.0
+                        grouped_closed[sym].append(
+                            {
+                                "date": d_str,
+                                "ord": fromiso(d_str).toordinal(),
+                                "open": of,
+                                "high": hf,
+                                "low": lf,
+                                "close": cf,
+                                "volume": vf,
+                            }
+                        )
+
+            with _SYMBOL_ROWS_LOCK:
+                if len(_SYMBOL_ROWS_CACHE) > 256:
+                    _SYMBOL_ROWS_CACHE.clear()
+                for s in to_load:
+                    cl_rows = grouped_closed[s]
+                    f_str = last_fetched.get(s, "")
+                    intra: dict[str, Any] | None = None
+                    tail = last_raw.get(s)
+                    if tail is not None:
+                        td, to_v, th_v, tl_v, tc_v, tvol_v, t_cl = tail
+                        if t_cl is not None and not bool(t_cl):
+                            last_closed_iso = cl_rows[-1]["date"] if cl_rows else None
+                            if last_closed_iso is None or td > last_closed_iso:
+                                tcf = float(tc_v)
+                                intra = {
+                                    "date": td,
+                                    "ord": fromiso(td).toordinal(),
+                                    "open": round(float(to_v), 2) if (to_v is not None and float(to_v) > 0) else round(tcf, 2),
+                                    "high": round(float(th_v), 2) if (th_v is not None and float(th_v) > 0) else round(tcf, 2),
+                                    "low": round(float(tl_v), 2) if (tl_v is not None and float(tl_v) > 0) else round(tcf, 2),
+                                    "close": round(tcf, 2),
+                                    "volume": int(tvol_v) if tvol_v is not None else None,
+                                    "fetched_at": f_str,
+                                }
+                    _SYMBOL_ROWS_CACHE[(db_key, s)] = (sigs[s], cl_rows, intra, f_str)
+                    rows_by_sym[s] = cl_rows
+                    if s == target_sym:
+                        target_intraday = intra
+                        target_fetched_at = f_str or None
+
+        return rows_by_sym, target_intraday, target_fetched_at, bundle_sig
+    finally:
+        conn.close()
+
+
 def compute_stock_forecast(
     root: Path,
     slug_or_code: str,
     *,
     auto_fetch: bool = True,
     force_refresh: bool = False,
+    check_stale: bool = False,
     reference_date: date | None = None,
     persist_signals: bool = True,
 ) -> dict[str, Any]:
@@ -4935,39 +5339,60 @@ def compute_stock_forecast(
     if slug is None or slug not in STOCK_REGISTRY:
         raise ValueError(f"Unsupported stock slug or code: {slug_or_code}")
 
-    refresh_meta = {"fetched": False, "updated": {}, "errors": {}}
-    if auto_fetch or force_refresh:
-        refresh_meta = ensure_stock_bars(root, slug, force_refresh=force_refresh)
+    from forecast_log.db import db_path
 
+    db_key = str(db_path(root).resolve())
     syms = required_symbols_for_stock(slug)
-    rows_by_sym: dict[str, list[dict[str, Any]]] = {}
     target_sym = STOCK_REGISTRY[slug]["symbol"]
-    target_series = get_series(root, target_sym)
-    for sym in syms:
-        ser = target_series if sym == target_sym else get_series(root, sym)
-        rows_by_sym[sym] = _closed_rows_from_series(ser)
 
-    closed_target = rows_by_sym.get(target_sym) or []
-    last_closed_iso = closed_target[-1]["date"] if closed_target else None
-    intraday = _intraday_tail_from_series(target_series, last_closed_iso)
+    with _slug_lock(slug):
+        refresh_meta = {"fetched": False, "updated": {}, "errors": {}}
+        if auto_fetch or force_refresh or check_stale:
+            refresh_meta = ensure_stock_bars(
+                root,
+                slug,
+                force_refresh=force_refresh,
+                check_stale=check_stale,
+            )
 
-    doc = compute_stock_signals_from_rows(
-        slug,
-        rows_by_sym,
-        calendar=_load_calendar_strings(root),
-        intraday_preview=intraday,
-        fetched_at=target_series.fetched_at if target_series else None,
-        reference_date_iso=reference_date.isoformat() if reference_date else None,
-        refresh_meta=refresh_meta,
-    )
-    saved_rows = 0
-    if persist_signals and reference_date is None:
-        saved_rows = save_stock_signals(root, slug, doc)
-    doc["storage"] = {
-        "database": "data/forecast.db",
-        "tables": ["bars", "signals"],
-        "market": slug,
-        "symbol": target_sym,
-        "signals_upserted": saved_rows,
-    }
-    return doc
+        rows_by_sym, intraday, fetched_at, bundle_sig = _load_stock_rows_batch(root, syms, target_sym)
+
+        can_cache = reference_date is None and not refresh_meta.get("fetched")
+        cache_key = (db_key, slug)
+        if can_cache:
+            hit = _STOCK_DOC_CACHE.get(cache_key)
+            if hit is not None and hit[0] == bundle_sig:
+                cached_doc, was_persisted = hit[1], hit[2]
+                if persist_signals and not was_persisted:
+                    saved_rows = save_stock_signals(root, slug, cached_doc)
+                    cached_doc = {
+                        **cached_doc,
+                        "storage": {**cached_doc["storage"], "signals_upserted": saved_rows},
+                    }
+                    _STOCK_DOC_CACHE[cache_key] = (bundle_sig, cached_doc, True)
+                return {**cached_doc}
+
+        doc = compute_stock_signals_from_rows(
+            slug,
+            rows_by_sym,
+            calendar=_load_calendar_strings(root),
+            intraday_preview=intraday,
+            fetched_at=fetched_at,
+            reference_date_iso=reference_date.isoformat() if reference_date else None,
+            refresh_meta=refresh_meta,
+        )
+        saved_rows = 0
+        if persist_signals and reference_date is None:
+            saved_rows = save_stock_signals(root, slug, doc)
+        doc["storage"] = {
+            "database": "data/forecast.db",
+            "tables": ["bars", "signals"],
+            "market": slug,
+            "symbol": target_sym,
+            "signals_upserted": saved_rows,
+        }
+        if reference_date is None:
+            if len(_STOCK_DOC_CACHE) > 64:
+                _STOCK_DOC_CACHE.clear()
+            _STOCK_DOC_CACHE[cache_key] = (bundle_sig, doc, bool(persist_signals))
+        return {**doc}

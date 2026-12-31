@@ -689,10 +689,100 @@ def _parse_iso_dt(raw: str | None) -> datetime | None:
         return None
 
 
+def expected_last_weekday(
+    tz_name: str,
+    now: datetime | None = None,
+    open_hm: tuple[int, int] | None = None,
+) -> date:
+    """返回在给定市场时区与当前时刻下，理论上应已出现的最近一个工作日日期。"""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    now_dt = now if now is not None else datetime.now(timezone.utc)
+    if now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=timezone.utc)
+    tz = ZoneInfo(tz_name)
+    local_now = now_dt.astimezone(tz)
+    if open_hm is None:
+        open_hm = (9, 25) if tz_name == "Asia/Shanghai" else (9, 30)
+    day = local_now.date()
+    if local_now.weekday() < 5 and (local_now.hour, local_now.minute) >= open_hm:
+        return day
+    day -= timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return day
+
+
+def symbol_needs_refresh(
+    sym: str,
+    series: Series | None,
+    *,
+    now: datetime | None = None,
+    intraday_cooldown_sec: int = 300,
+    missing_bar_cooldown_sec: int = 900,
+    closed_only: bool = False,
+) -> bool:
+    """判断单个品种的本地 bars 是否过期（完全隔离，不看其它市场/个股）。
+
+    `closed_only=True` 用于跨市场依赖（如 A 股/港股单股依赖的隔夜美股宏观因子）：
+    仅在目标市场已收盘且缺少最新已收盘日线时才触发刷新，绝不在外盘盘中打扰已收盘的本地页面。
+    """
+    from zoneinfo import ZoneInfo
+    from forecast_log.bars import is_session_closed
+
+    if series is None or not series.bars:
+        return True
+
+    now_dt = now if now is not None else datetime.now(timezone.utc)
+    if now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=timezone.utc)
+
+    tz_name = timezone_for_symbol(sym)
+    tz = ZoneInfo(tz_name)
+    local_now = now_dt.astimezone(tz)
+    open_hm = (9, 25) if tz_name == "Asia/Shanghai" else (9, 30)
+    close_hm = (15, 5) if tz_name == "Asia/Shanghai" else (16, 15)
+    trigger_hm = close_hm if closed_only else open_hm
+
+    fetched_dt = _parse_iso_dt(series.fetched_at)
+    age_sec = (now_dt - fetched_dt.astimezone(timezone.utc)).total_seconds() if fetched_dt else 1e9
+
+    # 1. 未收盘行检查：已过收盘点立即重抓；仍在盘中时仅非 closed_only 模式受 5 分钟冷却控制
+    for bar in reversed(series.bars[-10:]):
+        if not bar.is_closed:
+            if is_session_closed(bar.date, tz_name, now_dt):
+                return True
+            if not closed_only and age_sec >= intraday_cooldown_sec:
+                return True
+
+    if fetched_dt is None:
+        return True
+
+    local_fetched = fetched_dt.astimezone(tz)
+    # 2. 跨日或跨过当日收盘点
+    if local_fetched.date() < local_now.date():
+        if (local_fetched.hour, local_fetched.minute) < close_hm:
+            return True
+        if local_now.weekday() < 5 and (local_now.hour, local_now.minute) >= trigger_hm:
+            return True
+    elif local_fetched.date() == local_now.date():
+        if (local_fetched.hour, local_fetched.minute) < close_hm <= (local_now.hour, local_now.minute):
+            return True
+
+    # 3. 兜底：若最新 K 线日期落后于最近应有工作日（如 Yahoo 日线延迟出数），按 15 分钟冷却自动重试
+    exp_day = expected_last_weekday(tz_name, now=now_dt, open_hm=trigger_hm)
+    if series.bars[-1].date < exp_day and age_sec >= missing_bar_cooldown_sec:
+        return True
+
+    return False
+
+
 def refresh_check_summary(
     root: Path,
     now: datetime | None = None,
     intraday_cooldown_sec: int = 300,
+    symbols: list[str] | tuple[str, ...] | set[str] | None = None,
 ) -> dict[str, object]:
     """直接基于 `bars` 表区分已过收盘的残缺行（overdue_bars）与冷却期外的盘中行（stale_intraday_bars）。"""
     from forecast_log.bars import is_session_closed
@@ -712,14 +802,30 @@ def refresh_check_summary(
 
     conn = connect(path)
     try:
-        bar_rows = conn.execute(
-            """
-            SELECT symbol, date, fetched_at
-            FROM bars
-            WHERE is_closed = 0
-            ORDER BY symbol ASC, date ASC
-            """
-        ).fetchall()
+        if symbols is not None:
+            sym_list = sorted({str(s) for s in symbols if s})
+            if not sym_list:
+                bar_rows = []
+            else:
+                placeholders = ", ".join("?" for _ in sym_list)
+                bar_rows = conn.execute(
+                    f"""
+                    SELECT symbol, date, fetched_at
+                    FROM bars
+                    WHERE is_closed = 0 AND symbol IN ({placeholders})
+                    ORDER BY symbol ASC, date ASC
+                    """,
+                    sym_list,
+                ).fetchall()
+        else:
+            bar_rows = conn.execute(
+                """
+                SELECT symbol, date, fetched_at
+                FROM bars
+                WHERE is_closed = 0
+                ORDER BY symbol ASC, date ASC
+                """
+            ).fetchall()
 
         overdue_bars: dict[str, list[str]] = {}
         active_intraday_bars: dict[str, list[str]] = {}

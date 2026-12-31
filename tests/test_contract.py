@@ -285,6 +285,195 @@ def test_all_refresh_symbols_and_intraday_cooldown(tmp_path):
     assert check3["needs_refresh"] is True
 
 
+def test_needs_refresh_detects_qqq_bar_lag_behind_ndx_and_signals(tmp_path, monkeypatch):
+    from forecast_log import server
+    from forecast_log.artifacts_db import save_cross_market
+    from forecast_log.db import upsert_series
+
+    fetched_et = "2026-12-29T21:31:38-05:00"
+    fetched_sh = "2026-12-30T10:31:38+08:00"
+    upsert_series(
+        tmp_path,
+        Series("^NDX", "America/New_York", fetched_et, (
+            Bar(date(2026, 12, 28), 27924.63, open=27814.03, is_closed=True),
+            Bar(date(2026, 12, 29), 27755.77, open=27864.54, is_closed=True),
+        )),
+    )
+    upsert_series(
+        tmp_path,
+        Series("SPY", "America/New_York", fetched_et, (
+            Bar(date(2026, 12, 28), 738.58, open=736.55, is_closed=True),
+            Bar(date(2026, 12, 29), 736.27, open=737.67, is_closed=True),
+        )),
+    )
+    # QQQ bar stopped at 2026-12-28 while ^NDX and qqq signals already reached 2026-12-29
+    upsert_series(
+        tmp_path,
+        Series("QQQ", "America/New_York", fetched_et, (
+            Bar(date(2026, 12, 28), 678.67, open=676.19, is_closed=True),
+        )),
+    )
+    upsert_series(
+        tmp_path,
+        Series("000001.SS", "Asia/Shanghai", fetched_sh, (
+            Bar(date(2026, 12, 29), 3560.0, open=3555.0, is_closed=True),
+        )),
+    )
+    for mkt, dates, fat in [
+        ("ndx", ["2026-12-28", "2026-12-29"], fetched_et),
+        ("spy", ["2026-12-28", "2026-12-29"], fetched_et),
+        ("qqq", ["2026-12-28", "2026-12-29"], fetched_et),
+        ("ssec", ["2026-12-29"], fetched_sh),
+    ]:
+        save_cross_market(tmp_path, mkt, {"fetched_at": fat, "time": dates, "flag": [0] * len(dates)})
+
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    assert server._needs_refresh(market="qqq") is True
+
+
+def test_refresh_scope_isolation_and_missing_weekday_retry(tmp_path, monkeypatch):
+    from forecast_log import server
+    from forecast_log.artifacts_db import save_cross_market
+    from forecast_log.db import symbol_needs_refresh, upsert_series
+
+    # 1. US scope must never include A-share index, A-share stocks, or HK stocks
+    us_syms = server.refresh_symbols_for_scope(tmp_path, market="qqq")
+    assert "QQQ" in us_syms and "SPY" in us_syms and "^NDX" in us_syms
+    assert all(not s.endswith((".SS", ".SZ", ".HK")) and s != "CN_RZRQ.EM" for s in us_syms)
+
+    # 2. SSEC scope must only include China-side index/cross symbols (zero US core indices or single stocks)
+    ssec_syms = server.refresh_symbols_for_scope(tmp_path, market="ssec")
+    assert "000001.SS" in ssec_syms and "510300.SS" in ssec_syms and "CNY=X" in ssec_syms
+    assert "QQQ" not in ssec_syms and "SPY" not in ssec_syms and "^NDX" not in ssec_syms
+    assert "600900.SS" not in ssec_syms and "002463.SZ" not in ssec_syms and "0100.HK" not in ssec_syms
+    assert server._SCOPE_LOCKS["us"] is not server._SCOPE_LOCKS["ssec"]
+
+    # 3. Stale A-share / single-stock unclosed bar must NOT trigger US market refresh
+    fetched_et = "2026-12-29T21:31:00-05:00"
+    now_et = datetime(2026, 12, 29, 21, 50, tzinfo=NY)  # Beijing 2026-12-30 10:50
+    for sym, px in [("^NDX", 27755.77), ("SPY", 736.27), ("QQQ", 674.72)]:
+        upsert_series(
+            tmp_path,
+            Series(sym, "America/New_York", fetched_et, (
+                Bar(date(2026, 12, 28), px, open=px, is_closed=True),
+                Bar(date(2026, 12, 29), px, open=px, is_closed=True),
+            )),
+        )
+    # A-share index and single stock have stale intraday unclosed bars fetched 20 min ago
+    stale_sh = "2026-12-30T10:30:00+08:00"
+    for sym in ("000001.SS", "600900.SS"):
+        upsert_series(
+            tmp_path,
+            Series(sym, "Asia/Shanghai", stale_sh, (
+                Bar(date(2026, 12, 29), 100.0, open=100.0, is_closed=True),
+                Bar(date(2026, 12, 30), 101.0, open=100.5, is_closed=False),
+            )),
+        )
+    for mkt in ("ndx", "spy", "qqq"):
+        save_cross_market(tmp_path, mkt, {"fetched_at": fetched_et, "time": ["2026-12-28", "2026-12-29"], "flag": [0, 0]})
+    save_cross_market(tmp_path, "ssec", {"fetched_at": stale_sh, "time": ["2026-12-29", "2026-12-30"], "flag": [0, 0]})
+
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    assert server._needs_refresh(market="qqq", now=now_et) is False
+    assert server._needs_refresh(market="ssec", now=now_et) is True
+
+    # 3b. Conversely, US midday unclosed bar must NOT trigger SSEC refresh when overnight closed US deps & SSEC are fresh;
+    #     but once a new US session closes and SSEC's overnight US factor deps are missing, SSEC cascades to fetch them.
+    fresh_sh = "2026-12-30T10:49:00+08:00"
+    upsert_series(
+        tmp_path,
+        Series("000001.SS", "Asia/Shanghai", fresh_sh, (
+            Bar(date(2026, 12, 29), 100.0, open=100.0, is_closed=True),
+            Bar(date(2026, 12, 30), 101.0, open=100.5, is_closed=False),
+        )),
+    )
+    save_cross_market(tmp_path, "ssec", {"fetched_at": fresh_sh, "time": ["2026-12-29", "2026-12-30"], "flag": [0, 0]})
+    for dep_sym in server._ssec_us_closed_dep_symbols():
+        upsert_series(
+            tmp_path,
+            Series(dep_sym, "America/New_York", fetched_et, (
+                Bar(date(2026, 12, 28), 100.0, open=100.0, is_closed=True),
+                Bar(date(2026, 12, 29), 101.0, open=100.5, is_closed=True),
+            )),
+        )
+    # US midday trading (10:30 ET on 12-30, after A-share closed at 15:05 BJT): SSEC already closed + overnight 12-29 US closed
+    after_cn_close = "2026-12-30T15:10:00+08:00"
+    upsert_series(
+        tmp_path,
+        Series("000001.SS", "Asia/Shanghai", after_cn_close, (
+            Bar(date(2026, 12, 29), 100.0, open=100.0, is_closed=True),
+            Bar(date(2026, 12, 30), 101.0, open=100.5, is_closed=True),
+        )),
+    )
+    save_cross_market(tmp_path, "ssec", {"fetched_at": after_cn_close, "time": ["2026-12-29", "2026-12-30"], "flag": [0, 0]})
+    us_midday = datetime(2026, 12, 30, 10, 30, tzinfo=NY)
+    assert server._needs_refresh(market="qqq", now=us_midday) is True
+    assert server._needs_refresh(market="ssec", now=us_midday) is False
+    # After US closes on 12-30 (17:00 ET = 06:00 BJT on 12-31), SSEC cascades to fetch missing 12-30 closed US deps
+    after_us_close = datetime(2026, 12, 30, 17, 0, tzinfo=NY)
+    assert server._needs_refresh(market="ssec", now=after_us_close) is True
+
+    # 4. Missing expected weekday bar (Yahoo EOD lag on ALL US symbols) retries after 15-min cooldown
+    lag_fetched = "2026-12-29T16:20:00-05:00"
+    lag_series = Series("QQQ", "America/New_York", lag_fetched, (
+        Bar(date(2026, 12, 28), 678.67, open=676.19, is_closed=True),
+    ))
+    assert symbol_needs_refresh("QQQ", lag_series, now=datetime(2026, 12, 29, 16, 25, tzinfo=NY)) is False
+    assert symbol_needs_refresh("QQQ", lag_series, now=datetime(2026, 12, 29, 16, 40, tzinfo=NY)) is True
+
+    # 5. Cross-market closed_only dependency: US midday trading must NOT trigger refresh on closed A-share stock;
+    #    once US market closes (16:20 ET), it refreshes to capture the newly closed US macro bar.
+    closed_us_prev = Series("SPY", "America/New_York", "2026-12-29T17:00:00-05:00", (
+        Bar(date(2026, 12, 29), 736.27, open=737.67, is_closed=True),
+    ))
+    assert symbol_needs_refresh("SPY", closed_us_prev, now=datetime(2026, 12, 30, 10, 30, tzinfo=NY), closed_only=True) is False
+    assert symbol_needs_refresh("SPY", closed_us_prev, now=datetime(2026, 12, 30, 16, 20, tzinfo=NY), closed_only=True) is True
+
+
+def test_single_stock_fetch_budget_and_index_cache_isolation():
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+    from forecast_log.champion import CORE_INDEX_BAR_SYMBOLS
+    from forecast_log.stock_signals import STOCK_REGISTRY, stock_fetch_symbols
+
+    repo_root = Path(__file__).resolve().parents[1]
+
+    # 1. Index model cache symbol set must never include any single stock
+    stock_syms = {cfg["symbol"] for cfg in STOCK_REGISTRY.values()}
+    assert stock_syms.isdisjoint(set(CORE_INDEX_BAR_SYMBOLS))
+
+    # 2. Every single stock's fetch list stays strictly bounded (<=25, safe under CF Free 50-subrequest cap)
+    #    and HK stock `minimax` never fetches A-share stocks.
+    for slug in STOCK_REGISTRY:
+        fs = stock_fetch_symbols(slug)
+        assert 3 <= len(fs) <= 25, f"{slug} fetch list too large: {len(fs)}"
+    assert all(not s.endswith((".SS", ".SZ")) for s in stock_fetch_symbols("minimax"))
+
+    # 3. Worker JS `fetchSymbolsForStock` must match Python `stock_fetch_symbols` 1:1 for all 25 stocks
+    if shutil.which("node"):
+        out = subprocess.check_output(
+            [
+                "node",
+                "-e",
+                (
+                    'import("./deploy/stock_signals.mjs").then(({STOCK_REGISTRY, fetchSymbolsForStock}) => {'
+                    'const res = {};'
+                    'for (const slug of Object.keys(STOCK_REGISTRY)) res[slug] = fetchSymbolsForStock(slug);'
+                    'console.log(JSON.stringify(res));'
+                    '});'
+                ),
+            ],
+            cwd=str(repo_root),
+            text=True,
+        )
+        js_map = json.loads(out)
+        assert set(js_map.keys()) == set(STOCK_REGISTRY.keys())
+        for slug in STOCK_REGISTRY:
+            assert js_map[slug] == list(stock_fetch_symbols(slug)), f"JS/Py fetch mismatch for {slug}"
+
+
 def test_four_core_tables_schema_and_orthogonal_signals_join(tmp_path):
     from forecast_log.artifacts_db import load_agent_eval, load_cross_market, save_agent_eval, save_cross_market
     from forecast_log.db import connect, db_path, get_news_fetch, get_series, has_news_fetch, save_news_fetch, upsert_series

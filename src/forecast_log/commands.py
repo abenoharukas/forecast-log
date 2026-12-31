@@ -118,75 +118,97 @@ def backtest_command(root: Path) -> dict:
     return report
 
 
-def cross_command(root: Path) -> dict:
-    """跨资产风险偏好偏多时，之后 5 个交易日内偏涨的点（写入数据库）。"""
+def cross_command(
+    root: Path,
+    *,
+    markets: tuple[str, ...] | list[str] | set[str] | None = None,
+    include_stocks: bool = True,
+) -> dict:
+    """跨资产风险偏好偏多时，之后 5 个交易日内偏涨的点（写入数据库）。
+
+    - `markets=None, include_stocks=True`（CLI 默认）：重算 ndx/spy/qqq/ssec + 全部个股信号。
+    - 按市场局部刷新时可传 `markets=("ndx","spy","qqq"), include_stocks=False`，完全不碰 A 股与个股。
+    """
     from forecast_log.artifacts_db import save_cross_market
 
-    ndx = load_series(root, "^NDX")
-    document = cross_document(root, ndx)
-    save_cross_market(root, "ndx", document)
-    stats = document["summary"]
-    print(
-        f"{document['question']['text']}\n"
-        f"全部 {stats['n']} 天：打点 {stats['flagged']} 个，命中 {stats['hit']:.1%}，基率 {stats['base_rate']:.1%}\n"
-        f"留出期（{stats['holdout_from']} 起）{stats['holdout_n']} 天：打点 {stats['holdout_flagged']} 个，"
-        f"命中 {stats['holdout_hit']:.1%}，基率 {stats['holdout_base_rate']:.1%}\n"
-        f"最新 {document['latest']['date']}：分数 {document['latest']['score']:.3f}，"
-        f"阈值 {document['latest']['threshold']:.3f}，{'打点' if document['latest']['flag'] else '不打点'}\n"
-        f"已写入数据库 (data/forecast.db: ndx)"
-    )
-    for symbol in COMPARE_SYMBOLS:
-        if not has_series(root, symbol):
-            print(f"{symbol} 还没取，跳过对照（forecast-log fetch）")
-            continue
-        # 信号还是那一条：只把入场/出场价换成这只标的的收盘。
-        other = cross_document(root, ndx, instrument=symbol, target=load_series(root, symbol))
-        other["comparison"] = comparison(document, other)
-        save_cross_market(root, symbol.lower(), other)
-        rows = other["comparison"]["rows"]
-        print(
-            f"\n同一套信号、换到 {symbol}（{other['first_session']} → {other['last_session']}，"
-            f"日历对齐 {'是' if other['comparison']['same_flags'] else '否'}）："
-        )
-        for row in rows:
+    wanted = {m.lower() for m in markets} if markets is not None else None
+    need_us = wanted is None or bool(wanted & {"ndx", "spy", "qqq"})
+    need_ssec = wanted is None or ("ssec" in wanted)
+
+    document: dict = {}
+    if need_us:
+        ndx = load_series(root, "^NDX")
+        document = cross_document(root, ndx)
+        if wanted is None or "ndx" in wanted:
+            save_cross_market(root, "ndx", document)
+            stats = document["summary"]
             print(
-                f"  {row['instrument']:6s} 全样本 {row['signals']} 个信号 "
-                f"命中 {row['precision']:.1%} 对基率 {row['base_rate']:.1%}（{row['lift']:+.1%}）"
-                if row["lift"] is not None
-                else f"  {row['instrument']:6s} 无信号"
+                f"{document['question']['text']}\n"
+                f"全部 {stats['n']} 天：打点 {stats['flagged']} 个，命中 {stats['hit']:.1%}，基率 {stats['base_rate']:.1%}\n"
+                f"留出期（{stats['holdout_from']} 起）{stats['holdout_n']} 天：打点 {stats['holdout_flagged']} 个，"
+                f"命中 {stats['holdout_hit']:.1%}，基率 {stats['holdout_base_rate']:.1%}\n"
+                f"最新 {document['latest']['date']}：分数 {document['latest']['score']:.3f}，"
+                f"阈值 {document['latest']['threshold']:.3f}，{'打点' if document['latest']['flag'] else '不打点'}\n"
+                f"已写入数据库 (data/forecast.db: ndx)"
             )
+        for symbol in COMPARE_SYMBOLS:
+            if wanted is not None and symbol.lower() not in wanted and "ndx" not in wanted:
+                continue
+            if not has_series(root, symbol):
+                print(f"{symbol} 还没取，跳过对照（forecast-log fetch）")
+                continue
+            # 信号还是那一条：只把入场/出场价换成这只标的的收盘。
+            other = cross_document(root, ndx, instrument=symbol, target=load_series(root, symbol))
+            other["comparison"] = comparison(document, other)
+            save_cross_market(root, symbol.lower(), other)
+            rows = other["comparison"]["rows"]
             print(
-                f"         样本外 {row['holdout_signals']} 个 "
-                f"命中 {row['holdout_precision']:.1%} 对基率 {row['holdout_base_rate']:.1%}"
-                f"（{row['holdout_lift']:+.1%}）"
+                f"\n同一套信号、换到 {symbol}（{other['first_session']} → {other['last_session']}，"
+                f"日历对齐 {'是' if other['comparison']['same_flags'] else '否'}）："
             )
-        print(
-            f"  判定不一致 {len(other['comparison']['disagreements'])} 天，已写入数据库 (data/forecast.db: {symbol.lower()})"
-        )
+            for row in rows:
+                print(
+                    f"  {row['instrument']:6s} 全样本 {row['signals']} 个信号 "
+                    f"命中 {row['precision']:.1%} 对基率 {row['base_rate']:.1%}（{row['lift']:+.1%}）"
+                    if row["lift"] is not None
+                    else f"  {row['instrument']:6s} 无信号"
+                )
+                print(
+                    f"         样本外 {row['holdout_signals']} 个 "
+                    f"命中 {row['holdout_precision']:.1%} 对基率 {row['holdout_base_rate']:.1%}"
+                    f"（{row['holdout_lift']:+.1%}）"
+                )
+            print(
+                f"  判定不一致 {len(other['comparison']['disagreements'])} 天，已写入数据库 (data/forecast.db: {symbol.lower()})"
+            )
     # A 股那一份：信号一个字不改，只换了入场的市场。
-    if has_series(root, "000001.SS"):
-        study = china_document(root)
-        save_cross_market(root, "ssec", study)
-        whole, held = study["summary"]["all"], study["summary"]["holdout"]
-        print(
-            f"\n同一个信号、换到上证综指结算（{study['first_session']} → {study['last_session']}）：\n"
-            f"  全样本 {whole['signals']} 个信号 命中 {whole['hit']:.1%} 对基率 {whole['base_rate']:.1%}"
-            f"（{whole['lift']:+.1%}）\n"
-            f"  {study['summary']['holdout_from']} 起 {held['signals']} 个 命中 {held['hit']:.1%} "
-            f"对基率 {held['base_rate']:.1%}（{held['lift']:+.1%}）\n"
-            f"  已写入数据库 (data/forecast.db: ssec)"
-        )
-    else:
-        print("000001.SS 还没取，跳过 A 股那一份（forecast-log fetch）")
+    if need_ssec:
+        if has_series(root, "000001.SS"):
+            study = china_document(root)
+            save_cross_market(root, "ssec", study)
+            if not document:
+                document = study
+            whole, held = study["summary"]["all"], study["summary"]["holdout"]
+            print(
+                f"\n同一个信号、换到上证综指结算（{study['first_session']} → {study['last_session']}）：\n"
+                f"  全样本 {whole['signals']} 个信号 命中 {whole['hit']:.1%} 对基率 {whole['base_rate']:.1%}"
+                f"（{whole['lift']:+.1%}）\n"
+                f"  {study['summary']['holdout_from']} 起 {held['signals']} 个 命中 {held['hit']:.1%} "
+                f"对基率 {held['holdout_base_rate'] if 'holdout_base_rate' in held else held['base_rate']:.1%}（{held['lift']:+.1%}）\n"
+                f"  已写入数据库 (data/forecast.db: ssec)"
+            )
+        else:
+            print("000001.SS 还没取，跳过 A 股那一份（forecast-log fetch）")
 
-    from forecast_log.stock_signals import STOCK_REGISTRY, compute_stock_forecast
+    if include_stocks:
+        from forecast_log.stock_signals import STOCK_REGISTRY, compute_stock_forecast
 
-    for stock_slug, cfg in STOCK_REGISTRY.items():
-        if has_series(root, cfg["symbol"]):
-            try:
-                compute_stock_forecast(root, stock_slug, auto_fetch=False, persist_signals=True)
-            except Exception as exc:
-                print(f"{stock_slug} ({cfg['symbol']}) 信号更新跳过：{exc}")
+        for stock_slug, cfg in STOCK_REGISTRY.items():
+            if has_series(root, cfg["symbol"]):
+                try:
+                    compute_stock_forecast(root, stock_slug, auto_fetch=False, persist_signals=True)
+                except Exception as exc:
+                    print(f"{stock_slug} ({cfg['symbol']}) 信号更新跳过：{exc}")
     return document
 
 

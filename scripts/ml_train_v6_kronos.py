@@ -750,7 +750,8 @@ def train_and_export() -> None:
                 ts = float(exp_base[idx] + 0.0350)
                 fused_ok = bool(not (fused_d[idx] > 0.5 and vsumd5_d[idx] <= -0.15 and p_hf[idx] < 0.5 * (tb + ts)))
                 is_b = 1 if (cand_b[idx] and p_hf[idx] >= tb and fused_ok) else 0
-                is_s = 1 if (not is_b and v3_s_ok[idx] and d200_arr[idx] <= 0.50) else 0
+                v4_top_s = bool(np.isfinite(v4_s_margin[idx]) and v4_s_margin[idx] >= 0.0)
+                is_s = 1 if (not is_b and v3_s_ok[idx] and (d200_arr[idx] <= 0.50 or v4_top_s)) else 0
             else:
                 tb = float(q_buy_fold[idx])
                 ts = float(q_strong_fold[idx])

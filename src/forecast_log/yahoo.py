@@ -50,6 +50,19 @@ def fetch_daily(symbol: str, timeout: float = 60, start: date | None = None) -> 
         tz_name = chunk_zone or tz_name
         by_date.update(rows)
         cursor = end
+    if not by_date and start is not None:
+        # Yahoo futures (e.g. GC=F) occasionally return empty `timestamp` for very narrow
+        # holiday-spanning period1..period2 windows; fall back to a 1-month range query.
+        fallback_query = CHART.format(symbol=quoted) + "?interval=1d&range=1mo"
+        try:
+            fb_payload = _load(fallback_query, symbol, timeout)
+            fb_zone, fb_rows = _read_chart(symbol, fb_payload)
+            tz_name = fb_zone or tz_name
+            for day, row in fb_rows.items():
+                if day >= start:
+                    by_date[day] = row
+        except Exception:
+            pass
     fetched_at = datetime.now(NY).isoformat(timespec="seconds")
     bars = tuple(
         Bar(

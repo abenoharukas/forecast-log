@@ -82,6 +82,9 @@ HOLDOUT_DEFAULT = "2015-01-01"
 
 _TIMELINE_MEM_CACHE: dict[Path, tuple[tuple, dict]] = {}
 _NEWS_PROVENANCE_CACHE: dict[Path, tuple[int, dict]] = {}
+from forecast_log.cache import SingleFlightCache, bars_signals_fingerprint, file_mtime_sig, get_or_encode_json_bytes
+
+_CROSS_DOC_CACHE = SingleFlightCache(max_entries=16)
 
 
 def _pack_factor_slot(mask: int, slot: int, raw: int) -> int:
@@ -722,7 +725,81 @@ def save_cross_market(root: Path, market: str, doc: dict) -> int:
         conn.close()
 
 
+def _cross_market_fingerprint(root: Path, market: str, include_cross_ref: bool) -> tuple[Any, ...] | None:
+    instrument = _instrument_for_market(market)
+    ref_markets: tuple[str, ...]
+    ref_symbols: tuple[str, ...]
+    if include_cross_ref and market == "qqq":
+        ref_markets = ("qqq", "spy", "ndx")
+        ref_symbols = ("QQQ", "SPY", "^NDX")
+    elif include_cross_ref and market == "ssec":
+        ref_markets = ("ssec", "ndx")
+        ref_symbols = ("000001.SS", "^NDX")
+    else:
+        ref_markets = (market,)
+        ref_symbols = (instrument,)
+
+    doc_fp = bars_signals_fingerprint(
+        root,
+        ref_symbols,
+        ref_markets,
+        closed_bars_only=False,
+        include_fetched_at=True,
+    )
+    if doc_fp is None:
+        return None
+
+    model_fp: tuple[Any, ...] = ()
+    if include_cross_ref and market in ("spy", "qqq", "ssec", "ndx"):
+        from forecast_log.champion import CORE_INDEX_MARKETS, MODEL_REL_PATH
+        from forecast_log.highfreq import HIGHFREQ_REL_PATH, _hf_bar_symbols
+        from forecast_log.sniper import SNIPER_REL_PATH
+
+        closed_fp = bars_signals_fingerprint(
+            root,
+            _hf_bar_symbols(),
+            CORE_INDEX_MARKETS,
+            closed_bars_only=True,
+        )
+        model_fp = (
+            closed_fp,
+            file_mtime_sig(MODEL_REL_PATH),
+            file_mtime_sig(SNIPER_REL_PATH),
+            file_mtime_sig(HIGHFREQ_REL_PATH),
+        )
+
+    extra_files = (
+        file_mtime_sig(root / "data" / "events.json"),
+        file_mtime_sig(root / "data" / "news"),
+    )
+    return (doc_fp, model_fp, extra_files)
+
+
 def load_cross_market(root: Path, market: str, _include_cross_ref: bool = True) -> dict | None:
+    fp = _cross_market_fingerprint(root, market, _include_cross_ref)
+    if fp is None:
+        return None
+    cache_key = f"{root.resolve()}|{market}|{_include_cross_ref}"
+    return _CROSS_DOC_CACHE.get_or_compute(
+        cache_key,
+        fp,
+        lambda: _load_cross_market_uncached(root, market, _include_cross_ref=_include_cross_ref),
+    )
+
+
+def load_cross_market_json_bytes(root: Path, market: str) -> bytes | None:
+    fp = _cross_market_fingerprint(root, market, True)
+    if fp is None:
+        return None
+    cache_key = f"cross_json|{root.resolve()}|{market}"
+    return get_or_encode_json_bytes(
+        cache_key,
+        fp,
+        lambda: load_cross_market(root, market, _include_cross_ref=True),
+    )
+
+
+def _load_cross_market_uncached(root: Path, market: str, _include_cross_ref: bool = True) -> dict | None:
     path = db_path(root)
     if not path.is_file():
         return None
@@ -757,7 +834,7 @@ def load_cross_market(root: Path, market: str, _include_cross_ref: bool = True) 
     dates = [str(r["date"]) for r in rows]
     ndx_doc = (
         load_cross_market(root, "ndx", _include_cross_ref=False)
-        if (_include_cross_ref and market in ("qqq", "ssec"))
+        if (_include_cross_ref and market == "ssec")
         else None
     )
     contexts = _contexts_for_market(

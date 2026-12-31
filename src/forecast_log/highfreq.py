@@ -33,8 +33,10 @@ from forecast_log.sniper import _calc_rsi, get_sniper_live_map, load_sniper_weig
 HIGHFREQ_REL_PATH = Path(__file__).resolve().parent / "models" / "highfreq_v6.npz"
 
 _HIGHFREQ_CACHE: dict[str, Any] | None = None
-_HIGHFREQ_LIVE_CACHE: dict[tuple[str, str], dict[str, dict[str, dict[str, Any]]]] = {}
-_HIGHFREQ_GATE_CACHE: dict[tuple[str, str], dict[str, dict[str, int]]] = {}
+from forecast_log.cache import SingleFlightCache, bars_signals_fingerprint, file_mtime_sig
+
+_HIGHFREQ_LIVE_CACHE = SingleFlightCache(max_entries=8, disk_namespace="highfreq_v6_live")
+_HIGHFREQ_GATE_CACHE = SingleFlightCache(max_entries=8, disk_namespace="highfreq_v6_gates")
 
 ALL_V5_COLS = [
     "ret1_z", "s2", "s3", "s5", "s10", "s20", "r60", "vol_z20",
@@ -514,76 +516,26 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
     v3_live = get_v3_live_map(root)
     v4_live = get_sniper_live_map(root)
 
-    from forecast_log.champion import CORE_INDEX_BAR_SYMBOLS, CORE_INDEX_MARKETS
+    from forecast_log.champion import CORE_INDEX_MARKETS
+    from forecast_log.market_data import load_closed_bars_map, load_signals_map
 
-    hf_bar_syms = tuple(
-        dict.fromkeys(
-            (
-                *CORE_INDEX_BAR_SYMBOLS,
-                "CN_RZRQ.EM",
-                "510880.SS",
-                "159915.SZ",
-                "399001.SZ",
-                *US_REGIME_BASKET,
-                *CN_REGIME_BASKET,
-            )
-        )
-    )
-    conn = connect(path)
-    try:
-        sym_ph = ", ".join("?" for _ in hf_bar_syms)
-        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
-        b_rows = conn.execute(
-            f"SELECT symbol, date, open, high, low, close, volume FROM bars "
-            f"WHERE is_closed = 1 AND close > 0 AND symbol IN ({sym_ph}) ORDER BY symbol, date",
-            hf_bar_syms,
-        ).fetchall()
-        s_rows = conn.execute(
-            f"SELECT market, date, flag, sell_flag, factors_packed FROM signals "
-            f"WHERE market IN ({mkt_ph}) ORDER BY market, date",
-            CORE_INDEX_MARKETS,
-        ).fetchall()
-    finally:
-        conn.close()
-
-    bars: dict[str, dict[str, Any]] = {}
-    for r in b_rows:
-        sym = str(r["symbol"])
-        d_s = str(r["date"])
-        b = bars.setdefault(sym, {"dates": [], "o": [], "h": [], "l": [], "c": [], "v": []})
-        vol_v = _norm_ssec_vol(r["volume"]) if sym == "000001.SS" else (float(r["volume"]) if r["volume"] and float(r["volume"]) > 0 else math.nan)
-        if b["dates"] and b["dates"][-1] == d_s:
-            b["o"][-1] = float(r["open"]) if r["open"] is not None else math.nan
-            b["h"][-1] = float(r["high"]) if r["high"] is not None else math.nan
-            b["l"][-1] = float(r["low"]) if r["low"] is not None else math.nan
-            b["c"][-1] = float(r["close"])
-            b["v"][-1] = vol_v
-        else:
-            b["dates"].append(d_s)
-            b["o"].append(float(r["open"]) if r["open"] is not None else math.nan)
-            b["h"].append(float(r["high"]) if r["high"] is not None else math.nan)
-            b["l"].append(float(r["low"]) if r["low"] is not None else math.nan)
-            b["c"].append(float(r["close"]))
-            b["v"].append(vol_v)
-
+    bars = load_closed_bars_map(root, _hf_bar_symbols(), normalize_ssec_volume=True)
     if "SPY" not in bars or "000001.SS" not in bars:
         return {}
 
-    sig_by_mkt: dict[str, dict[str, tuple[int, int, int]]] = {}
+    sig_by_mkt = load_signals_map(root, CORE_INDEX_MARKETS)
     rb_by_mkt_date: dict[str, dict[str, bool]] = {"spy": {}, "qqq": {}, "ssec": {}}
     vok_by_mkt_date: dict[str, dict[str, bool]] = {"spy": {}, "qqq": {}}
-    for r in s_rows:
-        m = str(r["market"])
-        dt = str(r["date"])
-        fl, sfl, fp = int(r["flag"] or 0), int(r["sell_flag"] or 0), int(r["factors_packed"] or 0)
-        sig_by_mkt.setdefault(m, {})[dt] = (fl, sfl, fp)
+    for m, d_map in sig_by_mkt.items():
         if m in ("spy", "qqq"):
-            sl = [_unpack_slot(fp, s) for s in range(9)]
-            v_ok = bool(sl[3] == 0 and sl[4] == 0 and sl[5] == 0 and sl[7] == 0 and sl[8] == 0)
-            vok_by_mkt_date[m][dt] = v_ok
-            rb_by_mkt_date[m][dt] = bool(((sl[0] > 0) or (sl[1] > 0) or (sl[2] > 0)) and v_ok)
+            for dt, (fl, _sfl, fp) in d_map.items():
+                sl = [_unpack_slot(fp, s) for s in range(9)]
+                v_ok = bool(sl[3] == 0 and sl[4] == 0 and sl[5] == 0 and sl[7] == 0 and sl[8] == 0)
+                vok_by_mkt_date[m][dt] = v_ok
+                rb_by_mkt_date[m][dt] = bool(((sl[0] > 0) or (sl[1] > 0) or (sl[2] > 0)) and v_ok)
         elif m == "ssec":
-            rb_by_mkt_date[m][dt] = bool(fl)
+            for dt, (fl, _sfl, _fp) in d_map.items():
+                rb_by_mkt_date[m][dt] = bool(fl)
 
     # Merge cached RZRQ fallback with live `CN_RZRQ.EM` bars from SQLite (100% pure numeric, 0 news table reads)
     rz_d_cache = hw.get("rzrq_dates") if hw.get("rzrq_dates") is not None else []
@@ -1192,16 +1144,10 @@ def _compute_highfreq_live_tail(root: Path, hw: dict[str, Any], tail_k: int = 25
     return out_by_mkt
 
 
-def get_highfreq_live_map(root: Path) -> dict[str, dict[str, dict[str, Any]]]:
-    hw = load_highfreq_weights()
-    if hw is None:
-        return {}
-    path = db_path(root)
-    if not path.is_file():
-        return {}
-    from forecast_log.champion import CORE_INDEX_BAR_SYMBOLS, CORE_INDEX_MARKETS
+def _hf_bar_symbols() -> tuple[str, ...]:
+    from forecast_log.champion import CORE_INDEX_BAR_SYMBOLS
 
-    hf_bar_syms = tuple(
+    return tuple(
         dict.fromkeys(
             (
                 *CORE_INDEX_BAR_SYMBOLS,
@@ -1214,29 +1160,28 @@ def get_highfreq_live_map(root: Path) -> dict[str, dict[str, dict[str, Any]]]:
             )
         )
     )
-    conn = connect(path)
-    try:
-        sym_ph = ", ".join("?" for _ in hf_bar_syms)
-        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
-        fp_row = conn.execute(
-            f"SELECT MAX(date), COUNT(*), MAX(fetched_at) FROM bars WHERE symbol IN ({sym_ph})",
-            hf_bar_syms,
-        ).fetchone()
-        sig_row = conn.execute(
-            f"SELECT MAX(date), COUNT(*) FROM signals WHERE market IN ({mkt_ph})",
-            CORE_INDEX_MARKETS,
-        ).fetchone()
-    finally:
-        conn.close()
-    key = (str(root.resolve()), f"hf_v6:{tuple(fp_row) if fp_row else None}:{tuple(sig_row) if sig_row else None}")
-    cached = _HIGHFREQ_LIVE_CACHE.get(key)
-    if cached is not None:
-        return cached
-    res = _compute_highfreq_live_tail(root, hw, tail_k=25)
-    if len(_HIGHFREQ_LIVE_CACHE) >= 4:
-        _HIGHFREQ_LIVE_CACHE.pop(next(iter(_HIGHFREQ_LIVE_CACHE)))
-    _HIGHFREQ_LIVE_CACHE[key] = res
-    return res
+
+
+def get_highfreq_live_map(root: Path) -> dict[str, dict[str, dict[str, Any]]]:
+    hw = load_highfreq_weights()
+    if hw is None:
+        return {}
+    from forecast_log.champion import CORE_INDEX_MARKETS
+
+    fp = bars_signals_fingerprint(
+        root,
+        _hf_bar_symbols(),
+        CORE_INDEX_MARKETS,
+        closed_bars_only=True,
+    )
+    if fp is None:
+        return {}
+    full_fp = (fp, file_mtime_sig(HIGHFREQ_REL_PATH))
+    return _HIGHFREQ_LIVE_CACHE.get_or_compute(
+        str(root.resolve()),
+        full_fp,
+        lambda: _compute_highfreq_live_tail(root, hw, tail_k=25),
+    )
 
 
 def _compute_highfreq_gate_masks(root: Path, hw: dict[str, Any]) -> dict[str, dict[str, int]]:
@@ -1256,57 +1201,17 @@ def _compute_highfreq_gate_masks(root: Path, hw: dict[str, Any]) -> dict[str, di
     v4_live = get_sniper_live_map(root)
     hf_live = get_highfreq_live_map(root)
 
-    hf_bar_syms = tuple(
-        dict.fromkeys(
-            (
-                *CORE_INDEX_BAR_SYMBOLS,
-                "510880.SS",
-                "159915.SZ",
-                "399001.SZ",
-                *US_REGIME_BASKET,
-                *CN_REGIME_BASKET,
-            )
-        )
-    )
-    conn = connect(path)
-    try:
-        sym_ph = ", ".join("?" for _ in hf_bar_syms)
-        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
-        b_rows = conn.execute(
-            f"SELECT symbol, date, close, volume FROM bars "
-            f"WHERE is_closed = 1 AND close > 0 AND symbol IN ({sym_ph}) ORDER BY symbol, date",
-            hf_bar_syms,
-        ).fetchall()
-        s_rows = conn.execute(
-            f"SELECT market, date, flag, factors_packed FROM signals "
-            f"WHERE market IN ({mkt_ph}) ORDER BY market, date",
-            CORE_INDEX_MARKETS,
-        ).fetchall()
-    finally:
-        conn.close()
+    from forecast_log.market_data import load_closed_bars_map, load_signals_map
 
-    bars: dict[str, dict[str, list[Any]]] = {}
-    for r in b_rows:
-        sym = str(r["symbol"])
-        d_s = str(r["date"])
-        b = bars.setdefault(sym, {"dates": [], "c": [], "v": []})
-        vol_v = _norm_ssec_vol(r["volume"]) if sym == "000001.SS" else (float(r["volume"]) if r["volume"] and float(r["volume"]) > 0 else math.nan)
-        if b["dates"] and b["dates"][-1] == d_s:
-            b["c"][-1] = float(r["close"])
-            b["v"][-1] = vol_v
-        else:
-            b["dates"].append(d_s)
-            b["c"].append(float(r["close"]))
-            b["v"].append(vol_v)
-
+    bars = load_closed_bars_map(root, _hf_bar_symbols(), normalize_ssec_volume=True)
     if "SPY" not in bars or "QQQ" not in bars or "000001.SS" not in bars:
         return {}
 
-    sig_by_mkt: dict[str, dict[str, tuple[int, int]]] = {"spy": {}, "qqq": {}, "ssec": {}}
-    for r in s_rows:
-        m = str(r["market"])
-        if m in sig_by_mkt:
-            sig_by_mkt[m][str(r["date"])] = (int(r["flag"] or 0), int(r["factors_packed"] or 0))
+    raw_sigs = load_signals_map(root, CORE_INDEX_MARKETS)
+    sig_by_mkt: dict[str, dict[str, tuple[int, int]]] = {
+        m: {dt: (fl, fp) for dt, (fl, _sfl, fp) in raw_sigs.get(m, {}).items()}
+        for m in ("spy", "qqq", "ssec")
+    }
 
     all_dates = sorted(set(bars["SPY"]["dates"]).union(set(bars["000001.SS"]["dates"])))
     all_ords = [date.fromisoformat(d).toordinal() for d in all_dates]
@@ -1572,46 +1477,28 @@ def get_highfreq_gate_masks(root: Path) -> dict[str, dict[str, int]]:
     hw = load_highfreq_weights()
     if hw is None:
         return {}
-    path = db_path(root)
-    if not path.is_file():
-        return {}
-    from forecast_log.champion import CORE_INDEX_BAR_SYMBOLS, CORE_INDEX_MARKETS
+    from forecast_log.champion import CORE_INDEX_MARKETS, MODEL_REL_PATH
+    from forecast_log.sniper import SNIPER_REL_PATH
 
-    hf_bar_syms = tuple(
-        dict.fromkeys(
-            (
-                *CORE_INDEX_BAR_SYMBOLS,
-                "510880.SS",
-                "159915.SZ",
-                "399001.SZ",
-                *US_REGIME_BASKET,
-                *CN_REGIME_BASKET,
-            )
-        )
+    fp = bars_signals_fingerprint(
+        root,
+        _hf_bar_symbols(),
+        CORE_INDEX_MARKETS,
+        closed_bars_only=True,
     )
-    conn = connect(path)
-    try:
-        sym_ph = ", ".join("?" for _ in hf_bar_syms)
-        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
-        fp_row = conn.execute(
-            f"SELECT MAX(date), COUNT(*), MAX(fetched_at) FROM bars WHERE symbol IN ({sym_ph})",
-            hf_bar_syms,
-        ).fetchone()
-        sig_row = conn.execute(
-            f"SELECT MAX(date), COUNT(*) FROM signals WHERE market IN ({mkt_ph})",
-            CORE_INDEX_MARKETS,
-        ).fetchone()
-    finally:
-        conn.close()
-    key = (str(root.resolve()), f"hf_gates_v6:{tuple(fp_row) if fp_row else None}:{tuple(sig_row) if sig_row else None}")
-    cached = _HIGHFREQ_GATE_CACHE.get(key)
-    if cached is not None:
-        return cached
-    res = _compute_highfreq_gate_masks(root, hw)
-    if len(_HIGHFREQ_GATE_CACHE) >= 4:
-        _HIGHFREQ_GATE_CACHE.pop(next(iter(_HIGHFREQ_GATE_CACHE)))
-    _HIGHFREQ_GATE_CACHE[key] = res
-    return res
+    if fp is None:
+        return {}
+    full_fp = (
+        fp,
+        file_mtime_sig(HIGHFREQ_REL_PATH),
+        file_mtime_sig(MODEL_REL_PATH),
+        file_mtime_sig(SNIPER_REL_PATH),
+    )
+    return _HIGHFREQ_GATE_CACHE.get_or_compute(
+        str(root.resolve()),
+        full_fp,
+        lambda: _compute_highfreq_gate_masks(root, hw),
+    )
 
 
 def get_highfreq_day(root: Path, market: str, date_str: str) -> dict[str, Any] | None:

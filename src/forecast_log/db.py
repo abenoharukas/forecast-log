@@ -584,6 +584,69 @@ def upsert_series(root: Path, series: Series, *, replace_all: bool = False) -> N
         conn.close()
 
 
+def get_series_tail_batch(
+    root: Path,
+    symbols: tuple[str, ...] | list[str],
+    *,
+    tail_rows: int = 12,
+) -> dict[str, Series | None]:
+    """Fast batch reader returning only the latest `tail_rows` bars per symbol for freshness checks.
+
+    Avoids scanning 50,000+ historical rows just to inspect the last 10 bars in `symbol_needs_refresh`.
+    """
+    from forecast_log.bars import Bar, Series
+
+    uniq = tuple(dict.fromkeys(symbols))
+    out: dict[str, Series | None] = {s: None for s in uniq}
+    if not uniq:
+        return out
+    path = db_path(root)
+    if not path.is_file():
+        return out
+    conn = connect(path)
+    try:
+        for sym in uniq:
+            rows = conn.execute(
+                """
+                SELECT date, open, high, low, close, volume, is_closed, fetched_at
+                FROM bars
+                WHERE symbol = ?
+                ORDER BY date DESC
+                LIMIT ?
+                """,
+                (sym, int(tail_rows)),
+            ).fetchall()
+            if not rows:
+                continue
+            rows = list(reversed(rows))
+            fetched_at = ""
+            for r in reversed(rows):
+                if r["fetched_at"]:
+                    fetched_at = str(r["fetched_at"])
+                    break
+            bars = tuple(
+                Bar(
+                    date=date.fromisoformat(r["date"]),
+                    close=float(r["close"]),
+                    open=float(r["open"]) if r["open"] is not None else None,
+                    high=float(r["high"]) if r["high"] is not None else None,
+                    low=float(r["low"]) if r["low"] is not None else None,
+                    volume=int(r["volume"]) if r["volume"] is not None else None,
+                    is_closed=bool(r["is_closed"]) if r["is_closed"] is not None else True,
+                )
+                for r in rows
+            )
+            out[sym] = Series(
+                symbol=sym,
+                timezone=timezone_for_symbol(sym),
+                fetched_at=fetched_at,
+                bars=bars,
+            )
+    finally:
+        conn.close()
+    return out
+
+
 def get_series(root: Path, symbol: str) -> Series | None:
     from forecast_log.bars import Bar, Series, validate_bars
 
@@ -760,9 +823,10 @@ def symbol_needs_refresh(
         return True
 
     local_fetched = fetched_dt.astimezone(tz)
-    # 2. 跨日或跨过当日收盘点
+    last_bar_date = series.bars[-1].date
+    # 2. 跨日或跨过当日收盘点（仅在抓取发生在最新 bar 当日收盘前，或新交易日已达触发时点时才刷新）
     if local_fetched.date() < local_now.date():
-        if (local_fetched.hour, local_fetched.minute) < close_hm:
+        if local_fetched.date() <= last_bar_date and (local_fetched.hour, local_fetched.minute) < close_hm:
             return True
         if local_now.weekday() < 5 and (local_now.hour, local_now.minute) >= trigger_hm:
             return True
@@ -770,9 +834,9 @@ def symbol_needs_refresh(
         if (local_fetched.hour, local_fetched.minute) < close_hm <= (local_now.hour, local_now.minute):
             return True
 
-    # 3. 兜底：若最新 K 线日期落后于最近应有工作日（如 Yahoo 日线延迟出数），按 15 分钟冷却自动重试
+    # 3. 兜底：若最新 K 线日期落后于最近应有工作日（如 Yahoo 日线延迟出数），按冷却自动重试
     exp_day = expected_last_weekday(tz_name, now=now_dt, open_hm=trigger_hm)
-    if series.bars[-1].date < exp_day and age_sec >= missing_bar_cooldown_sec:
+    if last_bar_date < exp_day and age_sec >= missing_bar_cooldown_sec:
         return True
 
     return False

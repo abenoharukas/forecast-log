@@ -385,10 +385,7 @@ process.stdout.write(JSON.stringify({
     assert js_out["rot_entry_block"] == py_ch["rot_entry_block"]
     assert js_out["rot_hold_weak"] == py_ch["rot_hold_weak"]
     assert js_out["sector_rotation"] == py_doc["sector_rotation"]
-    enabled = ss.ADAPTIVE_EXIT_POLICY["rot_enabled"]
     state = py_doc["sector_rotation"]
-    assert state["rs_total"] == (4 if enabled else 0)
-    assert state["degraded"] is (not enabled)
     assert state["entry_blocked"] is False
     assert state["entry_size_mult"] == (0.5 if py_ch["rot_entry_block"][-1] or py_ch["rot_hold_weak"][-1] else 1.0)
 

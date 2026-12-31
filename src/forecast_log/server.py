@@ -10,6 +10,7 @@ A-share open/intraday bar on Beijing time) and regenerate `artifacts/cross*.json
 from __future__ import annotations
 
 import argparse
+import gzip
 import http.server
 import ipaddress
 import json
@@ -19,6 +20,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -37,6 +39,9 @@ _SIM_RELOAD_LOCK = threading.Lock()
 _SIM_MTIME: float = 0.0
 _CORE_MTIMES: dict[str, float] = {}
 _CORE_MODULES = (
+    "forecast_log.cache",
+    "forecast_log.yahoo",
+    "forecast_log.market_data",
     "forecast_log.features",
     "forecast_log.cross",
     "forecast_log.china",
@@ -463,22 +468,27 @@ def _ssec_us_closed_dep_symbols() -> list[str]:
     return list(dict.fromkeys(("^NDX", *COMPARE_SYMBOLS, *CROSS_SYMBOLS)))
 
 
-def refresh_cross_data(sync_timeline: bool = False, market: str | None = None) -> dict:
+def refresh_cross_data(
+    sync_timeline: bool = False,
+    market: str | None = None,
+    *,
+    force: bool = True,
+    smart_force: bool = False,
+    on_event: Any = None,
+) -> dict:
     """按作用域并发增量拉取所需品种的未收盘及新增 K 线，仅重算对应作用域的 signals（绝不跨界拖累）。"""
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-
     from forecast_log.artifacts_db import (
         cross_market_status,
         cross_sessions_summary,
     )
-    from forecast_log.bars import save_series
     from forecast_log.commands import cross_command
-    from forecast_log.db import get_series, symbol_needs_refresh, unclosed_bars_summary
-    from forecast_log.fuyao import fetch_market_incremental
+    from forecast_log.db import get_series, symbol_needs_refresh, timezone_for_symbol, unclosed_bars_summary
+    from forecast_log.market_data import refresh_symbols
 
     scope = _normalize_refresh_scope(market)
     target_markets = _scope_markets(scope)
     symbols = refresh_symbols_for_scope(ROOT, market=scope)
+    closed_only_syms: set[str] = set()
     if scope == "ssec":
         # 上证因子依赖昨晚已收盘美股：仅当确实缺最新已收盘美股数据时级联补齐 bars，绝不改写美股 signals
         missing_us_deps = [
@@ -487,32 +497,43 @@ def refresh_cross_data(sync_timeline: bool = False, market: str | None = None) -
             if sym not in symbols and symbol_needs_refresh(sym, get_series(ROOT, sym), closed_only=True)
         ]
         symbols = [*symbols, *missing_us_deps]
+        closed_only_syms = {s for s in symbols if timezone_for_symbol(s) != "Asia/Shanghai"}
     pre_unclosed_bars = unclosed_bars_summary(ROOT)
 
-    updated: dict[str, str] = {}
-    symbol_closed: dict[str, bool] = {}
-    errors: dict[str, str] = {}
+    fetch_res = refresh_symbols(
+        ROOT,
+        symbols,
+        force=(force and not smart_force),
+        smart_force=smart_force,
+        check_stale=(not force and not smart_force),
+        closed_only_symbols=frozenset(closed_only_syms),
+        timeout=8.0 if not force else 25.0,
+        max_workers=12,
+        on_event=on_event,
+    )
+    updated: dict[str, str] = fetch_res["updated"]
+    symbol_closed: dict[str, bool] = fetch_res["symbol_closed"]
+    errors: dict[str, str] = fetch_res["errors"]
+    skipped_closed: list[str] = fetch_res.get("skipped_closed") or []
 
-    def _fetch_one(sym: str) -> tuple[str, object]:
-        existing = get_series(ROOT, sym)
-        return sym, fetch_market_incremental(sym, existing, root=ROOT)
+    need_recompute = (force and not smart_force) or bool(fetch_res["fetched"]) or bool(updated)
+    if on_event is not None:
+        on_event({"type": "stage", "stage": "compute", "status": "active"})
+    t_comp = time.perf_counter()
+    if need_recompute:
+        cross_command(ROOT, markets=target_markets, include_stocks=(scope == "all"))
+    if on_event is not None:
+        on_event(
+            {
+                "type": "stage",
+                "stage": "compute",
+                "status": "done",
+                "cached": not need_recompute,
+                "dur_ms": round((time.perf_counter() - t_comp) * 1000.0, 1),
+            }
+        )
 
-    with ThreadPoolExecutor(max_workers=min(12, max(1, len(symbols)))) as pool:
-        futures = {pool.submit(_fetch_one, sym): sym for sym in symbols}
-        for fut in as_completed(futures):
-            sym = futures[fut]
-            try:
-                _, series = fut.result()
-                save_series(ROOT, series)
-                last_bar = series.bars[-1]
-                updated[sym] = last_bar.date.isoformat()
-                symbol_closed[sym] = bool(last_bar.is_closed)
-            except Exception as exc:
-                errors[sym] = str(exc)
-
-    cross_command(ROOT, markets=target_markets, include_stocks=(scope == "all"))
-
-    if scope in ("us", "core", "all"):
+    if need_recompute and scope in ("us", "core", "all"):
         if sync_timeline:
             _refresh_timeline_bg(ROOT)
             timeline_updating = False
@@ -553,6 +574,7 @@ def refresh_cross_data(sync_timeline: bool = False, market: str | None = None) -
         "symbols_count": len(symbols),
         "updated": updated,
         "symbol_closed": symbol_closed,
+        "skipped_closed": skipped_closed,
         "pre_unclosed_bars": pre_unclosed_bars,
         "newly_closed": newly_closed,
         "newly_closed_bars": newly_closed_bars,
@@ -592,11 +614,19 @@ def _needs_refresh(
         now_utc = now_utc.replace(tzinfo=_tz.utc)
 
     # 1. 只检查当前作用域内的未收盘行（看美股时绝不被 A 股/个股盘中未收盘行触发刷新！）
+    #    跳过近期刚失败、尚在错误冷却期内的品种（如外网无收盘价的 GC=F），避免每次打开都死循环卡住自动刷新。
+    from forecast_log.market_data import symbol_in_error_cooldown
+
+    active_syms = (
+        None
+        if scope == "all"
+        else [s for s in scope_syms if not symbol_in_error_cooldown(ROOT, s)]
+    )
     check = refresh_check_summary(
         ROOT,
         now=now_utc,
         intraday_cooldown_sec=intraday_cooldown_sec,
-        symbols=None if scope == "all" else scope_syms,
+        symbols=active_syms,
     )
     if check["needs_refresh"]:
         return True
@@ -716,7 +746,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if not force and not _needs_refresh(market=market):
                     payload = _cached_status()
                 else:
-                    payload = refresh_cross_data(market=market)
+                    payload = refresh_cross_data(market=market, force=force)
                 status = 200
             except Exception as exc:
                 payload = {"ok": False, "error": str(exc)}
@@ -728,22 +758,159 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _handle_stock_post(self, slug: str, query: str = "") -> None:
+    def _start_ndjson_stream(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        write_lock = threading.Lock()
+
+        def emit(ev: dict) -> None:
+            line = (json.dumps(ev, ensure_ascii=False) + "\n").encode("utf-8")
+            with write_lock:
+                try:
+                    self.wfile.write(line)
+                    self.wfile.flush()
+                except BrokenPipeError:
+                    pass
+
+        return emit
+
+    def _handle_cross_post(self, slug: str, query: str = "") -> None:
         from urllib.parse import parse_qs
-        from forecast_log.stock_signals import compute_stock_forecast, stock_stale_symbols
+        from forecast_log.artifacts_db import load_cross_market, load_cross_market_json_bytes
 
         qs = parse_qs(query)
         auto_only = (qs.get("auto") or ["0"])[0] == "1" and (qs.get("force") or ["0"])[0] != "1"
+        want_stream = (qs.get("stream") or ["0"])[0] == "1"
+        scope = _normalize_refresh_scope(slug)
+        lock = _SCOPE_LOCKS.get(scope, _REFRESH_LOCK)
+
+        if want_stream:
+            emit = self._start_ndjson_stream()
+            with lock:
+                try:
+                    res = refresh_cross_data(
+                        market=slug,
+                        force=(not auto_only),
+                        smart_force=(not auto_only),
+                        on_event=emit,
+                    )
+                    if not res.get("updated"):
+                        emit(
+                            {
+                                "type": "done",
+                                "payload": {
+                                    "ok": True,
+                                    "cached": True,
+                                    "market": slug,
+                                    "skipped_closed": res.get("skipped_closed") or [],
+                                },
+                            }
+                        )
+                        return
+                    doc = load_cross_market(ROOT, slug)
+                    if doc is None:
+                        emit({"type": "done", "payload": {"ok": False, "error": f"no data for {slug}"}})
+                    else:
+                        emit({"type": "done", "payload": {**doc, "ok": True, "cached": False}})
+                except Exception as exc:
+                    emit({"type": "done", "payload": {"ok": False, "error": str(exc)}})
+            return
+
+        with lock:
+            try:
+                if auto_only and not _needs_refresh(market=slug):
+                    self._send_json({"ok": True, "cached": True, "market": slug}, "cross cached")
+                    return
+                res = refresh_cross_data(market=slug, force=(not auto_only), smart_force=(not auto_only))
+                if not res.get("updated"):
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "cached": True,
+                            "market": slug,
+                            "skipped_closed": res.get("skipped_closed") or [],
+                        },
+                        "cross cached",
+                    )
+                    return
+                raw = load_cross_market_json_bytes(ROOT, slug)
+                self._send_json_bytes(raw, f"no data for {slug}")
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, f"{slug} refresh failed")
+
+    def _handle_stock_post(self, slug: str, query: str = "") -> None:
+        from urllib.parse import parse_qs
+        from forecast_log.stock_signals import compute_stock_forecast, ensure_stock_bars, stock_stale_symbols
+
+        qs = parse_qs(query)
+        auto_only = (qs.get("auto") or ["0"])[0] == "1" and (qs.get("force") or ["0"])[0] != "1"
+        want_stream = (qs.get("stream") or ["0"])[0] == "1"
+
+        if want_stream:
+            emit = self._start_ndjson_stream()
+            try:
+                rm = ensure_stock_bars(
+                    ROOT,
+                    slug,
+                    force_refresh=(not auto_only),
+                    check_stale=auto_only,
+                    on_event=emit,
+                )
+                if not (rm.get("fetched") or rm.get("updated")):
+                    emit({"type": "stage", "stage": "compute", "status": "done", "cached": True, "dur_ms": 0.0})
+                    emit(
+                        {
+                            "type": "done",
+                            "payload": {
+                                "ok": True,
+                                "cached": True,
+                                "market": slug,
+                                "skipped_closed": rm.get("skipped_closed") or [],
+                            },
+                        }
+                    )
+                    return
+                doc = compute_stock_forecast(
+                    ROOT,
+                    slug,
+                    auto_fetch=False,
+                    check_stale=False,
+                    force_refresh=False,
+                    on_event=emit,
+                )
+                doc["refresh_meta"] = rm
+                doc["cached"] = False
+                emit({"type": "done", "payload": doc})
+            except Exception as exc:
+                emit({"type": "done", "payload": {"ok": False, "error": str(exc)}})
+            return
+
         try:
             if auto_only:
                 if not stock_stale_symbols(ROOT, slug):
                     self._send_json({"ok": True, "cached": True, "market": slug}, "stock cached")
                     return
-                doc = compute_stock_forecast(ROOT, slug, auto_fetch=False, check_stale=True, force_refresh=False)
-                doc["cached"] = False
+                rm = ensure_stock_bars(ROOT, slug, force_refresh=False, check_stale=True)
             else:
-                doc = compute_stock_forecast(ROOT, slug, auto_fetch=True, force_refresh=True)
-                doc["cached"] = False
+                rm = ensure_stock_bars(ROOT, slug, force_refresh=True, check_stale=False)
+            if not (rm.get("fetched") or rm.get("updated")):
+                self._send_json(
+                    {
+                        "ok": True,
+                        "cached": True,
+                        "market": slug,
+                        "skipped_closed": rm.get("skipped_closed") or [],
+                    },
+                    "stock cached",
+                )
+                return
+            doc = compute_stock_forecast(ROOT, slug, auto_fetch=False, check_stale=False, force_refresh=False)
+            doc["refresh_meta"] = rm
+            doc["cached"] = False
         except Exception as exc:
             doc = {"ok": False, "error": str(exc)}
         self._send_json(doc, f"{slug} refresh failed")
@@ -809,17 +976,45 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         finally:
             self._content_lang = None
 
-    def _send_json(self, doc: dict | None, missing_msg: str) -> None:
-        if doc is None:
+    def _send_json_bytes(
+        self,
+        body: bytes | None,
+        missing_msg: str,
+        *,
+        server_timing: str | None = None,
+    ) -> None:
+        if body is None:
             body = json.dumps({"ok": False, "error": missing_msg}, ensure_ascii=False).encode("utf-8")
             self.send_response(404)
         else:
-            body = json.dumps(doc, ensure_ascii=False).encode("utf-8")
             self.send_response(200)
+        accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
+        use_gzip = "gzip" in accept_enc and len(body) >= 2048
+        raw_len = len(body)
+        payload = gzip.compress(body, compresslevel=4) if use_gzip else body
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+        if server_timing:
+            self.send_header("Server-Timing", server_timing)
+        self.send_header("X-Raw-Bytes", str(raw_len))
+        self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(payload)
+
+    def _send_json(
+        self,
+        doc: dict | None,
+        missing_msg: str,
+        *,
+        server_timing: str | None = None,
+    ) -> None:
+        if doc is None:
+            body = None
+        else:
+            body = json.dumps(doc, ensure_ascii=False).encode("utf-8")
+        self._send_json_bytes(body, missing_msg, server_timing=server_timing)
 
     def do_GET(self) -> None:
         path, _, query = self.path.partition("?")
@@ -867,10 +1062,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         api = re.fullmatch(r"/api/cross/([a-z-]+)", path.rstrip("/"))
         if api:
-            from forecast_log.artifacts_db import load_cross_market
+            from forecast_log.artifacts_db import load_cross_market_json_bytes
 
             slug = api.group(1)
-            self._send_json(load_cross_market(ROOT, slug), f"no data for {slug}")
+            t0 = time.perf_counter()
+            raw = load_cross_market_json_bytes(ROOT, slug)
+            dur_ms = (time.perf_counter() - t0) * 1000.0
+            self._send_json_bytes(
+                raw,
+                f"no data for {slug}",
+                server_timing=f'backend;dur={dur_ms:.1f};desc="cross:{slug}"',
+            )
             return
 
         if path.rstrip("/") == "/api/champion":
@@ -879,50 +1081,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._send_json(champion_status_payload(ROOT), "champion model unavailable")
             return
 
-        if path.rstrip("/") == "/api/minimax":
-            from urllib.parse import parse_qs
-            from forecast_log.minimax import compute_minimax_forecast
-
-            qs = parse_qs(query)
-            force_ref = (qs.get("refresh") or qs.get("force") or ["0"])[0] == "1"
-            try:
-                self._send_json(
-                    compute_minimax_forecast(ROOT, auto_fetch=True, force_refresh=force_ref),
-                    "minimax forecast unavailable",
-                )
-            except Exception as exc:
-                self._send_json({"ok": False, "error": str(exc)}, str(exc))
-            return
-
-        if path.rstrip("/") in ("/api/changjiang", "/api/600900"):
-            from urllib.parse import parse_qs
-            from forecast_log.changjiang import compute_changjiang_forecast
-
-            qs = parse_qs(query)
-            force_ref = (qs.get("refresh") or qs.get("force") or ["0"])[0] == "1"
-            try:
-                self._send_json(
-                    compute_changjiang_forecast(ROOT, auto_fetch=True, force_refresh=force_ref),
-                    "changjiang forecast unavailable",
-                )
-            except Exception as exc:
-                self._send_json({"ok": False, "error": str(exc)}, str(exc))
-            return
-
         stock_api = re.fullmatch(r"/api/([a-z0-9.]+)", path.rstrip("/"), re.IGNORECASE)
         if stock_api:
-            from forecast_log.ashare_stocks import compute_ashare_stock_forecast, resolve_stock_slug
+            from forecast_log.stock_signals import compute_stock_forecast_json_bytes, resolve_any_stock_slug
 
-            stock_slug = resolve_stock_slug(stock_api.group(1))
+            stock_slug = resolve_any_stock_slug(stock_api.group(1))
             if stock_slug is not None:
                 from urllib.parse import parse_qs
 
                 qs = parse_qs(query)
                 force_ref = (qs.get("refresh") or qs.get("force") or ["0"])[0] == "1"
                 try:
-                    self._send_json(
-                        compute_ashare_stock_forecast(ROOT, stock_slug, auto_fetch=True, force_refresh=force_ref),
+                    t0 = time.perf_counter()
+                    raw = compute_stock_forecast_json_bytes(ROOT, stock_slug, auto_fetch=True, force_refresh=force_ref)
+                    dur_ms = (time.perf_counter() - t0) * 1000.0
+                    self._send_json_bytes(
+                        raw,
                         f"{stock_slug} forecast unavailable",
+                        server_timing=f'backend;dur={dur_ms:.1f};desc="stock:{stock_slug}"',
                     )
                 except Exception as exc:
                     self._send_json({"ok": False, "error": str(exc)}, str(exc))
@@ -1199,17 +1375,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path.rstrip("/") == "/api/sim/stream":
             self._handle_sim_stream()
             return
-        if path.rstrip("/") == "/api/minimax":
-            self._handle_stock_post("minimax", query=query)
-            return
-        if path.rstrip("/") in ("/api/changjiang", "/api/600900"):
-            self._handle_stock_post("changjiang", query=query)
+        cross_post = re.fullmatch(r"/api/cross/([a-z-]+)", path.rstrip("/"))
+        if cross_post:
+            self._handle_cross_post(cross_post.group(1), query=query)
             return
         stock_post = re.fullmatch(r"/api/([a-z0-9.]+)", path.rstrip("/"), re.IGNORECASE)
         if stock_post:
-            from forecast_log.ashare_stocks import resolve_stock_slug
+            from forecast_log.stock_signals import resolve_any_stock_slug
 
-            stock_slug = resolve_stock_slug(stock_post.group(1))
+            stock_slug = resolve_any_stock_slug(stock_post.group(1))
             if stock_slug is not None:
                 self._handle_stock_post(stock_slug, query=query)
                 return
@@ -1221,6 +1395,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 class QuietThreadingHTTPServer(http.server.ThreadingHTTPServer):
     """Suppress noisy tracebacks when browsers cancel in-flight requests on reload/navigation."""
+
+    request_queue_size = 64
+    allow_reuse_address = True
 
     def handle_error(self, request, client_address) -> None:
         exc_type = sys.exc_info()[0]
@@ -1305,6 +1482,19 @@ def main(argv: list[str] | None = None) -> None:
             lan_urls = " · ".join(f"http://{ip}:{args.port}/" for ip in lan_ips)
             print(f"局域网同网段访问： {lan_urls}", flush=True)
     print("（Ctrl+C 停止）", flush=True)
+
+    def _prewarm_core_caches() -> None:
+        try:
+            from forecast_log.artifacts_db import load_cross_market_json_bytes
+            from forecast_log.news_feed import load_news_bundle
+
+            for mkt in ("spy", "qqq", "ssec"):
+                load_cross_market_json_bytes(ROOT, mkt)
+            load_news_bundle(ROOT, market="qqq", limit=50, cached=True)
+        except Exception:
+            pass
+
+    threading.Thread(target=_prewarm_core_caches, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

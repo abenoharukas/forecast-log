@@ -36,7 +36,9 @@ CORE_INDEX_BAR_SYMBOLS: tuple[str, ...] = (
 CORE_INDEX_MARKETS: tuple[str, ...] = ("ndx", "spy", "qqq", "ssec")
 
 _WEIGHTS_CACHE: dict[str, Any] | None = None
-_EVAL_MEM_CACHE: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+from forecast_log.cache import SingleFlightCache, bars_signals_fingerprint, file_mtime_sig
+
+_EVAL_MEM_CACHE = SingleFlightCache(max_entries=8, disk_namespace="champion_v3_live")
 
 _POS_WORDS = frozenset((
     "rally", "surge", "gain", "rise", "jump", "beat", "growth", "record", "cut",
@@ -264,56 +266,13 @@ def _lexicon_day_sentiment(titles: list[str]) -> tuple[float, float]:
 
 def _compute_all_live_tail(root: Path, weights: dict[str, Any], tail_k: int = 25) -> dict[str, dict[str, dict[str, Any]]]:
     """Run live pure-NumPy inference on the most recent `tail_k` sessions of each market."""
-    path = db_path(root)
-    if not path.is_file():
-        return {}
-    conn = connect(path)
-    try:
-        sym_ph = ", ".join("?" for _ in CORE_INDEX_BAR_SYMBOLS)
-        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
-        b_rows = conn.execute(
-            f"SELECT symbol, date, open, high, low, close, volume FROM bars "
-            f"WHERE is_closed = 1 AND close > 0 AND symbol IN ({sym_ph}) ORDER BY symbol, date",
-            CORE_INDEX_BAR_SYMBOLS,
-        ).fetchall()
-        s_rows = conn.execute(
-            f"SELECT market, date, flag, sell_flag, factors_packed FROM signals "
-            f"WHERE market IN ({mkt_ph}) ORDER BY market, date",
-            CORE_INDEX_MARKETS,
-        ).fetchall()
-    finally:
-        conn.close()
+    from forecast_log.market_data import load_closed_bars_map, load_signals_map
 
-    bars: dict[str, dict[str, Any]] = {}
-    for r in b_rows:
-        sym = str(r["symbol"])
-        d_s = str(r["date"])
-        b = bars.setdefault(sym, {"dates": [], "o": [], "h": [], "l": [], "c": [], "v": []})
-        if b["dates"] and b["dates"][-1] == d_s:
-            idx = -1
-            b["o"][idx] = float(r["open"]) if r["open"] is not None else math.nan
-            b["h"][idx] = float(r["high"]) if r["high"] is not None else math.nan
-            b["l"][idx] = float(r["low"]) if r["low"] is not None else math.nan
-            b["c"][idx] = float(r["close"])
-            b["v"][idx] = _norm_ssec_vol(r["volume"]) if sym == "000001.SS" else (float(r["volume"]) if r["volume"] and float(r["volume"]) > 0 else math.nan)
-        else:
-            b["dates"].append(d_s)
-            b["o"].append(float(r["open"]) if r["open"] is not None else math.nan)
-            b["h"].append(float(r["high"]) if r["high"] is not None else math.nan)
-            b["l"].append(float(r["low"]) if r["low"] is not None else math.nan)
-            b["c"].append(float(r["close"]))
-            b["v"].append(_norm_ssec_vol(r["volume"]) if sym == "000001.SS" else (float(r["volume"]) if r["volume"] and float(r["volume"]) > 0 else math.nan))
-
+    bars = load_closed_bars_map(root, CORE_INDEX_BAR_SYMBOLS, normalize_ssec_volume=True)
     if "SPY" not in bars or "000001.SS" not in bars:
         return {}
 
-    sig_by_mkt: dict[str, dict[str, tuple[int, int, int]]] = {}
-    for r in s_rows:
-        sig_by_mkt.setdefault(str(r["market"]), {})[str(r["date"])] = (
-            int(r["flag"] or 0),
-            int(r["sell_flag"] or 0),
-            int(r["factors_packed"] or 0),
-        )
+    sig_by_mkt = load_signals_map(root, CORE_INDEX_MARKETS)
 
     # 彻底切断实时推理与 `news` 表的耦合：新日期不再做单词计数拼接，避免 FinBERT -> Lexicon 尺度断层
     sent_map = dict(weights["news_sent_map"])
@@ -647,32 +606,20 @@ def _get_live_map(root: Path) -> dict[str, dict[str, dict[str, Any]]]:
     weights = load_weights()
     if weights is None:
         return {}
-    path = db_path(root)
-    if not path.is_file():
+    fp = bars_signals_fingerprint(
+        root,
+        CORE_INDEX_BAR_SYMBOLS,
+        CORE_INDEX_MARKETS,
+        closed_bars_only=True,
+    )
+    if fp is None:
         return {}
-    conn = connect(path)
-    try:
-        sym_ph = ", ".join("?" for _ in CORE_INDEX_BAR_SYMBOLS)
-        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
-        fp_row = conn.execute(
-            f"SELECT MAX(date), COUNT(*), MAX(fetched_at) FROM bars WHERE symbol IN ({sym_ph})",
-            CORE_INDEX_BAR_SYMBOLS,
-        ).fetchone()
-        sig_row = conn.execute(
-            f"SELECT MAX(date), COUNT(*) FROM signals WHERE market IN ({mkt_ph})",
-            CORE_INDEX_MARKETS,
-        ).fetchone()
-    finally:
-        conn.close()
-    key = (str(root.resolve()), f"{tuple(fp_row) if fp_row else None}:{tuple(sig_row) if sig_row else None}")
-    cached = _EVAL_MEM_CACHE.get(key)
-    if cached is not None:
-        return cached
-    res = _compute_all_live_tail(root, weights, tail_k=25)
-    if len(_EVAL_MEM_CACHE) >= 4:
-        _EVAL_MEM_CACHE.pop(next(iter(_EVAL_MEM_CACHE)))
-    _EVAL_MEM_CACHE[key] = res
-    return res
+    full_fp = (fp, file_mtime_sig(MODEL_REL_PATH))
+    return _EVAL_MEM_CACHE.get_or_compute(
+        str(root.resolve()),
+        full_fp,
+        lambda: _compute_all_live_tail(root, weights, tail_k=25),
+    )
 
 
 def get_day_prediction(root: Path, market: str, date_str: str) -> dict[str, Any] | None:

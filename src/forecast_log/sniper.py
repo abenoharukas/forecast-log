@@ -35,7 +35,9 @@ from forecast_log.db import connect, db_path
 SNIPER_REL_PATH = Path(__file__).resolve().parent / "models" / "sniper_v4.npz"
 
 _SNIPER_CACHE: dict[str, Any] | None = None
-_SNIPER_LIVE_CACHE: dict[tuple[str, str], dict[str, dict[str, dict[str, Any]]]] = {}
+from forecast_log.cache import SingleFlightCache, bars_signals_fingerprint, file_mtime_sig
+
+_SNIPER_LIVE_CACHE = SingleFlightCache(max_entries=8, disk_namespace="sniper_v4_live")
 
 
 def _calc_rsi(close: np.ndarray, period: int) -> np.ndarray:
@@ -220,58 +222,16 @@ def _sniper_domain_prior(X_m: np.ndarray, m_arr: np.ndarray, idx_map: dict[str, 
 
 def _compute_sniper_live_tail(root: Path, sw: dict[str, Any], tail_k: int = 25) -> dict[str, dict[str, dict[str, Any]]]:
     v3w = load_v3_weights()
-    path = db_path(root)
-    if v3w is None or not path.is_file():
+    if v3w is None:
         return {}
     from forecast_log.champion import CORE_INDEX_BAR_SYMBOLS, CORE_INDEX_MARKETS
+    from forecast_log.market_data import load_closed_bars_map, load_signals_map
 
-    conn = connect(path)
-    try:
-        sym_ph = ", ".join("?" for _ in CORE_INDEX_BAR_SYMBOLS)
-        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
-        b_rows = conn.execute(
-            f"SELECT symbol, date, open, high, low, close, volume FROM bars "
-            f"WHERE is_closed = 1 AND close > 0 AND symbol IN ({sym_ph}) ORDER BY symbol, date",
-            CORE_INDEX_BAR_SYMBOLS,
-        ).fetchall()
-        s_rows = conn.execute(
-            f"SELECT market, date, flag, sell_flag, factors_packed FROM signals "
-            f"WHERE market IN ({mkt_ph}) ORDER BY market, date",
-            CORE_INDEX_MARKETS,
-        ).fetchall()
-    finally:
-        conn.close()
-
-    bars: dict[str, dict[str, Any]] = {}
-    for r in b_rows:
-        sym = str(r["symbol"])
-        d_s = str(r["date"])
-        b = bars.setdefault(sym, {"dates": [], "o": [], "h": [], "l": [], "c": [], "v": []})
-        vol_v = _norm_ssec_vol(r["volume"]) if sym == "000001.SS" else (float(r["volume"]) if r["volume"] and float(r["volume"]) > 0 else math.nan)
-        if b["dates"] and b["dates"][-1] == d_s:
-            b["o"][-1] = float(r["open"]) if r["open"] is not None else math.nan
-            b["h"][-1] = float(r["high"]) if r["high"] is not None else math.nan
-            b["l"][-1] = float(r["low"]) if r["low"] is not None else math.nan
-            b["c"][-1] = float(r["close"])
-            b["v"][-1] = vol_v
-        else:
-            b["dates"].append(d_s)
-            b["o"].append(float(r["open"]) if r["open"] is not None else math.nan)
-            b["h"].append(float(r["high"]) if r["high"] is not None else math.nan)
-            b["l"].append(float(r["low"]) if r["low"] is not None else math.nan)
-            b["c"].append(float(r["close"]))
-            b["v"].append(vol_v)
-
+    bars = load_closed_bars_map(root, CORE_INDEX_BAR_SYMBOLS, normalize_ssec_volume=True)
     if "SPY" not in bars or "000001.SS" not in bars:
         return {}
 
-    sig_by_mkt: dict[str, dict[str, tuple[int, int, int]]] = {}
-    for r in s_rows:
-        sig_by_mkt.setdefault(str(r["market"]), {})[str(r["date"])] = (
-            int(r["flag"] or 0),
-            int(r["sell_flag"] or 0),
-            int(r["factors_packed"] or 0),
-        )
+    sig_by_mkt = load_signals_map(root, CORE_INDEX_MARKETS)
 
     # 彻底切断实时推理与 `news` 表的耦合：新日期填中性 0.0 Z-Score，消除尺度断层
     sent_map = dict(v3w["news_sent_map"])
@@ -647,34 +607,22 @@ def get_sniper_live_map(root: Path) -> dict[str, dict[str, dict[str, Any]]]:
     sw = load_sniper_weights()
     if sw is None:
         return {}
-    path = db_path(root)
-    if not path.is_file():
-        return {}
     from forecast_log.champion import CORE_INDEX_BAR_SYMBOLS, CORE_INDEX_MARKETS
 
-    conn = connect(path)
-    try:
-        sym_ph = ", ".join("?" for _ in CORE_INDEX_BAR_SYMBOLS)
-        mkt_ph = ", ".join("?" for _ in CORE_INDEX_MARKETS)
-        fp_row = conn.execute(
-            f"SELECT MAX(date), COUNT(*), MAX(fetched_at) FROM bars WHERE symbol IN ({sym_ph})",
-            CORE_INDEX_BAR_SYMBOLS,
-        ).fetchone()
-        sig_row = conn.execute(
-            f"SELECT MAX(date), COUNT(*) FROM signals WHERE market IN ({mkt_ph})",
-            CORE_INDEX_MARKETS,
-        ).fetchone()
-    finally:
-        conn.close()
-    key = (str(root.resolve()), f"sniper:{tuple(fp_row) if fp_row else None}:{tuple(sig_row) if sig_row else None}")
-    cached = _SNIPER_LIVE_CACHE.get(key)
-    if cached is not None:
-        return cached
-    res = _compute_sniper_live_tail(root, sw, tail_k=25)
-    if len(_SNIPER_LIVE_CACHE) >= 4:
-        _SNIPER_LIVE_CACHE.pop(next(iter(_SNIPER_LIVE_CACHE)))
-    _SNIPER_LIVE_CACHE[key] = res
-    return res
+    fp = bars_signals_fingerprint(
+        root,
+        CORE_INDEX_BAR_SYMBOLS,
+        CORE_INDEX_MARKETS,
+        closed_bars_only=True,
+    )
+    if fp is None:
+        return {}
+    full_fp = (fp, file_mtime_sig(SNIPER_REL_PATH))
+    return _SNIPER_LIVE_CACHE.get_or_compute(
+        str(root.resolve()),
+        full_fp,
+        lambda: _compute_sniper_live_tail(root, sw, tail_k=25),
+    )
 
 
 def get_sniper_day(root: Path, market: str, date_str: str) -> dict[str, Any] | None:

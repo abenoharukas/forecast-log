@@ -462,6 +462,18 @@ export default {
       if (api) {
         const market = MARKET_BY_SLUG[api[1]];
         if (!market) return json({ ok: false, error: "unknown market" }, 404);
+        if (request.method === "POST") {
+          const force = url.searchParams.get("force") === "1" || url.searchParams.get("refresh") === "1";
+          const refRes = await refreshFromYahoo(db, env, url, force, market);
+          if (!refRes.ok) return refRes;
+          const refPayload = await refRes.json().catch(() => null);
+          if (refPayload && refPayload.cached) {
+            return json({ ok: true, cached: true, market });
+          }
+          const updatedDoc = await loadMarket(db, env, url, market);
+          if (!updatedDoc) return json({ ok: false, error: `no rows for ${market}` }, 404);
+          return json({ ok: true, cached: false, ...updatedDoc });
+        }
         const doc = await loadMarket(db, env, url, market);
         if (!doc) return json({ ok: false, error: `no rows for ${market}; run sync first` }, 404);
         return json(doc);
@@ -517,21 +529,14 @@ export default {
         return await fetchExtendedHoursResponse(market);
       }
 
-      if (clean === "/api/minimax") {
-        const auto = url.searchParams.get("auto") === "1" && url.searchParams.get("force") !== "1" && url.searchParams.get("refresh") !== "1";
-        const force = !auto && (url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST");
-        return await loadStockForecast(db, env, url, "minimax", { force, auto });
-      }
-
-      if (clean === "/api/changjiang" || clean === "/api/600900") {
-        const auto = url.searchParams.get("auto") === "1" && url.searchParams.get("force") !== "1" && url.searchParams.get("refresh") !== "1";
-        const force = !auto && (url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST");
-        return await loadStockForecast(db, env, url, "changjiang", { force, auto });
-      }
-
       const stockApi = clean.match(/^\/api\/([a-z0-9.]+)$/i);
       if (stockApi) {
-        const stockSlug = resolveStockSlug(stockApi[1]);
+        const rawKey = stockApi[1].toLowerCase();
+        const stockSlug = rawKey === "minimax"
+          ? "minimax"
+          : (rawKey === "changjiang" || rawKey === "600900")
+            ? "changjiang"
+            : resolveStockSlug(stockApi[1]);
         if (stockSlug) {
           const auto = url.searchParams.get("auto") === "1" && url.searchParams.get("force") !== "1" && url.searchParams.get("refresh") !== "1";
           const force = !auto && (url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1" || request.method === "POST");
@@ -1662,13 +1667,15 @@ function expectedLastWeekday(tzName, now = new Date(), openHm = null) {
   return cur.toISOString().slice(0, 10);
 }
 
-function barsNeedRefresh(existingRows, symbol, now = new Date(), { closedOnly = false } = {}) {
+function barsNeedRefresh(existingRows, symbol, now = new Date(), { closedOnly = false, ignoreCooldown = false } = {}) {
   if (!existingRows || !existingRows.length) return true;
   const tz = tzForSymbol(symbol);
   const isChina = tz === "Asia/Shanghai";
   const openHm = isChina ? 9 * 60 + 25 : 9 * 60 + 30;
   const closeHm = isChina ? 15 * 60 + 5 : 16 * 60 + 15;
   const triggerHm = closedOnly ? closeHm : openHm;
+  const intradayCdMs = ignoreCooldown ? 0 : 5 * 60 * 1000;
+  const missingCdMs = ignoreCooldown ? 0 : 15 * 60 * 1000;
   const nowMs = now.getTime();
   const tail = existingRows.slice(-10);
   const last = existingRows[existingRows.length - 1];
@@ -1680,22 +1687,23 @@ function barsNeedRefresh(existingRows, symbol, now = new Date(), { closedOnly = 
     if (Number(row.is_closed) === 0) {
       if (isSessionClosed(row.date, tz, now)) return true;
       const rowMs = row.fetched_at ? Date.parse(row.fetched_at) : fetchedMs;
-      if (!closedOnly && (!Number.isFinite(rowMs) || nowMs - rowMs >= 5 * 60 * 1000)) return true;
+      if (!closedOnly && (!Number.isFinite(rowMs) || nowMs - rowMs >= intradayCdMs)) return true;
     }
   }
 
   if (!Number.isFinite(fetchedMs)) return true;
   const localNow = localDateTimeParts(now, tz);
   const localFetched = localDateTimeParts(new Date(fetchedMs), tz);
+  const lastDateStr = String(last.date);
   if (localFetched.dateStr < localNow.dateStr) {
-    if (localFetched.mins < closeHm) return true;
+    if (localFetched.dateStr <= lastDateStr && localFetched.mins < closeHm) return true;
     if (localNow.isWeekday && localNow.mins >= triggerHm) return true;
   } else if (localFetched.dateStr === localNow.dateStr) {
     if (localFetched.mins < closeHm && localNow.mins >= closeHm) return true;
   }
 
   const expDay = expectedLastWeekday(tz, now, triggerHm);
-  if (String(last.date) < expDay && ageMs >= 15 * 60 * 1000) return true;
+  if (lastDateStr < expDay && ageMs >= missingCdMs) return true;
   return false;
 }
 
@@ -2039,10 +2047,24 @@ async function fetchYahooBars(symbol, startUnix, endUnix) {
   const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 forecast-log/1.0" } });
   if (!res.ok) throw new Error(`Yahoo ${symbol} HTTP ${res.status}`);
   const payload = await res.json();
-  const result = payload?.chart?.result?.[0];
+  let result = payload?.chart?.result?.[0];
   if (!result) return [];
+  let stamps = result.timestamp || [];
+  if (!stamps.length && startUnix) {
+    // Yahoo futures (e.g. GC=F) occasionally return empty `timestamp` for narrow
+    // holiday-spanning period1..period2 windows; fall back to a 1-month range query.
+    const fbUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=1mo`;
+    const fbRes = await fetch(fbUrl, { headers: { "User-Agent": "Mozilla/5.0 forecast-log/1.0" } });
+    if (fbRes.ok) {
+      const fbPayload = await fbRes.json();
+      const fbResult = fbPayload?.chart?.result?.[0];
+      if (fbResult && Array.isArray(fbResult.timestamp) && fbResult.timestamp.length) {
+        result = fbResult;
+        stamps = fbResult.timestamp;
+      }
+    }
+  }
   const tz = result?.meta?.exchangeTimezoneName || tzForSymbol(symbol);
-  const stamps = result.timestamp || [];
   const quote = result.indicators?.quote?.[0] || {};
   const fmt = new Intl.DateTimeFormat("en-CA", {
     timeZone: tz,
@@ -2050,6 +2072,7 @@ async function fetchYahooBars(symbol, startUnix, endUnix) {
     month: "2-digit",
     day: "2-digit",
   });
+  const startDay = startUnix ? fmt.format(new Date(startUnix * 1000)) : null;
   const now = new Date();
   const byDate = new Map();
   for (let i = 0; i < stamps.length; i += 1) {
@@ -2058,6 +2081,7 @@ async function fetchYahooBars(symbol, startUnix, endUnix) {
     const close = rnd(closeRaw, 4);
     if (!Number.isFinite(close) || close <= 0) continue;
     const day = fmt.format(new Date(stamps[i] * 1000));
+    if (startDay && day < startDay) continue;
     const open = quote.open?.[i] != null && Number(quote.open[i]) > 0 ? rnd(quote.open[i], 4) : null;
     let high = quote.high?.[i] != null && Number(quote.high[i]) > 0 ? rnd(quote.high[i], 4) : null;
     let low = quote.low?.[i] != null && Number(quote.low[i]) > 0 ? rnd(quote.low[i], 4) : null;
@@ -2328,8 +2352,8 @@ async function loadStockForecast(db, env, url, slug, opts = {}) {
     // before touching any external API.
     let toFetch = [];
     const fetchBySym = new Map();
-    if (force) {
-      toFetch = fetchScopeSyms;
+    const localTz = isHk ? "Asia/Hong_Kong" : "Asia/Shanghai";
+    if (force || auto) {
       const ph = fetchScopeSyms.map(() => "?").join(", ");
       const recentCutoff = daysAgoStr(20);
       const tailRows = await db.all(
@@ -2343,23 +2367,11 @@ async function loadStockForecast(db, env, url, slug, opts = {}) {
         if (!fetchBySym.has(r.symbol)) fetchBySym.set(r.symbol, []);
         fetchBySym.get(r.symbol).push(r);
       }
-    } else if (auto) {
-      const ph = fetchScopeSyms.map(() => "?").join(", ");
-      const recentCutoff = daysAgoStr(20);
-      const tailRows = await db.all(
-        `SELECT symbol, date, close, is_closed, fetched_at
-         FROM bars
-         WHERE symbol IN (${ph}) AND date >= ?
-         ORDER BY symbol ASC, date ASC`,
-        [...fetchScopeSyms, recentCutoff],
-      );
-      for (const r of tailRows) {
-        if (!fetchBySym.has(r.symbol)) fetchBySym.set(r.symbol, []);
-        fetchBySym.get(r.symbol).push(r);
-      }
-      const macroOnlySet = new Set((cfg.macro_symbols || []).filter((s) => !(cfg.local_symbols || []).includes(s)));
       toFetch = fetchScopeSyms.filter((s) =>
-        barsNeedRefresh(fetchBySym.get(s), s, now, { closedOnly: macroOnlySet.has(s) }),
+        barsNeedRefresh(fetchBySym.get(s), s, now, {
+          closedOnly: tzForSymbol(s) !== localTz,
+          ignoreCooldown: force,
+        }),
       );
       if (!toFetch.length) return json({ ok: true, cached: true, market: slug });
     } else {

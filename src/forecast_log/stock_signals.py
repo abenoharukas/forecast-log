@@ -47,6 +47,7 @@ from __future__ import annotations
 import json
 import math
 import threading
+import time
 from bisect import bisect_left, bisect_right, insort
 from datetime import date, datetime
 from pathlib import Path
@@ -2371,6 +2372,16 @@ def stock_fetch_symbols(slug: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*cfg["local_symbols"], *cfg["macro_symbols"], *extra_peers)))
 
 
+def _stock_closed_only_symbols(slug: str, fetch_syms: tuple[str, ...]) -> frozenset[str]:
+    """Return all cross-market foreign-timezone symbols (e.g. US peers/macro for A-share/HK stocks)
+    that only need their latest closed daily bar and must never trigger intraday Yahoo fetches."""
+    from forecast_log.db import timezone_for_symbol
+
+    cfg = STOCK_REGISTRY[slug]
+    local_tz = "Asia/Hong_Kong" if cfg["market_type"] == "hk" else "Asia/Shanghai"
+    return frozenset(s for s in fetch_syms if timezone_for_symbol(s) != local_tz)
+
+
 def stock_stale_symbols(
     root: Path,
     slug: str,
@@ -2381,25 +2392,25 @@ def stock_stale_symbols(
 ) -> list[tuple[str, Series | None]]:
     """只检查当前这一只个股自身所需的品种是否过期（完全不碰其它个股和无关指数）。
 
-    对个股依赖的外盘宏观因子（`macro_symbols`），仅要求最新已收盘日线齐全（`closed_only=True`），
-    避免美股盘中打扰已收盘的 A 股/港股单股页面。
+    对个股依赖的外盘宏观因子及跨市场同业（如 A 股依赖的美股 AAPL/QQQ/SOXX/^TNX 等），
+    统一按 `closed_only=True` 仅要求最新已收盘日线齐全，绝不在外盘未开盘/盘中反复白拉 Yahoo。
     """
-    from forecast_log.db import symbol_needs_refresh
+    from forecast_log.db import get_series_tail_batch, symbol_needs_refresh
 
-    cfg = STOCK_REGISTRY[slug]
-    extra_peers = {p["symbol"] for p in (SECTOR_AND_PEER_SPECS.get(slug, {}).get("peers") or ())}
-    local_set = set(cfg["local_symbols"]) | extra_peers
+    fetch_syms = stock_fetch_symbols(slug)
+    closed_only_syms = _stock_closed_only_symbols(slug, fetch_syms)
+    tails = get_series_tail_batch(root, fetch_syms)
 
     stale: list[tuple[str, Series | None]] = []
-    for sym in stock_fetch_symbols(slug):
-        existing = get_series(root, sym)
+    for sym in fetch_syms:
+        existing = tails.get(sym)
         if symbol_needs_refresh(
             sym,
             existing,
             now=now,
             intraday_cooldown_sec=intraday_cooldown_sec,
             missing_bar_cooldown_sec=missing_bar_cooldown_sec,
-            closed_only=(sym not in local_set),
+            closed_only=(sym in closed_only_syms),
         ):
             stale.append((sym, existing))
     return stale
@@ -2412,60 +2423,34 @@ def ensure_stock_bars(
     force_refresh: bool = False,
     check_stale: bool = False,
     timeout: float = 25.0,
+    on_event: Any = None,
 ) -> dict[str, Any]:
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from forecast_log.market_data import refresh_symbols
 
     cfg = STOCK_REGISTRY[slug]
-    updated: dict[str, str] = {}
-    errors: dict[str, str] = {}
     start_floor = date(2024, 12, 1) if cfg["market_type"] == "hk" else date(2020, 1, 1)
-
     fetch_syms = stock_fetch_symbols(slug)
-    if force_refresh:
-        to_fetch = [(sym, get_series(root, sym)) for sym in fetch_syms]
-    elif check_stale:
-        to_fetch = stock_stale_symbols(root, slug)
-    else:
-        from forecast_log.db import connect, db_path
+    closed_only_syms = _stock_closed_only_symbols(slug, fetch_syms)
 
-        present: set[str] = set()
-        dbp = db_path(root)
-        if dbp.is_file() and fetch_syms:
-            conn = connect(dbp)
-            try:
-                placeholders = ",".join("?" for _ in fetch_syms)
-                present = {
-                    str(r[0])
-                    for r in conn.execute(
-                        f"SELECT DISTINCT symbol FROM bars WHERE symbol IN ({placeholders})",
-                        fetch_syms,
-                    ).fetchall()
-                }
-            finally:
-                conn.close()
-        to_fetch = [(sym, None) for sym in fetch_syms if sym not in present]
-
-    if not to_fetch:
-        return {"fetched": False, "updated": updated, "errors": errors}
-
-    def _pull(item: tuple[str, Series | None]) -> tuple[str, Series]:
-        from forecast_log.fuyao import fetch_market_incremental
-
-        sym, existing = item
-        return sym, fetch_market_incremental(sym, existing, root=root, timeout=timeout, start=start_floor)
-
-    with ThreadPoolExecutor(max_workers=min(6, len(to_fetch))) as pool:
-        futs = {pool.submit(_pull, item): item[0] for item in to_fetch}
-        for fut in as_completed(futs):
-            sym = futs[fut]
-            try:
-                _, ser = fut.result()
-                save_series(root, ser)
-                updated[sym] = ser.bars[-1].date.isoformat()
-            except Exception as exc:
-                errors[sym] = str(exc)
-
-    return {"fetched": True, "updated": updated, "errors": errors}
+    res = refresh_symbols(
+        root,
+        fetch_syms,
+        force=False,
+        smart_force=force_refresh,
+        check_stale=(check_stale and not force_refresh),
+        missing_only=(not force_refresh and not check_stale),
+        closed_only_symbols=closed_only_syms,
+        default_start=start_floor,
+        timeout=timeout,
+        max_workers=8,
+        on_event=on_event,
+    )
+    return {
+        "fetched": bool(res["fetched"]),
+        "updated": res["updated"],
+        "errors": res["errors"],
+        "skipped_closed": res.get("skipped_closed") or [],
+    }
 
 
 # ---------------- Pure closed-form math helpers (1:1 portable to JS) ----------------
@@ -5224,7 +5209,13 @@ def _load_stock_rows_batch(
             syms,
         ).fetchall()
         sigs: dict[str, tuple[Any, ...]] = {
-            str(r[0]): (int(r[1]), str(r[2] or ""), str(r[3] or ""), int(r[4] or 0), float(r[5] or 0.0))
+            str(r[0]): (
+                int(r[1]),
+                str(r[2] or ""),
+                str(r[3] or "") if str(r[0]) == target_sym else "",
+                int(r[4] or 0),
+                float(r[5] or 0.0),
+            )
             for r in meta_rows
         }
         bundle_sig = tuple((s, sigs.get(s)) for s in syms)
@@ -5334,6 +5325,7 @@ def compute_stock_forecast(
     check_stale: bool = False,
     reference_date: date | None = None,
     persist_signals: bool = True,
+    on_event: Any = None,
 ) -> dict[str, Any]:
     slug = resolve_any_stock_slug(slug_or_code)
     if slug is None or slug not in STOCK_REGISTRY:
@@ -5346,15 +5338,19 @@ def compute_stock_forecast(
     target_sym = STOCK_REGISTRY[slug]["symbol"]
 
     with _slug_lock(slug):
-        refresh_meta = {"fetched": False, "updated": {}, "errors": {}}
+        refresh_meta: dict[str, Any] = {"fetched": False, "updated": {}, "errors": {}, "skipped_closed": []}
         if auto_fetch or force_refresh or check_stale:
             refresh_meta = ensure_stock_bars(
                 root,
                 slug,
                 force_refresh=force_refresh,
                 check_stale=check_stale,
+                on_event=on_event,
             )
 
+        if on_event is not None:
+            on_event({"type": "stage", "stage": "compute", "status": "active"})
+        t_comp = time.perf_counter()
         rows_by_sym, intraday, fetched_at, bundle_sig = _load_stock_rows_batch(root, syms, target_sym)
 
         can_cache = reference_date is None and not refresh_meta.get("fetched")
@@ -5370,7 +5366,17 @@ def compute_stock_forecast(
                         "storage": {**cached_doc["storage"], "signals_upserted": saved_rows},
                     }
                     _STOCK_DOC_CACHE[cache_key] = (bundle_sig, cached_doc, True)
-                return {**cached_doc}
+                if on_event is not None:
+                    on_event(
+                        {
+                            "type": "stage",
+                            "stage": "compute",
+                            "status": "done",
+                            "cached": True,
+                            "dur_ms": round((time.perf_counter() - t_comp) * 1000.0, 1),
+                        }
+                    )
+                return {**cached_doc, "refresh_meta": refresh_meta}
 
         doc = compute_stock_signals_from_rows(
             slug,
@@ -5395,4 +5401,61 @@ def compute_stock_forecast(
             if len(_STOCK_DOC_CACHE) > 64:
                 _STOCK_DOC_CACHE.clear()
             _STOCK_DOC_CACHE[cache_key] = (bundle_sig, doc, bool(persist_signals))
+        if on_event is not None:
+            on_event(
+                {
+                    "type": "stage",
+                    "stage": "compute",
+                    "status": "done",
+                    "cached": False,
+                    "dur_ms": round((time.perf_counter() - t_comp) * 1000.0, 1),
+                }
+            )
         return {**doc}
+
+
+def compute_stock_forecast_json_bytes(
+    root: Path,
+    slug_or_code: str,
+    *,
+    auto_fetch: bool = True,
+    force_refresh: bool = False,
+    check_stale: bool = False,
+) -> bytes:
+    """Return pre-encoded UTF-8 JSON bytes for a stock forecast, reusing the unified cache."""
+    from forecast_log.cache import encode_json_bytes, get_or_encode_json_bytes
+
+    slug = resolve_any_stock_slug(slug_or_code)
+    if slug is None or slug not in STOCK_REGISTRY:
+        raise ValueError(f"Unsupported stock slug or code: {slug_or_code}")
+
+    if force_refresh or check_stale:
+        doc = compute_stock_forecast(
+            root,
+            slug,
+            auto_fetch=auto_fetch,
+            force_refresh=force_refresh,
+            check_stale=check_stale,
+        )
+        return encode_json_bytes(doc)
+
+    # Fast path: reuse cached JSON bytes when no bar values changed for this stock's symbol bundle.
+    from forecast_log.db import db_path
+
+    dbp = db_path(root)
+    syms = required_symbols_for_stock(slug)
+    target_sym = STOCK_REGISTRY[slug]["symbol"]
+    if dbp.is_file():
+        _, _, _, bundle_sig = _load_stock_rows_batch(root, syms, target_sym)
+        if bundle_sig and all(s_sig is not None for _, s_sig in bundle_sig):
+            cache_key = f"stock_json|{dbp.resolve()}|{slug}"
+            raw = get_or_encode_json_bytes(
+                cache_key,
+                bundle_sig,
+                lambda: compute_stock_forecast(root, slug, auto_fetch=auto_fetch, force_refresh=False),
+            )
+            if raw is not None:
+                return raw
+
+    doc = compute_stock_forecast(root, slug, auto_fetch=auto_fetch, force_refresh=False)
+    return encode_json_bytes(doc)

@@ -30,7 +30,10 @@ from zoneinfo import ZoneInfo
 
 from forecast_log import daily, events, fuyao, inefficiency, keywords, news_ab, news_labels, polymarket, providers, surprise, wiki_news
 from forecast_log.agent.env import merged_env
+from forecast_log.cache import SingleFlightCache, file_mtime_sig
 from forecast_log.db import (
+    connect,
+    db_path,
     existing_news_dates,
     get_series,
     latest_news_status,
@@ -47,6 +50,7 @@ FEED_TIMEOUT_SECONDS = 8.0
 _NEWS_REFRESH_LOCK = threading.Lock()
 _LLM_STATE_LOCK = threading.Lock()
 _LLM_SCORING_STATE: dict[Path, dict[str, Any]] = {}
+_NEWS_BUNDLE_CACHE = SingleFlightCache(max_entries=16)
 
 # (source_id, url, category, label)
 LIVE_FEEDS: tuple[tuple[str, str, str, str], ...] = (
@@ -958,6 +962,47 @@ def load_llm_indicators(root: Path) -> dict[str, Any]:
     }
 
 
+def _news_bundle_fingerprint(root: Path, market: str, limit: int) -> tuple[Any, ...]:
+    """Fast SQLite + file fingerprint so cached `load_news_bundle` skips recomputing reference tables."""
+    path = db_path(root)
+    bar_sig: tuple[Any, ...] = ()
+    news_sig: tuple[Any, ...] = ()
+    if path.is_file():
+        conn = connect(path)
+        try:
+            brow = conn.execute(
+                "SELECT COUNT(*), MAX(date), MAX(COALESCE(fetched_at, '')) FROM bars"
+            ).fetchone()
+            bar_sig = tuple(brow) if brow is not None else ()
+            nrow = conn.execute(
+                "SELECT COUNT(*), MAX(as_of), MAX(COALESCE(fetched_at, '')) FROM news"
+            ).fetchone()
+            news_sig = tuple(nrow) if nrow is not None else ()
+        finally:
+            conn.close()
+    today_bj = datetime.now(SHANGHAI).date().isoformat()
+    llm_state = _LLM_SCORING_STATE.get(root) or {}
+    llm_sig = (
+        bool(llm_state.get("running")),
+        llm_state.get("last_run"),
+        llm_state.get("last_done"),
+        llm_state.get("signals_recomputed"),
+    )
+    return (
+        str(path.resolve()),
+        market,
+        int(limit),
+        today_bj,
+        bar_sig,
+        news_sig,
+        llm_sig,
+        file_mtime_sig(root / "data" / "events.json"),
+        file_mtime_sig(root / "artifacts" / "daily.json"),
+        file_mtime_sig(root / "data" / "news" / "polymarket.json"),
+        file_mtime_sig(root / "data" / "news" / "llm_news_labels.json"),
+    )
+
+
 def load_news_bundle(
     root: Path,
     market: str = "ndx",
@@ -966,6 +1011,24 @@ def load_news_bundle(
     fetch_meta: dict[str, Any] | None = None,
 ) -> dict:
     """从本地数据库与参考文件读取最新新闻 + 5日预测参考资料（含 DeepSeek × Qwen 新闻指标）。"""
+    if cached and not fetch_meta:
+        fp = _news_bundle_fingerprint(root, market, limit)
+        cache_key = f"{root.resolve()}|{market}|{limit}"
+        return _NEWS_BUNDLE_CACHE.get_or_compute(
+            cache_key,
+            fp,
+            lambda: _load_news_bundle_uncached(root, market=market, limit=limit, cached=True, fetch_meta=None),
+        )
+    return _load_news_bundle_uncached(root, market=market, limit=limit, cached=cached, fetch_meta=fetch_meta)
+
+
+def _load_news_bundle_uncached(
+    root: Path,
+    market: str = "ndx",
+    limit: int = 50,
+    cached: bool = True,
+    fetch_meta: dict[str, Any] | None = None,
+) -> dict:
     now_sh = datetime.now(SHANGHAI)
     today_bj = now_sh.date()
     status = latest_news_status(root)
